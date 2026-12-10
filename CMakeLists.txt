@@ -1,0 +1,50 @@
+cmake_minimum_required(VERSION 3.6)
+
+set(APP_NAME SpireEchoes)
+project(${APP_NAME})
+
+# Engine location: override with -DCOCOS2DX_ROOT=<path>. By default the engine
+# sits in the repository root (see scripts/setup_from_scratch.sh).
+if(NOT DEFINED COCOS2DX_ROOT)
+  set(COCOS2DX_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/cocos2d-x-cocos2d-x-3.17.2)
+endif()
+
+if(NOT DEFINED BUILD_ENGINE_DONE)
+  set(COCOS2DX_ROOT_PATH ${COCOS2DX_ROOT})
+  set(CMAKE_MODULE_PATH ${COCOS2DX_ROOT_PATH}/cmake/Modules/)
+
+  include(CocosBuildSet)
+  add_subdirectory(${COCOS2DX_ROOT_PATH}/cocos ${ENGINE_BINARY_PATH}/cocos/core)
+endif()
+
+set(GAME_RES_FOLDER "${CMAKE_CURRENT_SOURCE_DIR}/Resources")
+
+set(GAME_SOURCE
+    Classes/app/app_delegate.cc
+    Classes/ui/menu_button.cc
+    Classes/ui/scene_widgets.cc
+    Classes/scenes/scene_manager.cc
+    Classes/scenes/main_menu_scene.cc
+    Classes/scenes/character_select_scene.cc
+    Classes/scenes/game_scene.cc
+    Classes/scenes/settings_scene.cc
+    Classes/scenes/multiplayer_scene.cc
+    proj.linux/main.cc
+    compat/finite_math_compat.c)
+
+add_executable(${APP_NAME} ${GAME_SOURCE})
+
+target_link_libraries(${APP_NAME} cocos2d)
+target_include_directories(${APP_NAME} PRIVATE Classes)
+
+# Engine headers are ill-formed in C++20 (e.g. Vector<T>() constructors), so
+# game code uses C++17, a subset of the C++20 baseline in the style guide.
+set_target_properties(${APP_NAME} PROPERTIES
+                      CXX_STANDARD 17
+                      CXX_STANDARD_REQUIRED ON
+                      CXX_EXTENSIONS OFF)
+
+setup_cocos_app_config(${APP_NAME})
+
+set(APP_RES_DIR "$<TARGET_FILE_DIR:${APP_NAME}>/Resources")
+cocos_copy_target_res(${APP_NAME} COPY_TO ${APP_RES_DIR} FOLDERS ${GAME_RES_FOLDER})

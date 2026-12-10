@@ -1,0 +1,14 @@
+# 引擎源码与第三方库：由 scripts/setup_from_scratch.sh 下载
+/cocos2d-x-cocos2d-x-3.17.2
+/cocos2d-x-3.17.2.zip
+/deps.zip
+# 构建产物
+/build-cocos/
+/build.log
+# 本地 Agent 配置
+/AGENTS.md
+/run.log
+
+# Google C++ 风格指南：仅本地参考，不纳入版本库
+/docs/google-cpp-style-guide-agent.md
+/docs/google-cpp-style-guide-mini.md
