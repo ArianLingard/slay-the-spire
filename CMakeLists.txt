@@ -38,7 +38,7 @@ target_link_libraries(${APP_NAME} cocos2d)
 target_include_directories(${APP_NAME} PRIVATE Classes)
 
 # Engine headers are ill-formed in C++20 (e.g. Vector<T>() constructors), so
-# game code uses C++17, a subset of the C++20 baseline in the style guide.
+# game code and the project style guide target C++17.
 set_target_properties(${APP_NAME} PROPERTIES
                       CXX_STANDARD 17
                       CXX_STANDARD_REQUIRED ON
