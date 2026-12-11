@@ -25,6 +25,10 @@ class MenuButton : public cocos2d::Node {
   MenuButton(const MenuButton&) = delete;
   MenuButton& operator=(const MenuButton&) = delete;
 
+  // A disabled button is drawn dimmed and ignores clicks.
+  void SetEnabled(bool enabled);
+  bool enabled() const { return enabled_; }
+
  private:
   enum class State { kNormal, kHover, kPressed };
 
@@ -37,6 +41,8 @@ class MenuButton : public cocos2d::Node {
   bool ContainsWorldPoint(const cocos2d::Vec2& world_point) const;
 
   cocos2d::DrawNode* background_ = nullptr;  // Owned by this node's children.
+  cocos2d::Label* label_ = nullptr;          // Owned by this node's children.
+  bool enabled_ = true;
   std::function<void()> on_click_;
   State state_ = State::kNormal;
 };

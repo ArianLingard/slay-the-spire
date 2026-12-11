@@ -31,6 +31,9 @@ inline cocos2d::Color4B BackgroundColor() {
 inline cocos2d::Color4B ButtonColor() {
   return cocos2d::Color4B(48, 54, 82, 255);
 }
+inline cocos2d::Color4B ButtonDisabledColor() {
+  return cocos2d::Color4B(34, 36, 48, 255);
+}
 inline cocos2d::Color4B ButtonHoverColor() {
   return cocos2d::Color4B(78, 88, 134, 255);
 }
@@ -48,6 +51,39 @@ inline cocos2d::Color4B TextColor() {
 }
 inline cocos2d::Color4B MutedTextColor() {
   return cocos2d::Color4B(140, 146, 170, 255);
+}
+
+// Battle screen.
+inline constexpr float kHpBarWidth = 320.0f;
+inline constexpr float kHpBarHeight = 22.0f;
+inline constexpr float kCardWidth = 118.0f;
+inline constexpr float kCardHeight = 168.0f;
+inline constexpr float kCardSpacing = 124.0f;
+inline constexpr float kSmallFontSize = 20.0f;
+
+inline cocos2d::Color4B HpGoodColor() {
+  return cocos2d::Color4B(70, 170, 90, 255);
+}
+inline cocos2d::Color4B HpWarnColor() {
+  return cocos2d::Color4B(220, 150, 50, 255);
+}
+inline cocos2d::Color4B HpDangerColor() {
+  return cocos2d::Color4B(200, 60, 60, 255);
+}
+inline cocos2d::Color4B BlockColor() {
+  return cocos2d::Color4B(110, 170, 235, 255);
+}
+inline cocos2d::Color4B EnergyColor() {
+  return cocos2d::Color4B(250, 215, 90, 255);
+}
+inline cocos2d::Color4B AttackCardColor() {
+  return cocos2d::Color4B(96, 44, 48, 255);
+}
+inline cocos2d::Color4B SkillCardColor() {
+  return cocos2d::Color4B(40, 66, 98, 255);
+}
+inline cocos2d::Color4B WarningColor() {
+  return cocos2d::Color4B(240, 110, 100, 255);
 }
 
 }  // namespace sts::ui

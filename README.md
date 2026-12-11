@@ -2,7 +2,26 @@
 
 参考《杀戮尖塔》的联机卡组构筑冒险游戏（课程选题三），基于 cocos2d-x 3.17.2，C++17。
 
-## 当前进度：第一阶段「菜单白板」
+## 当前进度：第二阶段 2.1「最小战斗轮次」
+
+在第一阶段菜单骨架上，实现了一场英雄对史莱姆的最小回合制战斗：
+
+- 英雄：生命、能量、护盾、死亡判定；敌人：生命、攻击力、意图、行动、死亡判定。
+- 卡组：初始牌组、抽牌堆 / 手牌 / 弃牌堆、抽牌（抽牌堆空时弃牌堆洗回）、出牌（校验回合、下标、能量，被拒绝时不消耗能量与卡牌）、出牌后进入弃牌堆。
+- 卡牌：攻击牌（固定伤害）、防御牌（护盾）。
+- 流程：开始 → 回合开始恢复能量并抽 5 张 → 出牌 → 结束回合 → 敌人行动 → 检查生命 → 下一回合或胜负结算。
+- 界面：双方血条、护盾与能量、敌人意图、手牌（可点击，能量不足时变灰并提示）、结束回合按钮、战斗日志、胜负覆盖层。
+
+### 战斗规则
+
+- 伤害先由护盾吸收，剩余部分扣生命；生命不低于 0，护盾不为负。
+- 护盾在其持有者自己的回合开始时清空；能量每回合回满，不累积。
+- 敌人死亡立即胜利、不再行动；英雄死亡则失败。
+- 洗牌使用带种子的 `std::mt19937`，同一种子结果一致。
+
+详细设计见 `docs/phase2-1-code-requirements.md`。
+
+## 第一阶段「菜单白板」
 
 - 主菜单：标题、开始单机游戏、双人联机、游戏设置、退出游戏。
 - 场景：主菜单、角色选择、游戏、设置、联机大厅（均为占位页面），场景间可切换，游戏场景可返回主菜单。
@@ -32,6 +51,7 @@
 ./scripts/setup_from_scratch.sh   # 首次：安装依赖、下载引擎、编译（约 10-20 分钟）
 ./scripts/build.sh                # 之后：增量编译
 ./scripts/run.sh                  # 运行（无显示服务时自动启动 Xvfb :99）
+./scripts/run_tests.sh            # 战斗逻辑单元测试（不需要引擎，几秒完成）
 ```
 
 可执行文件：`build-cocos/bin/SpireEchoes/SpireEchoes`，资源随构建复制到同目录的 `Resources/`。
@@ -44,8 +64,10 @@
 CMakeLists.txt
 Classes/
   app/       AppDelegate：窗口、设计分辨率、启动主菜单
-  scenes/    SceneManager（SceneId、CreateScene、GoTo、QuitGame）与各场景
-  ui/        MenuButton（按钮控件）、scene_widgets（背景/标签/按钮辅助）、ui_theme（常量与配色）
+  combat/    战斗逻辑（不依赖 cocos2d-x）：Combatant→Hero/Enemy→Slime、Card→AttackCard/DefendCard、Deck、Battle、BattleLog
+  scenes/    SceneManager（SceneId、CreateScene、GoTo、QuitGame）与各场景；GameScene 为战斗界面
+  ui/        MenuButton、HpBar、CardView、scene_widgets（背景/标签/按钮辅助）、ui_theme（常量与配色）
+tests/       combat_test.cc：战斗逻辑单元测试
 proj.linux/  main.cc
 compat/      glibc 兼容补丁（引擎预编译库所需符号）
 Resources/   字体等资源

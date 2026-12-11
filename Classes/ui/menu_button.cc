@@ -43,11 +43,13 @@ bool MenuButton::Init(const std::string& text, const cocos2d::Size& size,
   label->setTextColor(TextColor());
   label->setPosition(size.width / 2, size.height / 2);
   addChild(label, 1);
+  label_ = label;
 
   auto* touch = cocos2d::EventListenerTouchOneByOne::create();
   touch->setSwallowTouches(true);
   touch->onTouchBegan = [this](cocos2d::Touch* t, cocos2d::Event*) {
-    if (!isVisible() || !ContainsWorldPoint(t->getLocation())) {
+    if (!enabled_ || !isVisible() ||
+        !ContainsWorldPoint(t->getLocation())) {
       return false;
     }
     SetState(State::kPressed);
@@ -67,7 +69,7 @@ bool MenuButton::Init(const std::string& text, const cocos2d::Size& size,
 
   auto* mouse = cocos2d::EventListenerMouse::create();
   mouse->onMouseMove = [this](cocos2d::Event* event) {
-    if (state_ == State::kPressed) {
+    if (!enabled_ || state_ == State::kPressed) {
       return;
     }
     auto* e = static_cast<cocos2d::EventMouse*>(event);
@@ -80,6 +82,16 @@ bool MenuButton::Init(const std::string& text, const cocos2d::Size& size,
   return true;
 }
 
+void MenuButton::SetEnabled(bool enabled) {
+  if (enabled_ == enabled) {
+    return;
+  }
+  enabled_ = enabled;
+  state_ = State::kNormal;
+  label_->setTextColor(enabled ? TextColor() : MutedTextColor());
+  Redraw();
+}
+
 void MenuButton::SetState(State state) {
   if (state_ == state) {
     return;
@@ -90,8 +102,10 @@ void MenuButton::SetState(State state) {
 
 void MenuButton::Redraw() {
   const cocos2d::Size size = getContentSize();
-  cocos2d::Color4B fill = ButtonColor();
-  if (state_ == State::kHover) {
+  cocos2d::Color4B fill = enabled_ ? ButtonColor() : ButtonDisabledColor();
+  if (!enabled_) {
+    // Keep the disabled fill.
+  } else if (state_ == State::kHover) {
     fill = ButtonHoverColor();
   } else if (state_ == State::kPressed) {
     fill = ButtonPressedColor();
@@ -102,7 +116,8 @@ void MenuButton::Redraw() {
                              cocos2d::Color4F(fill));
   background_->drawRect(cocos2d::Vec2::ZERO,
                         cocos2d::Vec2(size.width, size.height),
-                        cocos2d::Color4F(ButtonBorderColor()));
+                        cocos2d::Color4F(enabled_ ? ButtonBorderColor()
+                                                  : MutedTextColor()));
 }
 
 bool MenuButton::ContainsWorldPoint(const cocos2d::Vec2& world_point) const {

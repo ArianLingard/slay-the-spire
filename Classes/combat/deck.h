@@ -1,0 +1,75 @@
+// Copyright 2026 The Spire Echoes Authors.
+// Licensed under the MIT License.
+
+#ifndef STS_COMBAT_DECK_H_
+#define STS_COMBAT_DECK_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <random>
+#include <vector>
+
+#include "combat/battle_log.h"
+#include "combat/card.h"
+#include "combat/enemy.h"
+#include "combat/hero.h"
+
+namespace sts::combat {
+
+// Owns every card of a battle and keeps it in exactly one of three piles:
+// draw pile, hand or discard pile. Card count is therefore constant.
+//
+// Shuffling uses a seeded std::mt19937, so the same seed gives the same
+// battle.
+class Deck {
+ public:
+  static constexpr std::size_t kMaxHandSize = 10;
+
+  Deck(std::vector<std::unique_ptr<Card>> starting_cards,
+       std::uint32_t seed);
+
+  Deck(const Deck&) = delete;
+  Deck& operator=(const Deck&) = delete;
+
+  // Collects all cards into the draw pile and shuffles it. Call at the start
+  // of a battle.
+  void Reset();
+
+  // Draws up to `count` cards into the hand. When the draw pile is empty the
+  // discard pile is shuffled back into it; when both are empty, or the hand
+  // holds kMaxHandSize cards, drawing stops. Returns the number drawn.
+  int Draw(int count);
+
+  // Plays the hand card at `index`. Returns false and changes nothing when
+  // `index` is invalid or the hero cannot afford the cost. Otherwise spends
+  // the energy, applies the effect, moves the card to the discard pile and
+  // returns true.
+  bool PlayCard(std::size_t index, Hero& hero, Enemy& enemy, BattleLog& log);
+
+  // Moves the whole hand to the discard pile, keeping its order.
+  void DiscardHand();
+
+  const std::vector<std::unique_ptr<Card>>& hand() const { return hand_; }
+  int draw_pile_size() const { return static_cast<int>(draw_pile_.size()); }
+  int discard_pile_size() const {
+    return static_cast<int>(discard_pile_.size());
+  }
+  int hand_size() const { return static_cast<int>(hand_.size()); }
+
+  // Returns the hand card at `index`, or nullptr when out of range.
+  const Card* CardAt(std::size_t index) const;
+
+ private:
+  void Shuffle(std::vector<std::unique_ptr<Card>>* pile);
+  void ReshuffleDiscardIntoDraw();
+
+  std::vector<std::unique_ptr<Card>> draw_pile_;
+  std::vector<std::unique_ptr<Card>> hand_;
+  std::vector<std::unique_ptr<Card>> discard_pile_;
+  std::mt19937 rng_;
+};
+
+}  // namespace sts::combat
+
+#endif  // STS_COMBAT_DECK_H_

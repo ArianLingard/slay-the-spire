@@ -12,3 +12,5 @@
 # Google C++ 风格指南：仅本地参考，不纳入版本库
 /docs/google-cpp-style-guide-agent.md
 /docs/google-cpp-style-guide-mini.md
+/build-tests/
+/docs/cpp17-language-features-agent.md

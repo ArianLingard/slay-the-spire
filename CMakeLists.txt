@@ -21,6 +21,15 @@ set(GAME_RES_FOLDER "${CMAKE_CURRENT_SOURCE_DIR}/Resources")
 
 set(GAME_SOURCE
     Classes/app/app_delegate.cc
+    Classes/combat/battle.cc
+    Classes/combat/battle_log.cc
+    Classes/combat/card.cc
+    Classes/combat/combatant.cc
+    Classes/combat/deck.cc
+    Classes/combat/enemy.cc
+    Classes/combat/hero.cc
+    Classes/ui/card_view.cc
+    Classes/ui/hp_bar.cc
     Classes/ui/menu_button.cc
     Classes/ui/scene_widgets.cc
     Classes/scenes/scene_manager.cc
