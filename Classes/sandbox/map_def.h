@@ -63,11 +63,13 @@ enum class EdgeResult {
 };
 
 // A level map: a directed acyclic graph of levels, like an activity-on-vertex
-// network. The map has one source, the start, which is not a level but a
-// sentinel in front of layer 1: every layer-1 level follows it, and it can
-// have no predecessor. A level can have several predecessors and successors,
-// but a connection always leads to a later layer, so there are no cycles and
-// no connections within a layer.
+// network. The layers in use are always numbered 1, 2, 3, ... without gaps:
+// deleting the last level of a layer renumbers the later layers, and a new
+// level can start at most one new layer after the last one. The map has one
+// source, the start, which is not a level but a sentinel in front of layer 1:
+// every layer-1 level follows it, and it can have no predecessor. A level can
+// have several predecessors and successors, but a connection always leads to
+// a later layer, so there are no cycles and no connections within a layer.
 //
 // A map can be played when layer 1 is not empty, every level of a later
 // layer has a predecessor (so it can be reached) and every battle level has
@@ -85,16 +87,24 @@ class MapDef {
   const NodeDef* Find(int id) const;
   NodeDef* FindMutable(int id);
 
-  // Adds a normal-battle node in `layer` (clamped to 1..kMaxLayers) without
-  // enemies or connections and returns its id. Ids are never reused within
-  // one map.
+  // Adds a normal-battle node in `layer` without enemies or connections and
+  // returns its id. The layer is clamped to 1..LayerCount()+1 (and at most
+  // kMaxLayers), so a layer is never skipped. Ids are never reused within one
+  // map.
   int AddNode(std::string title, int layer);
   // Adds a node with a chosen id (used when loading). Returns false when the
-  // id is negative or taken, or the layer is out of range.
+  // id is negative or taken, or the layer is out of range. Layers may have
+  // gaps until CompactLayers() is called.
   bool AddNodeWithId(int id, std::string title, int layer);
-  // Removes the node and every connection to or from it. Returns false when
-  // there is no such node.
+  // Removes the node and every connection to or from it, then closes the gap
+  // if its layer became empty. Returns false when there is no such node.
   bool RemoveNode(int id);
+
+  // The number of layers in use, which is also the number of the last one.
+  int LayerCount() const;
+  // Renumbers the layers in use to 1, 2, 3, ... keeping their order, so a
+  // connection stays a connection to a later layer.
+  void CompactLayers();
 
   // Connects `from` to `to`. Only a connection to a later layer is allowed,
   // which also rules out cycles; the map is unchanged on any other result.

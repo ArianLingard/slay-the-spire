@@ -493,7 +493,7 @@ void TestEdgeRules() {
 void TestLayerLimits() {
   MapDef map = EmptyMap();
   CHECK(map.Find(map.AddNode("太低", 0))->layer == 1);
-  CHECK(map.Find(map.AddNode("太高", 99))->layer == sts::sandbox::kMaxLayers);
+  CHECK(map.Find(map.AddNode("太高", 99))->layer == 2);  // One past the last.
   CHECK(!map.AddNodeWithId(50, "错", 0));
   CHECK(!map.AddNodeWithId(51, "错", sts::sandbox::kMaxLayers + 1));
   CHECK(!map.AddNodeWithId(-1, "错", 1));
@@ -518,15 +518,66 @@ void TestRemoveNodeDropsItsEdges() {
   CHECK(map.AddNode("新", 2) != b);  // Ids are not reused.
 }
 
+void TestDeletingALayerRenumbersTheRest() {
+  MapDef map = EmptyMap();
+  const int a = map.AddNode("甲", 1);
+  const int b = map.AddNode("乙", 2);
+  const int c = map.AddNode("丙", 3);
+  const int d = map.AddNode("丁", 4);
+  map.AddEdge(a, b);
+  map.AddEdge(b, c);
+  map.AddEdge(c, d);
+  map.AddEdge(a, d);
+  CHECK(map.LayerCount() == 4);
+  CHECK(map.RemoveNode(b));  // The only level of layer 2.
+  CHECK(map.LayerCount() == 3);
+  CHECK(map.Find(a)->layer == 1);
+  CHECK(map.Find(c)->layer == 2);  // Moved up.
+  CHECK(map.Find(d)->layer == 3);
+  // Connections still lead forward, and the survivors keep theirs.
+  CHECK(map.Find(c)->next.size() == 1);
+  CHECK(map.AddEdge(a, c) == EdgeResult::kOk);
+  CHECK(map.AddEdge(c, a) == EdgeResult::kBackward);
+  // A layer that still has a level stays where it is.
+  const int c2 = map.AddNode("丙二", 2);
+  CHECK(map.RemoveNode(c));
+  CHECK(map.Find(c2)->layer == 2);
+  CHECK(map.LayerCount() == 3);
+  // Removing the last level of the last layer just shortens the map.
+  CHECK(map.RemoveNode(d));
+  CHECK(map.LayerCount() == 2);
+  CHECK(map.RemoveNode(a));
+  CHECK(map.Find(c2)->layer == 1);
+}
+
+void TestNewLevelCannotSkipALayer() {
+  MapDef map = EmptyMap();
+  CHECK(map.Find(map.AddNode("甲", 5))->layer == 1);   // Nothing yet.
+  CHECK(map.Find(map.AddNode("乙", 5))->layer == 2);   // One past the last.
+  CHECK(map.Find(map.AddNode("丙", 2))->layer == 2);   // Joining a layer.
+  CHECK(map.LayerCount() == 2);
+}
+
+void TestParseClosesLayerGaps() {
+  MapLibrary loaded;
+  CHECK(MapLibrary::Parse(
+      "STS-MAPS 2\nmap=1\nnode=0\nlayer=1\nnext=1\n"
+      "node=1\nlayer=4\nnext=2\nnode=2\nlayer=9\n",
+      &loaded));
+  const MapDef* map = loaded.Find(1);
+  CHECK(map->Find(0)->layer == 1);
+  CHECK(map->Find(1)->layer == 2);
+  CHECK(map->Find(2)->layer == 3);
+}
+
 void TestPlayProblems() {
   CHECK(DefaultMap().PlayProblem().empty());
 
   MapDef map = EmptyMap();
   CHECK(!map.PlayProblem().empty());  // No levels.
+  const int first = map.AddNode("第一层", 1);
   const int deep = map.AddNode("深处", 2);
   map.FindMutable(deep)->enemy_ids = {"slime"};
-  CHECK(!map.PlayProblem().empty());  // Nothing in layer 1.
-  const int first = map.AddNode("第一层", 1);
   CHECK(!map.PlayProblem().empty());  // Layer 2 cannot be reached.
   map.AddEdge(first, deep);
   CHECK(!map.PlayProblem().empty());  // A battle without enemies.
@@ -575,7 +626,7 @@ void TestLibraryRoundTrip() {
   const int event = map->AddNode("事件\n第二行", 2);
   map->FindMutable(event)->type = LevelType::kEvent;
   map->FindMutable(event)->text = "描述 = 带\\和\n换行";
-  const int chest = map->AddNode("宝箱", 4);
+  const int chest = map->AddNode("宝箱", 3);
   map->FindMutable(chest)->type = LevelType::kChest;
   map->FindMutable(chest)->chest = sts::sandbox::ChestTemplate::kGolden;
   map->AddEdge(0, event);
@@ -594,7 +645,7 @@ void TestLibraryRoundTrip() {
   CHECK(copy->Find(event)->title == map->Find(event)->title);
   CHECK(copy->Find(event)->type == LevelType::kEvent);
   CHECK(copy->Find(event)->layer == 2);
-  CHECK(copy->Find(chest)->layer == 4);
+  CHECK(copy->Find(chest)->layer == 3);
   CHECK(copy->Find(chest)->chest == sts::sandbox::ChestTemplate::kGolden);
   CHECK(copy->ParentsOf(chest).size() == 2);
   CHECK(copy->PlayProblem().empty());
@@ -839,6 +890,10 @@ int main() {
       {"edge rules", TestEdgeRules},
       {"layer limits", TestLayerLimits},
       {"remove node drops its edges", TestRemoveNodeDropsItsEdges},
+      {"deleting a layer renumbers the rest",
+       TestDeletingALayerRenumbersTheRest},
+      {"new level cannot skip a layer", TestNewLevelCannotSkipALayer},
+      {"parse closes layer gaps", TestParseClosesLayerGaps},
       {"play problems", TestPlayProblems},
       {"library add and remove", TestLibraryAddAndRemove},
       {"default map shape", TestDefaultMapShape},

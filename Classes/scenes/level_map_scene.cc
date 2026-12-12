@@ -13,6 +13,7 @@
 #include "run/run.h"
 #include "scenes/map_layout.h"
 #include "scenes/scene_manager.h"
+#include "ui/map_viewport.h"
 #include "ui/menu_button.h"
 #include "ui/scene_widgets.h"
 #include "ui/ui_theme.h"
@@ -23,7 +24,6 @@ namespace {
 
 constexpr float kNodeWidth = 200.0f;
 constexpr float kNodeHeight = 60.0f;
-constexpr float kMinMapScale = 0.3f;
 
 bool Contains(const std::vector<int>& ids, int id) {
   return std::find(ids.begin(), ids.end(), id) != ids.end();
@@ -64,18 +64,18 @@ bool LevelMapScene::Init() {
                ui::kBodyFontSize, ui::MutedTextColor(),
                cocos2d::Vec2(center_x, 605.0f));
 
-  // The map is drawn at its natural size inside `canvas`, which is scaled to
-  // fit the free part of the page, so a big map shrinks instead of
-  // overflowing.
+  // The map is laid out at its natural size inside a viewport that the
+  // player can zoom (wheel, buttons) and pan (drag, arrow keys).
   const cocos2d::Size node_size(kNodeWidth, kNodeHeight);
   const MapLayout layout = LayoutMap(map, node_size, 90.0f, 50.0f);
-  const cocos2d::Rect area(60.0f, 170.0f, 1160.0f, 420.0f);
-  const float scale = FitScale(layout.size, area, kMinMapScale);
-  auto* canvas = cocos2d::Node::create();
-  canvas->setScale(scale);
-  canvas->setPosition(area.getMidX() - layout.size.width * scale / 2.0f,
-                      area.getMidY() - layout.size.height * scale / 2.0f);
-  addChild(canvas);
+  auto* viewport = ui::MapViewport::Create(
+      cocos2d::Rect(40.0f, 170.0f, 1200.0f, 420.0f), layout.size,
+      &view_state_);
+  if (viewport == nullptr) {
+    return false;
+  }
+  addChild(viewport);
+  cocos2d::Node* canvas = viewport->content();
 
   auto find_center = [&layout](int id) {
     for (const NodePlacement& placement : layout.placements) {

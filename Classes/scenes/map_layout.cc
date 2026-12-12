@@ -85,15 +85,4 @@ MapLayout LayoutMap(const sandbox::MapDef& map, const cocos2d::Size& node_size,
   return layout;
 }
 
-float FitScale(const cocos2d::Size& size, const cocos2d::Rect& area,
-               float min_scale) {
-  if (size.width <= 0.0f || size.height <= 0.0f) {
-    return 1.0f;
-  }
-  const float scale = std::min(
-      1.0f, std::min(area.size.width / size.width,
-                     area.size.height / size.height));
-  return std::max(min_scale, scale);
-}
-
 }  // namespace sts::scenes

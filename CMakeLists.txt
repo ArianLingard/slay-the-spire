@@ -35,6 +35,7 @@ set(GAME_SOURCE
     Classes/sandbox/map_library.cc
     Classes/ui/card_view.cc
     Classes/ui/hp_bar.cc
+    Classes/ui/map_viewport.cc
     Classes/ui/menu_button.cc
     Classes/ui/target_zone.cc
     Classes/ui/text_input.cc
