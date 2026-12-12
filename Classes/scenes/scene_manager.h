@@ -4,6 +4,8 @@
 #ifndef STS_SCENES_SCENE_MANAGER_H_
 #define STS_SCENES_SCENE_MANAGER_H_
 
+#include <memory>
+
 #include "cocos2d.h"
 
 namespace sts::run {
@@ -29,13 +31,14 @@ cocos2d::Scene* CreateScene(SceneId id);
 // Replaces the running scene with the scene for `id`, using a short fade.
 void GoTo(SceneId id);
 
-// The playthrough shared by the level map and battle scenes. It is created
-// by StartNewRun() and owned by the scene manager; nullptr before the first
-// run starts. Scenes must not keep the pointer past the next StartNewRun().
-run::Run* CurrentRun();
+// The playthrough shared by the level map and battle scenes; empty before the
+// first run starts. It is reference counted because a scene can still be on
+// screen (fading out, or running a button callback) when StartNewRun() replaces
+// the run: a scene that keeps the returned pointer keeps its own run alive.
+std::shared_ptr<run::Run> CurrentRun();
 
-// Discards the current run (if any) and starts a fresh one with a random
-// seed.
+// Starts a fresh run with a random seed. Scenes that still hold the previous
+// run keep it alive until they are destroyed.
 void StartNewRun();
 
 // Ends the director loop, which closes the window.

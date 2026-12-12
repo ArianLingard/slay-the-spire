@@ -5,6 +5,7 @@
 #define STS_SCENES_GAME_SCENE_H_
 
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -55,8 +56,13 @@ class GameScene : public cocos2d::Scene {
   void OnTargetClicked(combat::Target target);
   void OnEndTurnClicked();
 
-  run::Run* run_ = nullptr;           // Owned by the scene manager.
+  // This scene shares ownership of its run, so restarting the game from the
+  // result overlay cannot free the run (and its battle) under it.
+  std::shared_ptr<run::Run> run_;
   combat::Battle* battle_ = nullptr;  // Owned by run_.
+  // The battle outlives this scene and may still call back; the flag tells
+  // the callback that the scene is gone.
+  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 
   // Owned by this scene's children.
   ui::HpBar* hero_hp_bar_ = nullptr;

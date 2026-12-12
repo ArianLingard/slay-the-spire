@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <new>
 #include <string>
 #include <vector>
@@ -61,7 +62,7 @@ bool LevelMapScene::Init() {
   if (!cocos2d::Scene::init()) {
     return false;
   }
-  run::Run* run = CurrentRun();
+  const std::shared_ptr<run::Run> run = CurrentRun();
   const combat::Hero& hero = run->hero();
 
   ui::AddBackground(this);
@@ -116,7 +117,7 @@ bool LevelMapScene::Init() {
     const int id = node.id;
     auto* button = ui::MenuButton::Create(
         node.title, cocos2d::Size(kNodeWidth, kNodeHeight), [id]() {
-          run::Run* current = CurrentRun();
+          const std::shared_ptr<run::Run> current = CurrentRun();
           if (current != nullptr && current->EnterLevel(id) != nullptr) {
             GoTo(SceneId::kGame);
           }

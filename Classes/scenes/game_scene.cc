@@ -53,7 +53,7 @@ std::string IntentText(const combat::Intent& intent) {
 }  // namespace
 
 GameScene* GameScene::Create() {
-  run::Run* run = CurrentRun();
+  const std::shared_ptr<run::Run> run = CurrentRun();
   if (run == nullptr || run->state() != run::RunState::kInBattle ||
       run->battle() == nullptr) {
     return nullptr;
@@ -68,10 +68,8 @@ GameScene* GameScene::Create() {
 }
 
 GameScene::~GameScene() {
-  // The battle outlives this scene; make sure it cannot call back into it.
-  if (battle_ != nullptr) {
-    battle_->SetOnChanged(nullptr);
-  }
+  // The battle outlives this scene; make its callback a no-op from now on.
+  *alive_ = false;
 }
 
 bool GameScene::Init() {
@@ -83,7 +81,11 @@ bool GameScene::Init() {
   ui::AddBackground(this);
   BuildHud();
 
-  battle_->SetOnChanged([this]() { RequestRefresh(); });
+  battle_->SetOnChanged([this, alive = alive_]() {
+    if (*alive) {
+      RequestRefresh();
+    }
+  });
   battle_->Start();
   return true;
 }

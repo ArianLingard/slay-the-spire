@@ -3,6 +3,7 @@
 
 #include "scenes/scene_manager.h"
 
+#include <memory>
 #include <random>
 
 #include "cocos2d.h"
@@ -20,8 +21,12 @@ namespace {
 
 constexpr float kFadeSeconds = 0.25f;
 
-// A raw pointer is trivially destructible, so this is a legal static.
-run::Run* g_current_run = nullptr;
+// The holder is allocated once and never freed, so no destructor runs at
+// exit (static storage must be trivially destructible).
+std::shared_ptr<run::Run>& CurrentRunHolder() {
+  static auto* holder = new std::shared_ptr<run::Run>();
+  return *holder;
+}
 
 }  // namespace
 
@@ -52,12 +57,11 @@ void GoTo(SceneId id) {
       cocos2d::TransitionFade::create(kFadeSeconds, scene));
 }
 
-run::Run* CurrentRun() { return g_current_run; }
+std::shared_ptr<run::Run> CurrentRun() { return CurrentRunHolder(); }
 
 void StartNewRun() {
-  delete g_current_run;
   std::random_device random_device;
-  g_current_run = new run::Run(random_device());
+  CurrentRunHolder() = std::make_shared<run::Run>(random_device());
 }
 
 void QuitGame() { cocos2d::Director::getInstance()->end(); }
