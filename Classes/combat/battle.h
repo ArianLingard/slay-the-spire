@@ -5,7 +5,6 @@
 #define STS_COMBAT_BATTLE_H_
 
 #include <cstddef>
-#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -30,39 +29,52 @@ enum class PlayResult {
   kNotEnoughEnergy,
 };
 
-// The facade the UI talks to. It owns the hero, the enemy and the deck, and
-// runs the turn loop:
+// What happened in one battle, for the settlement screen.
+struct BattleSummary {
+  int turns = 0;
+  int cards_played = 0;
+  int enemies_defeated = 0;
+  int hero_hp_at_start = 0;
+  int hero_hp_lost = 0;  // hp_at_start - current hp (never negative)
+};
+
+// The facade the UI talks to. A battle borrows the hero and the deck from its
+// caller (a Run keeps both alive across battles, so hp and the card
+// collection carry over) and owns the enemies and the log.
 //
 //   Start -> player turn (restore energy, draw 5) -> player plays cards ->
-//   EndPlayerTurn -> enemy acts -> check hp -> next player turn or result.
+//   EndPlayerTurn -> every enemy acts in order -> check hp -> next player
+//   turn or result.
 //
 // A play is checked in this order: battle over, turn, hand index, target,
-// energy. Hp is checked right after each effect. The enemy dying ends the battle
-// immediately (it does not act); the hero dying ends it as a defeat.
-// Rejected operations never spend energy or move cards.
+// energy. A card's target must have the right side and, for enemies, an
+// index that still exists. Hp is checked right after each effect: a dead
+// enemy is removed from the field at once, the battle is won when no enemy is
+// left, and the hero dying ends it as a defeat even if enemies are still due
+// to act. Rejected operations never spend energy or move cards.
 class Battle {
  public:
   static constexpr int kCardsPerTurn = 5;
 
-  // `seed` drives shuffling.
-  Battle(std::unique_ptr<Hero> hero, std::unique_ptr<Enemy> enemy,
-         std::vector<std::unique_ptr<Card>> starting_cards,
-         std::uint32_t seed);
+  // `hero` and `deck` must outlive the battle.
+  Battle(Hero& hero, Deck& deck,
+         std::vector<std::unique_ptr<Enemy>> enemies);
 
   Battle(const Battle&) = delete;
   Battle& operator=(const Battle&) = delete;
 
-  // Shuffles the deck, plans the enemy's first intent and begins the first
-  // player turn. Does nothing unless the phase is kSetup.
+  // Gathers and shuffles the deck, plans every enemy's first intent and
+  // begins the first player turn. Does nothing unless the phase is kSetup.
   void Start();
 
-  // Tries to play the hand card at `hand_index` on `target`. The target must
+  // Tries to play the hand card at `hand_index` on `target`. The side must
   // match the card (attack -> enemy, defend -> hero). See PlayResult for why
   // a play can be refused; last_message() describes the outcome either way.
-  PlayResult TryPlayCard(std::size_t hand_index, TargetSide target);
+  PlayResult TryPlayCard(std::size_t hand_index, Target target);
 
-  // Ends the player's turn: discards the hand, lets the enemy act, then
-  // starts the next turn unless someone died. Ignored outside kPlayerTurn.
+  // Ends the player's turn: discards the hand, lets each living enemy act in
+  // order, then starts the next turn unless someone died. Ignored outside
+  // kPlayerTurn.
   void EndPlayerTurn();
 
   BattlePhase phase() const { return phase_; }
@@ -70,10 +82,14 @@ class Battle {
     return phase_ == BattlePhase::kVictory || phase_ == BattlePhase::kDefeat;
   }
   int turn() const { return turn_; }
-  const Hero& hero() const { return *hero_; }
-  const Enemy& enemy() const { return *enemy_; }
+  const Hero& hero() const { return hero_; }
+  // Living enemies only, in action order.
+  const std::vector<std::unique_ptr<Enemy>>& enemies() const {
+    return enemies_;
+  }
   const Deck& deck() const { return deck_; }
   const BattleLog& log() const { return log_; }
+  BattleSummary summary() const;
 
   // One line of feedback about the latest operation, for display.
   const std::string& last_message() const { return last_message_; }
@@ -83,21 +99,21 @@ class Battle {
 
  private:
   void BeginPlayerTurn();
+  void RemoveDeadEnemies();
   void Notify() const;
 
-  std::unique_ptr<Hero> hero_;
-  std::unique_ptr<Enemy> enemy_;
-  Deck deck_;
+  Hero& hero_;
+  Deck& deck_;
+  std::vector<std::unique_ptr<Enemy>> enemies_;
   BattleLog log_;
   BattlePhase phase_ = BattlePhase::kSetup;
   int turn_ = 0;
+  int cards_played_ = 0;
+  int enemies_defeated_ = 0;
+  int hero_hp_at_start_ = 0;
   std::string last_message_;
   std::function<void()> on_changed_;
 };
-
-// Builds the default minimal battle: hero 30 hp / 3 energy, a 15 hp slime
-// that hits for 6, and a 10-card starter deck.
-std::unique_ptr<Battle> CreateStarterBattle(std::uint32_t seed);
 
 }  // namespace sts::combat
 

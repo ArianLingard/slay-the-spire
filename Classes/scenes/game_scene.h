@@ -5,32 +5,37 @@
 #define STS_SCENES_GAME_SCENE_H_
 
 #include <cstddef>
-#include <memory>
 #include <optional>
 #include <string>
 
 #include "cocos2d.h"
 #include "combat/battle.h"
+#include "run/run.h"
 #include "ui/hp_bar.h"
 #include "ui/menu_button.h"
 #include "ui/target_zone.h"
 
 namespace sts::scenes {
 
-// The battle screen. It owns a combat::Battle, forwards the player's clicks to
-// it, and redraws everything from the battle's read-only state after each
-// change. It never modifies battle data itself.
+// The battle screen of the level the current run just entered. It forwards
+// the player's clicks to the battle, and redraws everything from the
+// battle's read-only state after each change. It never modifies battle data
+// itself. When the battle ends it asks the run to settle and shows the
+// result.
 //
 // Playing a card takes two clicks: first the card is selected (chosen but not
-// played), then a target panel is clicked. Whether the target is legal is
-// decided by the battle, not here; the screen only highlights the legal side.
+// played), then a target panel is clicked: the hero's panel or one of the
+// enemies' panels. Whether the target is legal is decided by the battle, not
+// here; the screen only highlights the legal panels.
 class GameScene : public cocos2d::Scene {
  public:
-  // Returns an autoreleased scene, or nullptr if initialization fails.
+  // Returns an autoreleased scene, or nullptr when the current run is not
+  // waiting in a battle.
   static GameScene* Create();
 
   GameScene(const GameScene&) = delete;
   GameScene& operator=(const GameScene&) = delete;
+  ~GameScene() override;
 
  private:
   GameScene() = default;
@@ -38,29 +43,29 @@ class GameScene : public cocos2d::Scene {
   bool Init();
   void BuildHud();
 
-  // Redraws on the next frame. Clicks arrive from inside a card's own touch
-  // handler, which must not be destroyed while it is still running.
+  // Redraws on the next frame. Clicks arrive from inside a card's or panel's
+  // own touch handler, which must not be destroyed while it is still running.
   void RequestRefresh();
   void Refresh();
+  void RefreshEnemies(const combat::Card* selected);
   void RefreshHand();
   void ShowResultOverlay();
 
   void OnCardClicked(std::size_t hand_index);
-  void OnTargetClicked(combat::TargetSide side);
+  void OnTargetClicked(combat::Target target);
   void OnEndTurnClicked();
 
-  std::unique_ptr<combat::Battle> battle_;
+  run::Run* run_ = nullptr;           // Owned by the scene manager.
+  combat::Battle* battle_ = nullptr;  // Owned by run_.
 
   // Owned by this scene's children.
   ui::HpBar* hero_hp_bar_ = nullptr;
-  ui::HpBar* enemy_hp_bar_ = nullptr;
   cocos2d::Label* hero_status_label_ = nullptr;
-  cocos2d::Label* enemy_intent_label_ = nullptr;
   cocos2d::Label* pile_label_ = nullptr;
   cocos2d::Label* message_label_ = nullptr;
   cocos2d::Label* log_label_ = nullptr;
   ui::TargetZone* hero_zone_ = nullptr;
-  ui::TargetZone* enemy_zone_ = nullptr;
+  cocos2d::Node* enemy_layer_ = nullptr;  // Rebuilt on every refresh.
   cocos2d::Node* hand_layer_ = nullptr;
   ui::MenuButton* end_turn_button_ = nullptr;
   cocos2d::Node* result_overlay_ = nullptr;

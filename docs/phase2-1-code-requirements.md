@@ -1,7 +1,9 @@
-# 第二阶段 2.1「最小轮次模板」代码需求说明
+# 第二阶段代码说明
 
-> 本文把 2.1 的功能清单翻译成可直接照着写代码的规格：谁是一个对象、对象内部封装什么数据与函数、函数用什么算法、类之间如何继承与多态协作。
-> 适用范围：只做「一个英雄 + 一个敌人 + 两种卡牌 + 一个回合循环」，不做卡组构筑、遗物、多敌人、联机。
+> 本文说明第二阶段两个小阶段的代码：谁是一个对象、对象内部封装什么数据与函数、函数用什么算法、类之间如何继承与多态协作。
+> - 2.1 最小轮次模板：一个英雄 + 一个敌人 + 两种卡牌 + 一个回合循环。
+> - 2.2 完整多关卡战斗流程：在 2.1 之上扩展为多敌人、多关卡（1 个起点 + 2 个分支），英雄生命与卡组跨关卡保留。
+> 不涉及卡组构筑、遗物、联机。文中凡标注「（2.2）」的是 2.2 新增或改动的部分。
 > 代码标准与命名遵循 `AGENTS.md` 指向的 Google C++ Style Guide（C++17）。所有新代码放在 `sts` 命名空间下，文件后缀 `.cc`/`.h`。
 
 ---
@@ -16,11 +18,15 @@
 |  ui/hp_bar          血条控件（含灰色护盾覆盖层）                                 |
 |  ui/card_view       手牌卡片控件（含「已选择、未发出」状态）                    |
 |  ui/target_zone     角色面板上的可点击目标区（合法/非法目标高亮）               |
+|  scenes/level_map_scene  （2.2）关卡地图：显示流程、选择进入的关卡              |
 +----------------------------------+-----------------------------------------------+
+                                   |  调用 EnterLevel / Settle（跑局）
                                    |  调用 TryPlayCard / EndPlayerTurn
-                                   |  读取 hero() / enemy() / deck() / phase()
+                                   |  读取 hero() / enemies() / deck() / phase()
 +----------------------------------v-----------------------------------------------+
-|  combat/battle       战斗门面：持有英雄、敌人、卡组，驱动回合状态机              |
+|  run/run             （2.2）一局游戏：持有英雄、卡组、关卡进度，结算每场战斗     |
+|  run/level_map       （2.2）关卡图：节点（敌人配置）与后继关系                  |
+|  combat/battle       战斗门面：借用英雄与卡组，持有敌人，驱动回合状态机          |
 |  combat/hero         英雄（能量、护盾继承自 Combatant）                          |
 |  combat/enemy        敌人基类（意图）与具体敌人                                  |
 |  combat/combatant    战斗单位抽象基类（生命、护盾、伤害结算）                    |
@@ -32,7 +38,7 @@
 
 硬性约束：
 
-1. `Classes/combat/` 下的文件**不允许** `#include "cocos2d.h"`，也不使用 `cocos2d::` 任何符号。这样战斗规则可以脱离图形环境单独编译、单独测试（为后续加分项「可运行的单元测试」打基础）。
+1. `Classes/combat/` 与 `Classes/run/` 下的文件**不允许** `#include "cocos2d.h"`，也不使用 `cocos2d::` 任何符号。这样战斗规则可以脱离图形环境单独编译、单独测试（为后续加分项「可运行的单元测试」打基础）。
 2. 表现层只做两件事：把玩家操作转成 `Battle` 的方法调用；在每次操作后调用一次刷新函数，把 `Battle` 的只读状态画到屏幕上。表现层不修改任何战斗数据。
 3. 所有随机行为（洗牌）必须能注入种子，便于复现和测试。
 
@@ -163,7 +169,7 @@ class Enemy : public Combatant {
 
 - `TakeTurn` 是**模板方法模式**：固定「清空自己的护盾 → 执行当前意图 → 记录日志」三步，子类只覆写执行细节。
 - `ChooseNextIntent` 在战斗开始和每回合敌人回合结束后调用，保证玩家在自己回合中看到的始终是「下一次真正会执行」的意图。
-- 如果某个敌人在玩家回合中因状态变化改写了意图（2.2 再实现），必须调用 `SetIntent`，界面刷新时以 `intent()` 为准。
+- 如果某个敌人在玩家回合中因状态变化改写了意图（本阶段的敌人没有用到），必须调用 `SetIntent`，界面刷新时以 `intent()` 为准。
 
 2.1 只实现一个具体敌人，但按「基类 + 子类」搭好结构：
 
@@ -180,9 +186,43 @@ class Slime final : public Enemy {   // 名字可自拟，如「史莱姆」「�
 };
 ```
 
-默认战斗里为了快速测试，用的是 `Slime(15, 6)`（见 2.7 的 `CreateStarterBattle`）。
+2.1 的意图可以固定，但 `ChooseIntent` 必须是虚函数，增加「根据状态改变意图」的敌人时只新增子类，不动战斗流程与界面。
 
-2.1 的意图可以固定，但 `ChooseIntent` 必须是虚函数，2.2 增加「根据状态改变意图」的敌人时只新增子类，不动战斗流程与界面。
+**（2.2）每个敌人有独立的属性与行动。** `Slime` 的构造函数多了一个名字参数（同一场战斗里两只史莱姆需要区分，如「史莱姆甲」「史莱姆乙」），并新增第二个具体敌人：
+
+```cpp
+// 交替「防御 → 攻击」，从防御开始；用自己的回合计数，互不影响。
+class Shellback final : public Enemy {
+ public:
+  Shellback(int max_hp, int block, int attack_damage,
+            std::string name = "甲壳虫");
+ protected:
+  Intent ChooseIntent(const Hero& hero) const override;  // attack_next_ ? 攻击 : 防御
+  void ExecuteIntent(Hero& hero, BattleLog& log) override;  // 执行后翻转 attack_next_
+ private:
+  int block_;
+  int attack_damage_;
+  bool attack_next_ = false;
+};
+```
+
+`Shellback` 的防御意图在它自己的回合执行：`GainBlock(block_)`。因为敌人护盾在**自己的回合开始时**才清空，所以这层护盾会一直保留到玩家出完牌、下一次敌人回合开始前，玩家的攻击要先打掉护盾。
+
+关卡数据只描述「要哪些敌人」，由工厂函数按描述造出对象，关卡定义因此不依赖具体类：
+
+```cpp
+enum class EnemyKind { kSlime, kShellback };
+
+struct EnemySpec {                // 纯数据
+  EnemyKind kind = EnemyKind::kSlime;
+  std::string name;
+  int max_hp = 10;
+  int value = 5;                  // 攻击伤害
+  int block = 0;                  // 仅甲壳虫使用
+};
+
+std::unique_ptr<Enemy> MakeEnemy(const EnemySpec& spec);
+```
 
 ### 2.4 `Card`——卡牌抽象基类（`combat/card.h/.cc`）
 
@@ -192,6 +232,14 @@ class Slime final : public Enemy {   // 名字可自拟，如「史莱姆」「�
 enum class CardKind { kAttack, kSkill };
 // 一张牌可以落在谁身上：攻击牌只能指向敌人，防御牌只能指向英雄。
 enum class TargetSide { kHero, kEnemy };
+
+// （2.2）玩家实际点中的目标：哪一侧，以及（敌方时）场上第几个敌人。
+struct Target {
+  TargetSide side = TargetSide::kEnemy;
+  std::size_t enemy_index = 0;   // 仅 side == kEnemy 时有意义
+  static Target OnHero();
+  static Target OnEnemy(std::size_t index);
+};
 
 class Card {
  public:
@@ -205,7 +253,9 @@ class Card {
   TargetSide target() const;    // 由具体卡牌在构造时固定
 
   // 结算效果。调用前 Battle 已校验：玩家回合、索引、目标、能量。
-  virtual void Play(Hero& hero, Enemy& enemy, BattleLog& log) const = 0;
+  // （2.2）target 是 Battle 按玩家选择解析出的那个单位（敌人或英雄本身），
+  // 卡牌不再知道「场上有几个敌人」。
+  virtual void Play(Hero& hero, Combatant& target, BattleLog& log) const = 0;
   // 界面显示用的一行效果描述，例如「造成 6 点伤害」。
   virtual std::string Description() const = 0;
 
@@ -226,7 +276,7 @@ class Card {
 class AttackCard final : public Card {
  public:
   AttackCard(std::string name, int cost, int damage);   // target = kEnemy
-  void Play(Hero& hero, Enemy& enemy, BattleLog& log) const override;
+  void Play(Hero& hero, Combatant& target, BattleLog& log) const override;
   std::string Description() const override;   // "造成 6 点伤害"
  private:
   int damage_;
@@ -235,7 +285,7 @@ class AttackCard final : public Card {
 class DefendCard final : public Card {
  public:
   DefendCard(std::string name, int cost, int block);    // target = kHero
-  void Play(Hero& hero, Enemy& enemy, BattleLog& log) const override;
+  void Play(Hero& hero, Combatant& target, BattleLog& log) const override;
   std::string Description() const override;   // "获得 5 点护盾"
  private:
   int block_;
@@ -244,12 +294,20 @@ class DefendCard final : public Card {
 
 实现要求：
 
-- `AttackCard::Play`：调用 `enemy.TakeDamage(damage_)`，把「造成 X 伤害（护盾吸收 Y）」写入日志。目标归属由 `target()` 声明为 `kEnemy`，由 `Battle` 在出牌前校验。
+- `AttackCard::Play`：调用 `target.TakeDamage(damage_)`，把「造成 X 伤害（护盾吸收 Y）」写入日志。目标归属由 `target()` 声明为 `kEnemy`，由 `Battle` 在出牌前校验。
 - `DefendCard::Play`：调用 `hero.GainBlock(block_)`，写日志；`target()` 声明为 `kHero`。
+- （2.2）卡牌同样有纯数据的描述和工厂函数，卡组可以用「配方」重建或扩充，调用方不必知道具体类：
+
+  ```cpp
+  struct CardSpec { CardKind kind; std::string name; int cost; int value; };
+  std::unique_ptr<Card> MakeCard(const CardSpec& spec);   // kAttack→AttackCard，kSkill→DefendCard
+  ```
 - 界面不写「如果是攻击牌就指向敌人」的分支：它只读 `target()` 决定高亮哪一侧。新增卡牌类型时，只要在构造时声明目标，界面与 `Battle` 都不用改。
 - 卡牌对象构造后不再改变（`Play` 为 `const`）。牌组里存放的是 `std::unique_ptr<Card>`，通过基类指针调用 `Play`，玩家不需要知道手里是哪一种牌——这就是运行时多态。
 
 ### 2.5 `Deck`——卡组与三个牌堆（`combat/deck.h/.cc`）
+
+（2.2）`Deck` 的生命周期从「一场战斗」变成「一局游戏」：它由 `Run` 持有，`Battle` 只借用。每场战斗开始时 `Reset()` 把手牌与弃牌堆全部收回抽牌堆并重新洗牌，所以卡牌总数始终不变，英雄的牌组跨关卡保留。
 
 把「抽牌堆 / 手牌 / 弃牌堆」和洗牌、抽牌、弃牌算法封装在一个类里，三堆数据对外只读。
 
@@ -268,7 +326,8 @@ class Deck {
 
   // 打出第 index 张手牌：再次校验索引与费用，成功则扣能量、结算效果、
   // 把该牌移入弃牌堆并返回 true。
-  bool PlayCard(std::size_t index, Hero& hero, Enemy& enemy, BattleLog& log);
+  bool PlayCard(std::size_t index, Hero& hero, Combatant& target,
+                BattleLog& log);
 
   // 回合结束：整手牌进入弃牌堆。
   void DiscardHand();
@@ -277,6 +336,7 @@ class Deck {
   int draw_pile_size() const;
   int discard_pile_size() const;
   int hand_size() const;
+  int total_cards() const;                        // 三堆合计，恒定不变
   const Card* CardAt(std::size_t index) const;   // 只读，越界返回 nullptr
 
  private:
@@ -295,6 +355,7 @@ class Deck {
 - **洗牌**：使用 `std::shuffle(pile->begin(), pile->end(), rng_)`，`rng_` 为 `std::mt19937`，以构造参数 `seed` 初始化。禁止自己写 `rand() % n` 式的取模洗牌。
 - **抽牌**（`Draw`）：循环 `count` 次，每次先检查 `draw_pile_` 是否为空；空则调用 `ReshuffleDiscardIntoDraw()`（把弃牌堆整体 `std::move` 到抽牌堆后洗牌）；仍为空则 `break`。非空时把 `draw_pile_.back()` 移入手牌，`pop_back`。手牌上限 10 张，满了停止抽牌并写日志。
 - **打出**：先确认 `index` 合法，再取出 `hand_[index]`；`Battle` 负责校验回合、目标与能量，`Deck` 负责扣除能量、调用 `card->Play(...)`、把该 `unique_ptr` 移入 `discard_pile_`、写日志。失败时手牌、能量、牌堆一律不变。
+- **抽牌数量不足与防重复**（2.2）：每张牌是一个 `unique_ptr`，始终只存在于三个容器中的一个，移动用 `std::move`，所以同一张牌不可能被抽两次；抽牌时两堆都空就提前结束，返回实际抽到的张数，调用方不用额外处理。
 - **弃手牌**：`DiscardHand` 把整手牌按顺序移入弃牌堆（洗牌在下次抽牌时才发生）。
 
 ### 2.6 `BattleLog`——战斗日志（`combat/battle_log.h/.cc`）
@@ -331,25 +392,27 @@ enum class PlayResult {
 
 class Battle {
  public:
-  // takes ownership of hero/enemy；seed 用于洗牌，便于复现。
-  Battle(std::unique_ptr<Hero> hero, std::unique_ptr<Enemy> enemy,
-         std::vector<std::unique_ptr<Card>> starting_deck, std::uint32_t seed);
+  // （2.2）借用英雄与卡组（由 Run 持有、跨战斗保留），自己持有一组敌人。
+  Battle(Hero& hero, Deck& deck, std::vector<std::unique_ptr<Enemy>> enemies);
 
   void Start();                            // 初始化 -> 进入第一个英雄回合
 
   static constexpr int kCardsPerTurn = 5;
 
-  // 把手牌的第 hand_index 张打到 target 上；目标必须与卡的 target() 一致。
-  PlayResult TryPlayCard(std::size_t hand_index, TargetSide target);
+  // 把手牌的第 hand_index 张打到 target 上；target.side 必须与卡的 target()
+  // 一致，打敌人时 target.enemy_index 必须是场上还存在的敌人。
+  PlayResult TryPlayCard(std::size_t hand_index, Target target);
   void EndPlayerTurn();                    // 弃手牌 -> 敌人行动 -> 下一回合
 
   BattlePhase phase() const;
   bool IsOver() const;                     // kVictory 或 kDefeat
   int turn() const;
   const Hero& hero() const;
-  const Enemy& enemy() const;
+  // （2.2）只含还活着的敌人，按行动顺序排列；死亡的敌人已从中移除。
+  const std::vector<std::unique_ptr<Enemy>>& enemies() const;
   const Deck& deck() const;
   const BattleLog& log() const;
+  BattleSummary summary() const;           // （2.2）战斗结算用的统计
   const std::string& last_message() const; // 给界面显示的一句反馈
 
   // 状态变化回调；界面注册后每次操作结束会收到一次通知。
@@ -357,16 +420,116 @@ class Battle {
 };
 ```
 
-`Battle` 内部固定持有 `std::unique_ptr<Hero>`、`std::unique_ptr<Enemy>`（通过基类指针持有敌人，2.2 换敌人类型不用改 `Battle`），以及一个 `Deck`。
-
-另外提供一个自由函数组装默认战斗，界面只调用它：
+`Battle` 持有 `Hero&` 与 `Deck&`（借用，不拥有）和 `std::vector<std::unique_ptr<Enemy>>`（通过基类指针持有敌人，换敌人类型不用改 `Battle`）。
 
 ```cpp
-// 英雄 30 血 / 3 能量，史莱姆 15 血 / 攻击 6，10 张初始牌。
-std::unique_ptr<Battle> CreateStarterBattle(std::uint32_t seed);
+// 一场战斗的统计，用于结算界面。
+struct BattleSummary {
+  int turns = 0;
+  int cards_played = 0;
+  int enemies_defeated = 0;
+  int hero_hp_at_start = 0;
+  int hero_hp_lost = 0;      // 开战时生命 - 当前生命，不为负
+};
 ```
 
-初始牌组：5 张「打击」（1 费，6 伤害）、4 张「防御」（1 费，5 护盾）、1 张「重击」（2 费，14 伤害）。
+初始牌组由 `run::DefaultDeckRecipe()` 给出：5 张「打击」（1 费，6 伤害）、4 张「防御」（1 费，5 护盾）、1 张「重击」（2 费，14 伤害）。英雄为「战士」30 血、3 能量。
+
+### 2.8 `LevelMap`——关卡图（`run/level_map.h/.cc`，2.2）
+
+用最简单的有向图表示关卡流程：节点是一场普通战斗，边表示通关后可以去哪里。
+
+```cpp
+struct LevelNode {
+  int id = 0;
+  std::string title;
+  int depth = 0;                          // 离起点几步，界面按它分列
+  std::vector<combat::EnemySpec> enemies; // 本关的敌人配置
+  std::vector<int> next;                  // 通关后可选的下一关
+};
+
+class LevelMap {
+ public:
+  static LevelMap CreateDefault();        // 起点 + 两个分支
+  int start_id() const;
+  const std::vector<LevelNode>& nodes() const;
+  const LevelNode* Find(int id) const;    // 找不到返回 nullptr
+};
+```
+
+默认地图（3 个普通关卡，1 个起点下有 2 个分支）：
+
+| id | 关卡 | 敌人 | 后继 |
+| --- | --- | --- | --- |
+| 0 | 起点：训练场 | 史莱姆（15 血，攻击 6） | 1、2 |
+| 1 | 林间小径 | 史莱姆甲、史莱姆乙（各 10 血，攻击 4） | 无 |
+| 2 | 岩石洞窟 | 甲壳虫（18 血，防御 6 / 攻击 8 交替）、小史莱姆（8 血，攻击 4） | 无 |
+
+关卡的数值只出现在 `CreateDefault` 一处；增加关卡只需追加节点，不改 `Run` 与界面。
+
+### 2.9 `Run`——一局游戏（`run/run.h/.cc`，2.2）
+
+`Run` 持有所有「比一场战斗活得久」的东西：英雄、卡组、关卡图、通关进度。它是持续状态管理的唯一负责人。
+
+```cpp
+enum class RunState { kChoosingLevel, kInBattle, kWon, kLost };
+
+struct Settlement {              // 一场战斗结束后的结算
+  int level_id = 0;
+  bool won = false;
+  combat::BattleSummary summary;
+  int hero_hp = 0;
+  int hero_max_hp = 0;
+  bool run_finished = false;     // 通关最后一关或失败
+};
+
+class Run {
+ public:
+  explicit Run(std::uint32_t seed);
+
+  RunState state() const;
+  const combat::Hero& hero() const;
+  const combat::Deck& deck() const;
+  const LevelMap& map() const;
+  const std::vector<int>& available_levels() const;  // 现在可选的关卡
+  const std::vector<int>& cleared_levels() const;    // 已通过，按顺序
+
+  // 只有 id 在 available_levels() 里才成功：造出该关的 Battle，进入 kInBattle。
+  combat::Battle* EnterLevel(int id);
+  combat::Battle* battle();
+  int current_level() const;
+
+  // 战斗结束后调用：记录结果、推进状态。战斗未结束返回 nullptr；重复调用
+  // 返回同一份结算，不会重复推进。
+  const Settlement* Settle();
+};
+```
+
+状态转移：
+
+```
+kChoosingLevel --EnterLevel(id)--> kInBattle --Settle(胜, 还有后继)--> kChoosingLevel
+                                           |--Settle(胜, 无后继)----> kWon
+                                           +--Settle(败)-------------> kLost
+```
+
+`Settle()` 的算法：
+
+1. 战斗没结束返回 `nullptr`；已经结算过直接返回上次的结果。
+2. 读取 `Battle::summary()`、英雄当前生命，写入 `Settlement`。
+3. 英雄**生命原样保留**，只清空护盾、回满能量（它们只属于单场战斗）。
+4. 失败 → `kLost`，可选关卡清空；胜利 → 把本关加入 `cleared_levels_`，可选关卡设为本关的 `next`；`next` 为空则 `kWon`，否则回到 `kChoosingLevel`。
+
+**持续状态如何保证：**
+
+| 状态 | 保存在 | 跨关卡行为 |
+| --- | --- | --- |
+| 英雄生命 | `Run::hero_` | 不回血，下一关带着剩余生命进入 |
+| 卡组 | `Run::deck_` | 同一个 `Deck`，下一场 `Reset()` 把手牌/弃牌堆收回抽牌堆再洗牌 |
+| 手牌 | `Deck` | 回合结束整手弃掉；战斗结束后下一场开始前被收回，不会残留 |
+| 能量 | `Hero` | 每个玩家回合开始回满，结算时也回满 |
+| 护盾 | `Combatant` | 自己回合开始清零，结算时清零 |
+| 敌人 | `Battle::enemies_` | 每场战斗按关卡配置新建，死亡即移除，不带入下一关 |
 
 ---
 
@@ -381,7 +544,7 @@ std::unique_ptr<Battle> CreateStarterBattle(std::uint32_t seed);
                              │   （敌人死亡或英雄死亡时直接去终局）
                              v
                         kEnemyTurn
-                             │  敌人 TakeTurn 完成、检查死亡
+                             │  所有敌人依次 TakeTurn、检查英雄死亡
                              │
                              +──────> kPlayerTurn（开始下一轮）
                              │
@@ -392,9 +555,9 @@ std::unique_ptr<Battle> CreateStarterBattle(std::uint32_t seed);
 
 **`Start()`**
 
-1. 记录「战斗开始」。
-2. `deck_.Reset()`：把全部初始卡牌洗入抽牌堆。
-3. `enemy_.ChooseNextIntent()`：决定第一个意图，供玩家查看。
+1. 记录开局英雄生命（供结算算损失），写日志「战斗开始：英雄 对阵 敌人们」。
+2. `deck_.Reset()`：把全部卡牌收回抽牌堆并洗牌。
+3. （2.2）对每个敌人调用 `ChooseNextIntent(hero)`：每个敌人各自决定第一个意图，供玩家查看。
 4. 进入 `BeginPlayerTurn()`。
 
 **`BeginPlayerTurn()`（私有）**
@@ -410,24 +573,29 @@ std::unique_ptr<Battle> CreateStarterBattle(std::uint32_t seed);
 
 1. 战斗已结束 → 返回 `kBattleEnded`；`phase_ != kPlayerTurn` → 返回 `kNotPlayerTurn`。
 2. `index` 越界（`CardAt(index) == nullptr`）→ 返回 `kInvalidHandIndex`。
-3. `card->target() != target` → 返回 `kInvalidTarget`，消息形如「「打击」只能对敌人使用」「「防御」只能对自己使用」。
+3. `card->target() != target.side` → 返回 `kInvalidTarget`，消息形如「「打击」只能对敌人使用」「「防御」只能对自己使用」；（2.2）打敌人时 `target.enemy_index >= enemies_.size()` 也返回 `kInvalidTarget`，消息「这个敌人已经不在场上」。
 4. `hero_.CanAfford(cost)` 为假 → 返回 `kNotEnoughEnergy`，消息写明「能量不足」。
-5. `deck_.PlayCard(index, hero_, enemy_, log_)` 扣能量并结算效果，该牌移入弃牌堆。
-6. 检查 `enemy_.IsAlive()`：若已死亡 → `phase_ = kVictory`，写日志。
+5. 把 `target` 解析成具体单位（英雄，或 `enemies_[enemy_index]`），`deck_.PlayCard(index, hero_, 该单位, log_)` 扣能量并结算效果，该牌移入弃牌堆。
+6. （2.2）`RemoveDeadEnemies()`：把 `hp <= 0` 的敌人从 `enemies_` 中移除（`std::stable_partition` 保持剩余敌人的顺序），逐个写「X 被击败」日志；若 `enemies_` 变空 → `phase_ = kVictory`。
 7. 触发 `on_changed`，返回 `kOk`。
 
 **`EndPlayerTurn()`**
 
 1. 仅当 `phase_ == kPlayerTurn` 时才继续，否则忽略。
 2. `deck_.DiscardHand()`。
-3. `phase_ = kEnemyTurn`；`enemy_.OnTurnStart()`（清空敌人护盾，2.1 无实际影响）。
-4. `enemy_.TakeTurn(hero_, log_)`：按 `intent()` 执行，攻击即 `hero_.TakeDamage(value)` 并写日志。
-5. 检查 `hero_.IsAlive()`：死亡 → `phase_ = kDefeat`，写日志，结束。
-6. `enemy_.ChooseNextIntent()`：规划下一回合意图。
-7. 进入 `BeginPlayerTurn()`（下一轮）。
-8. 任一步骤后如果战斗已结束，不再进入下一回合。
+3. `phase_ = kEnemyTurn`。
+4. （2.2）按 `enemies_` 的顺序**依次**调用每个敌人的 `TakeTurn(hero_, log_)`：先清自己的护盾，再按自己的 `intent()` 行动。每个敌人行动后立即检查 `hero_.IsAlive()`：死亡 → `phase_ = kDefeat`，写日志，**后面的敌人不再行动**，直接结束。
+5. 全部行动完且英雄存活，对每个敌人调用 `ChooseNextIntent(hero_)`：规划下一回合意图。
+6. 进入 `BeginPlayerTurn()`（下一轮）。
 
-**胜负判定**：任何一次伤害结算之后立即检查 `hp <= 0`；英雄死亡优先结束战斗，不再结算后续效果；敌人死亡立即胜利，敌人不再执行本回合行动。
+**胜负判定**：任何一次伤害结算之后立即检查 `hp <= 0`；英雄死亡优先结束战斗，不再结算后续效果；每个敌人独立死亡并被移除，场上敌人全部死亡才算胜利，已死亡的敌人不会再行动。
+
+**跑局流程**（2.2，由 `Run` 与场景配合完成）：
+
+1. 角色选择点「进入游戏」→ 新建 `Run` → 关卡地图（只有起点可点）。
+2. 点关卡 → `Run::EnterLevel(id)` → 进入战斗界面，`Battle::Start()`。
+3. 战斗结束 → 界面调用 `Run::Settle()` → 显示结算（用时回合数、打出牌数、击败敌人数、剩余/损失生命）。
+4. 胜利且还有后继 →「选择下一关」回到地图，已通过的关卡变暗，只剩后继关卡可点；最后一关胜利显示「通关」；失败显示「失败」并可「重新开始」（新建 `Run`）。
 
 ---
 
@@ -436,7 +604,7 @@ std::unique_ptr<Battle> CreateStarterBattle(std::uint32_t seed);
 | 基类 | 派生类 | 虚函数 | 为什么这样设计 |
 | --- | --- | --- | --- |
 | `Combatant`（抽象） | `Hero`、`Enemy` 及其子类 | `OnTurnStart`（纯虚） | 生命、护盾、伤害结算只实现一次，规则不可能在英雄和敌人之间漂移 |
-| `Enemy`（抽象） | `Slime`（2.2 起再加更多） | `ChooseIntent`、`ExecuteIntent`（均纯虚） | `Battle` 通过 `Enemy&` 驱动敌人，新增敌人只写子类；意图展示与执行流程统一 |
+| `Enemy`（抽象） | `Slime`、`Shellback`（2.2） | `ChooseIntent`、`ExecuteIntent`（均纯虚） | `Battle` 通过 `Enemy&` 驱动一组敌人，每个敌人有自己的意图与行动；新增敌人只写子类，意图展示与执行流程统一 |
 | `Card`（抽象） | `AttackCard`、`DefendCard` | `Play`、`Description`（纯虚）、`target`（构造时固定的数据） | 牌堆只保管 `unique_ptr<Card>`，出牌时不写 `if (kind == attack)` 分支；新增卡牌类型不动 `Deck` 与 `Battle` |
 
 写作要求：
@@ -448,11 +616,12 @@ std::unique_ptr<Battle> CreateStarterBattle(std::uint32_t seed);
 
 **要满足的 C++ 特性（答辩可写）**
 
-1. **类与继承、多态**：`Combatant → Hero/Enemy → Slime`、`Card → AttackCard/DefendCard`，严格按上表。
+1. **类与继承、多态**：`Combatant → Hero/Enemy → Slime/Shellback`、`Card → AttackCard/DefendCard`，严格按上表。
 2. **STL 容器与智能指针**：`std::vector<std::unique_ptr<Card>>` 管理三个牌堆，所有权单一且随 `Deck` 析构自动释放；`std::vector<std::string>` 保存日志。
 3. **函数对象**：`Battle::SetOnChanged(std::function<void()>)` 用于状态变化通知，界面不必继承 `Battle`。
 4. **枚举类**：`BattlePhase`、`PlayResult`、`CardKind`、`IntentKind`、`TargetSide` 全部用 `enum class`，避免裸 `int` 状态码。
-5. **模板/算法库**：`std::shuffle`、`std::min/max`、`std::move` 与 `std::mt19937` 完成可复现的洗牌；`std::optional<std::size_t>` 表示「当前没有选中的牌」。
+5. **工厂函数与描述结构**（2.2）：`MakeCard(CardSpec)`、`MakeEnemy(EnemySpec)` 让关卡和卡组配方只写数据，不依赖具体类。
+6. **模板/算法库**：`std::shuffle`、`std::min/max`、`std::move` 与 `std::mt19937` 完成可复现的洗牌；`std::optional<std::size_t>` 表示「当前没有选中的牌」。
 
 ---
 
@@ -465,12 +634,13 @@ std::unique_ptr<Battle> CreateStarterBattle(std::uint32_t seed);
 | 区域 | 内容 | 刷新时机 |
 | --- | --- | --- |
 | 左侧英雄面板 | 名称、血条（含灰色护盾层与「（护盾 N）」）、「能量 当前/上限」 | 每次 `on_changed` |
-| 右侧敌人面板 | 名称、血条（同上）、意图文字「意图：攻击 6」或「意图：防御 5」 | 每次 `on_changed` |
+| 右侧敌人面板 | （2.2）每个活着的敌人一个面板，按数量整体居中：名称、血条（同上）、各自的意图文字「意图：攻击 6」或「意图：防御 5」；死亡的敌人不再有面板 | 每次 `on_changed` |
 | 底部手牌区 | 每张牌一个 `CardView`：名称、费用角标、效果描述；能量不足时变灰；选中的牌金色双框并上抬 | 每次 `on_changed` |
 | 右下角 | 「结束回合」按钮 | 每次 `on_changed`；非玩家回合或战斗结束时禁用 |
 | 左上方日志区 | `BattleLog::Last(4)` | 每次 `on_changed` |
 | 屏幕中部 | 一句反馈：最近一次操作结果，或「已选择「X」，请点击…」的提示；拒绝用红字 | 每次 `on_changed` |
-| 战斗结束 | 覆盖层显示「胜利 / 失败」与「返回主菜单」按钮 | 进入 `kVictory`/`kDefeat` |
+| 右上角 | （2.2）「关卡：标题」与「返回主菜单」 | 进入战斗时 |
+| 战斗结束 | 覆盖层显示「胜利 / 失败 / 通关」与结算数据；按钮：胜利有后继→「选择下一关」；通关或失败→「重新开始」；另有「返回主菜单」 | 进入 `kVictory`/`kDefeat` 时调用一次 `Run::Settle()` |
 
 战斗界面采用左右对称布局：英雄与敌人在同一水平线上（名称、血条、状态三行对齐），「结束回合」固定在页面右下角。
 
@@ -480,11 +650,19 @@ std::unique_ptr<Battle> CreateStarterBattle(std::uint32_t seed);
 - `ui/card_view.h/.cc`：`class CardView : public cocos2d::Node`，`Create(card, affordable, selected, on_click)` 封装一张牌的名称、费用、描述与「已选择、未发出」状态（`selected` 为真时画金色双框）。未选中时点击 → `GameScene::OnCardClicked(index)`，只改变选择状态，不调用 `Battle`。
 - `ui/target_zone.h/.cc`：`class TargetZone : public cocos2d::Node`，覆盖在角色面板上的透明点击区，`Mode` 为 `kIdle`（不显示边框）、`kValidTarget`（金色框）、`kInvalidTarget`（红色框）三态。有牌被选中时，与 `card->target()` 一致的一侧亮金框，另一侧亮红框；点击时回调 `GameScene::OnTargetClicked(side)`，由它调用 `Battle::TryPlayCard`。
 
+**（2.2）关卡地图场景** `scenes/level_map_scene.h/.cc`：
+
+- 每个关卡一个按钮，按 `depth` 分列、同列竖向排开；用 `DrawNode` 画节点之间的连线；按钮下方一行小字显示该关的敌人与血量，已通过的关卡前缀「已通过：」。
+- 只有 `Run::available_levels()` 里的关卡按钮可点，其余（未解锁、已通过）变暗；点击调用 `Run::EnterLevel(id)`，成功才切换到战斗场景。
+- 顶部显示英雄当前/最大生命与牌组张数，用来看到生命是否被带入下一关。
+
+**场景之间共享状态：** `scene_manager` 提供 `StartNewRun()` 与 `CurrentRun()`，当前 `Run` 由它持有（原始指针，重新开始时释放旧的）。场景只在创建时读取，不跨场景保存指针。
+
 选牌与出牌的完整交互：
 
-1. 玩家点手牌 → `GameScene` 记录 `selected_index_`（`std::optional<std::size_t>`），刷新手牌与两侧目标区，不调用 `Battle`。
+1. 玩家点手牌 → `GameScene` 记录 `selected_index_`（`std::optional<std::size_t>`），刷新手牌与所有目标区，不调用 `Battle`。
 2. 再点同一张牌 → 取消选择；点另一张牌 → 改为选中它。
-3. 玩家点目标区 → `TryPlayCard(selected_index_, side)`：
+3. 玩家点目标区（英雄面板，或第 i 个敌人的面板，对应 `Target::OnHero()` / `Target::OnEnemy(i)`）→ `TryPlayCard(selected_index_, target)`：
    - `kOk`：清除选择，手牌与血条随 `on_changed` 刷新。
    - `kInvalidTarget` / `kNotEnoughEnergy`：保留选择、红字提示原因，玩家可以直接改点另一侧或换牌。
 4. 没有选牌就点目标区 → 只提示「请先选择一张手牌」，不调用 `Battle`。
@@ -493,14 +671,17 @@ std::unique_ptr<Battle> CreateStarterBattle(std::uint32_t seed);
 表现层要求：
 
 - 选牌不需要额外确认弹窗；`TryPlayCard` 的无效结果必须给出可见反馈（中央红字，并保持选择），且不消耗能量、不弃牌。
-- 场景初始化流程：调用 `CreateStarterBattle(seed)`（英雄 30 血、3 能量；史莱姆 15 血、攻击 6；初始牌组 5 张「打击」+ 4 张「防御」+ 1 张「重击」），再调用 `Start()`、注册 `SetOnChanged` 回调，然后手动刷新一次。
+- 场景初始化流程：取 `CurrentRun()->battle()`（由地图场景的 `EnterLevel` 创建），注册 `SetOnChanged` 回调，调用 `Start()`，然后手动刷新一次。当前没有处于战斗中的 `Run` 时场景创建失败（返回 `nullptr`）。
+- 场景析构时清除 `Battle` 上的回调，因为 `Battle` 归 `Run` 所有，比场景活得久。
 - 刷新一律经 `scheduleOnce(..., 0.0f, "game_scene_refresh")` 延迟执行，避免在手牌自己的触摸回调里销毁它。
 - 战斗结束后「结束回合」按钮禁用，只保留返回主菜单的出口。
 - 保留现有「返回主菜单」入口（放在界面角落，避免与战斗按钮混淆）。
 
 ---
 
-## 8. 验收清单（对应 2.1 功能项）
+## 8. 验收清单
+
+### 2.1 验收清单
 
 | 2.1 功能项 | 实现位置 | 判定方式 |
 | --- | --- | --- |
@@ -523,3 +704,32 @@ std::unique_ptr<Battle> CreateStarterBattle(std::uint32_t seed);
 | 攻击牌固定伤害 | `AttackCard::Play` | 敌人掉 6 点（无护盾时） |
 | 防御牌加护盾 | `DefendCard::Play` | 英雄护盾 +5 |
 | 最小战斗流程 1–10 | `Battle::Start` / `TryPlayCard` / `EndPlayerTurn` | 连续点击、观察日志与血条 |
+
+### 2.2 验收清单
+
+| 2.2 功能项 | 实现位置 | 判定方式 |
+| --- | --- | --- |
+| 英雄生命跨关卡保留 | `Run::hero_` | 通过第一关后进入地图，顶部生命与结算一致；进入下一关开局生命相同（`TestHeroHpAndDeckCarryOver`） |
+| 抽牌堆和弃牌堆持续更新 | `Deck`（由 `Run` 持有） | 下一场战斗开始时手牌 + 抽牌堆 = 10，弃牌堆 = 0 |
+| 手牌跨阶段正确管理 | `Deck::DiscardHand`、`Deck::Reset` | 回合结束手牌清空；新战斗不残留旧手牌 |
+| 能量按回合规则刷新 | `Hero::OnTurnStart` | 每个玩家回合开始都是 3/3 |
+| 死亡敌人从战场移除 | `Battle::RemoveDeadEnemies` | 杀死一个敌人后面板消失，另一个居中，且不再行动 |
+| 正式战斗前的关卡流程展示 | `LevelMapScene` | 进入游戏后先看到地图：起点连两个分支及各关敌人 |
+| 玩家选择起点进入 | `Run::EnterLevel`、`available_levels()` | 开始时只有起点可点；点分支被拒绝 |
+| 胜负判断 | `Battle::TryPlayCard`、`EndPlayerTurn` | 全部敌人死亡胜利；英雄生命为 0 失败 |
+| 战斗结束后的数据结算 | `Battle::summary`、`Run::Settle`、结算覆盖层 | 显示回合数、出牌数、击败数、剩余/损失生命 |
+| 下一个关卡选择 | `Run::available_levels()`、`LevelMapScene` | 通过起点后两个分支可点，起点变暗并标「已通过」 |
+| 抽牌堆为空时洗混弃牌堆 | `Deck::Draw` | `TestDrawReshufflesDiscard` |
+| 弃牌堆也为空时停止抽牌 | `Deck::Draw` | `TestDrawStopsWhenBothPilesEmpty` |
+| 正确处理抽牌数量不足 | `Deck::Draw` 返回实际张数 | 同上，返回 3 而不是 5 |
+| 防止重复抽取同一张卡牌 | 每张牌只存在于一个容器 | `TestNoCardIsDrawnTwice` |
+| 支持多个敌人 | `Battle::enemies_` | 「林间小径」「岩石洞窟」各有两个敌人 |
+| 每个敌人拥有独立属性 | `Combatant` 各自的生命与护盾 | 打击小史莱姆不影响甲壳虫（`TestAttackHurtsOnlyTheChosenEnemy`） |
+| 每个敌人有自己的行动 | `Slime` / `Shellback` 的 `ExecuteIntent` | 甲壳虫显示防御，小史莱姆显示攻击（`TestEnemiesHaveOwnIntents`） |
+| 每个敌人可以独立死亡 | `RemoveDeadEnemies` | `TestDeadEnemyIsRemovedAndBattleContinues` |
+| 敌人依次执行行动 | `EndPlayerTurn` 的循环 | 日志里先甲后乙（`TestEnemiesActInOrder`）；英雄倒下后后面的敌人不行动（`TestDefeatStopsRemainingEnemies`） |
+| 只能使用自己拥有的手牌 | `Deck::CardAt` | 越界索引返回 `kInvalidHandIndex` |
+| 费用足够才能使用 | `Battle::TryPlayCard` | `kNotEnoughEnergy`，能量与牌堆不变 |
+| 必须处于正确的回合 | `phase_` | 敌方回合或战斗结束时返回 `kNotPlayerTurn` / `kBattleEnded` |
+| 目标必须合法 | `Target`、`kInvalidTarget` | 攻击牌点英雄、防御牌点敌人、点已死亡敌人都被拒绝 |
+| 非法操作不改变游戏状态 | 校验在结算前完成 | 各 `Test*Rejected` 检查能量、手牌、弃牌堆、生命都不变 |

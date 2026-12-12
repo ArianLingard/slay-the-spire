@@ -4,6 +4,7 @@
 #ifndef STS_COMBAT_ENEMY_H_
 #define STS_COMBAT_ENEMY_H_
 
+#include <memory>
 #include <string>
 
 #include "combat/battle_log.h"
@@ -56,9 +57,11 @@ class Enemy : public Combatant {
 };
 
 // The only enemy of the minimal round: attacks for a fixed amount each turn.
+// Attacks for a fixed amount every turn.
 class Slime final : public Enemy {
  public:
-  explicit Slime(int max_hp = 44, int attack_damage = 6);
+  explicit Slime(int max_hp = 44, int attack_damage = 6,
+                 std::string name = "史莱姆");
 
   int attack_damage() const { return attack_damage_; }
 
@@ -69,6 +72,38 @@ class Slime final : public Enemy {
  private:
   int attack_damage_;
 };
+
+// Alternates between guarding and attacking, starting with a guard turn. It
+// keeps its own turn counter, so two of them need not act in step.
+class Shellback final : public Enemy {
+ public:
+  Shellback(int max_hp, int block, int attack_damage,
+            std::string name = "甲壳虫");
+
+ protected:
+  Intent ChooseIntent(const Hero& hero) const override;
+  void ExecuteIntent(Hero& hero, BattleLog& log) override;
+
+ private:
+  int block_;
+  int attack_damage_;
+  bool attack_next_ = false;
+};
+
+enum class EnemyKind { kSlime, kShellback };
+
+// A plain description of an enemy, used by level definitions. `value` is the
+// attack damage; `block` is only used by kShellback.
+struct EnemySpec {
+  EnemyKind kind = EnemyKind::kSlime;
+  std::string name;
+  int max_hp = 10;
+  int value = 5;
+  int block = 0;
+};
+
+// Builds the enemy described by `spec`.
+std::unique_ptr<Enemy> MakeEnemy(const EnemySpec& spec);
 
 }  // namespace sts::combat
 

@@ -27,10 +27,13 @@ bool CharacterSelectScene::Init() {
     return false;
   }
   ui::AddBackground(this);
-  ui::AddPageHeader(this, "选择角色", "角色选择（第一阶段占位页面）");
+  ui::AddPageHeader(this, "选择角色", "角色：战士（生命 30，能量 3）");
   const float center_x = ui::kDesignWidth / 2.0f;
   ui::AddButton(this, "进入游戏", cocos2d::Vec2(center_x, 260.0f),
-                []() { GoTo(SceneId::kGame); });
+                []() {
+                  StartNewRun();
+                  GoTo(SceneId::kLevelMap);
+                });
   ui::AddButton(this, "返回主菜单", cocos2d::Vec2(center_x, 180.0f),
                 []() { GoTo(SceneId::kMainMenu); });
   return true;

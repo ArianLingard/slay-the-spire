@@ -12,13 +12,15 @@
 
 #include "combat/battle_log.h"
 #include "combat/card.h"
-#include "combat/enemy.h"
+#include "combat/combatant.h"
 #include "combat/hero.h"
 
 namespace sts::combat {
 
-// Owns every card of a battle and keeps it in exactly one of three piles:
-// draw pile, hand or discard pile. Card count is therefore constant.
+// Owns every card of the hero's deck and keeps it in exactly one of three
+// piles: draw pile, hand or discard pile. The card count is therefore
+// constant, and no card can be in two places at once. The deck outlives a
+// single battle: Reset() gathers all cards again at the start of the next one.
 //
 // Shuffling uses a seeded std::mt19937, so the same seed gives the same
 // battle.
@@ -45,7 +47,8 @@ class Deck {
   // `index` is invalid or the hero cannot afford the cost. Otherwise spends
   // the energy, applies the effect, moves the card to the discard pile and
   // returns true.
-  bool PlayCard(std::size_t index, Hero& hero, Enemy& enemy, BattleLog& log);
+  bool PlayCard(std::size_t index, Hero& hero, Combatant& target,
+                BattleLog& log);
 
   // Moves the whole hand to the discard pile, keeping its order.
   void DiscardHand();
@@ -56,6 +59,10 @@ class Deck {
     return static_cast<int>(discard_pile_.size());
   }
   int hand_size() const { return static_cast<int>(hand_.size()); }
+  int total_cards() const {
+    return static_cast<int>(draw_pile_.size() + hand_.size() +
+                            discard_pile_.size());
+  }
 
   // Returns the hand card at `index`, or nullptr when out of range.
   const Card* CardAt(std::size_t index) const;

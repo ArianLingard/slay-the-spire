@@ -6,11 +6,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <new>
-#include <random>
 #include <string>
 
 #include "cocos2d.h"
 #include "combat/battle.h"
+#include "run/run.h"
 #include "scenes/scene_manager.h"
 #include "ui/card_view.h"
 #include "ui/hp_bar.h"
@@ -23,12 +23,16 @@ namespace sts::scenes {
 namespace {
 
 constexpr char kRefreshKey[] = "game_scene_refresh";
-constexpr float kHeroPanelX = 300.0f;
-constexpr float kEnemyPanelX = 980.0f;
+constexpr float kHeroPanelX = 210.0f;
+constexpr float kHeroZoneWidth = 330.0f;
+constexpr float kHeroBarWidth = 280.0f;
+constexpr float kEnemyRegionCenterX = 840.0f;
+constexpr float kEnemySlotSpacing = 280.0f;
+constexpr float kEnemyZoneWidth = 266.0f;
+constexpr float kEnemyBarWidth = 230.0f;
 constexpr float kPanelNameY = 450.0f;
 constexpr float kPanelBarY = 408.0f;
 constexpr float kPanelStatusY = 364.0f;
-constexpr float kZoneWidth = 400.0f;
 constexpr float kZoneHeight = 150.0f;
 constexpr float kHandY = 130.0f;
 constexpr float kSelectedCardLift = 26.0f;
@@ -49,6 +53,11 @@ std::string IntentText(const combat::Intent& intent) {
 }  // namespace
 
 GameScene* GameScene::Create() {
+  run::Run* run = CurrentRun();
+  if (run == nullptr || run->state() != run::RunState::kInBattle ||
+      run->battle() == nullptr) {
+    return nullptr;
+  }
   auto* scene = new (std::nothrow) GameScene();
   if (scene != nullptr && scene->Init()) {
     scene->autorelease();
@@ -58,52 +67,47 @@ GameScene* GameScene::Create() {
   return nullptr;
 }
 
+GameScene::~GameScene() {
+  // The battle outlives this scene; make sure it cannot call back into it.
+  if (battle_ != nullptr) {
+    battle_->SetOnChanged(nullptr);
+  }
+}
+
 bool GameScene::Init() {
   if (!cocos2d::Scene::init()) {
     return false;
   }
+  run_ = CurrentRun();
+  battle_ = run_->battle();
   ui::AddBackground(this);
   BuildHud();
 
-  std::random_device random_device;
-  battle_ = combat::CreateStarterBattle(random_device());
   battle_->SetOnChanged([this]() { RequestRefresh(); });
   battle_->Start();
   return true;
 }
 
 void GameScene::BuildHud() {
-  const cocos2d::Size bar_size(ui::kHpBarWidth, ui::kHpBarHeight);
-  const cocos2d::Size zone_size(kZoneWidth, kZoneHeight);
-
-  // Target zones sit behind the panels' texts.
+  // The hero's panel; the enemies' panels are rebuilt on every refresh.
   hero_zone_ = ui::TargetZone::Create(
-      zone_size, [this]() { OnTargetClicked(combat::TargetSide::kHero); });
+      cocos2d::Size(kHeroZoneWidth, kZoneHeight),
+      [this]() { OnTargetClicked(combat::Target::OnHero()); });
   hero_zone_->setPosition(kHeroPanelX, kPanelBarY);
   addChild(hero_zone_);
-  enemy_zone_ = ui::TargetZone::Create(
-      zone_size, [this]() { OnTargetClicked(combat::TargetSide::kEnemy); });
-  enemy_zone_->setPosition(kEnemyPanelX, kPanelBarY);
-  addChild(enemy_zone_);
 
-  // Hero panel and enemy panel share the same rows.
-  ui::AddLabel(this, "战士", ui::kHeadingFontSize - 12.0f, ui::TitleColor(),
+  ui::AddLabel(this, run_->hero().name(), 34.0f, ui::TitleColor(),
                cocos2d::Vec2(kHeroPanelX, kPanelNameY));
-  hero_hp_bar_ = ui::HpBar::Create(bar_size);
+  hero_hp_bar_ = ui::HpBar::Create(
+      cocos2d::Size(kHeroBarWidth, ui::kHpBarHeight));
   hero_hp_bar_->setPosition(kHeroPanelX, kPanelBarY);
   addChild(hero_hp_bar_);
   hero_status_label_ = ui::AddLabel(
       this, "", ui::kBodyFontSize, ui::EnergyColor(),
       cocos2d::Vec2(kHeroPanelX, kPanelStatusY));
 
-  ui::AddLabel(this, "史莱姆", ui::kHeadingFontSize - 12.0f,
-               ui::TitleColor(), cocos2d::Vec2(kEnemyPanelX, kPanelNameY));
-  enemy_hp_bar_ = ui::HpBar::Create(bar_size);
-  enemy_hp_bar_->setPosition(kEnemyPanelX, kPanelBarY);
-  addChild(enemy_hp_bar_);
-  enemy_intent_label_ = ui::AddLabel(
-      this, "", ui::kBodyFontSize, ui::WarningColor(),
-      cocos2d::Vec2(kEnemyPanelX, kPanelStatusY));
+  enemy_layer_ = cocos2d::Node::create();
+  addChild(enemy_layer_);
 
   // Log, message and piles.
   log_label_ = ui::AddLabel(this, "", ui::kSmallFontSize,
@@ -117,6 +121,12 @@ void GameScene::BuildHud() {
   pile_label_ = ui::AddLabel(this, "", ui::kBodyFontSize,
                              ui::MutedTextColor(),
                              cocos2d::Vec2(ui::kDesignWidth / 2.0f, 260.0f));
+
+  const run::LevelNode* level = run_->map().Find(run_->current_level());
+  if (level != nullptr) {
+    ui::AddLabel(this, "关卡：" + level->title, 24.0f, ui::TitleColor(),
+                 cocos2d::Vec2(860.0f, 685.0f));
+  }
 
   hand_layer_ = cocos2d::Node::create();
   addChild(hand_layer_);
@@ -149,7 +159,6 @@ void GameScene::RequestRefresh() {
 
 void GameScene::Refresh() {
   const combat::Hero& hero = battle_->hero();
-  const combat::Enemy& enemy = battle_->enemy();
 
   if (selected_index_.has_value() &&
       (battle_->phase() != combat::BattlePhase::kPlayerTurn ||
@@ -163,9 +172,7 @@ void GameScene::Refresh() {
   hero_hp_bar_->SetValue(hero.hp(), hero.max_hp(), hero.block());
   hero_status_label_->setString("能量 " + std::to_string(hero.energy()) + "/" +
                                 std::to_string(hero.base_energy()));
-  enemy_hp_bar_->SetValue(enemy.hp(), enemy.max_hp(), enemy.block());
-  enemy_intent_label_->setString(
-      battle_->IsOver() ? "" : IntentText(enemy.intent()));
+  RefreshEnemies(selected);
 
   std::string log_text;
   for (const std::string& line : battle_->log().Last(kVisibleLogLines)) {
@@ -173,15 +180,14 @@ void GameScene::Refresh() {
   }
   log_label_->setString(log_text);
 
-  // Highlight the legal side while a card is selected.
+  // Highlight the legal panels while a card is selected.
   using Mode = ui::TargetZone::Mode;
   if (selected == nullptr) {
     hero_zone_->SetMode(Mode::kIdle);
-    enemy_zone_->SetMode(Mode::kIdle);
   } else {
-    const bool on_enemy = selected->target() == combat::TargetSide::kEnemy;
-    hero_zone_->SetMode(on_enemy ? Mode::kInvalidTarget : Mode::kValidTarget);
-    enemy_zone_->SetMode(on_enemy ? Mode::kValidTarget : Mode::kInvalidTarget);
+    hero_zone_->SetMode(selected->target() == combat::TargetSide::kHero
+                            ? Mode::kValidTarget
+                            : Mode::kInvalidTarget);
   }
 
   std::string message = battle_->last_message();
@@ -191,8 +197,9 @@ void GameScene::Refresh() {
     warning = true;
   } else if (selected != nullptr && !last_play_failed_) {
     message = "已选择「" + selected->name() + "」：请点击" +
-              (selected->target() == combat::TargetSide::kEnemy ? "敌人"
-                                                                : "自己") +
+              (selected->target() == combat::TargetSide::kEnemy
+                   ? "一个敌人"
+                   : "自己") +
               "作为目标（再点一次该牌取消）";
   }
   message_label_->setTextColor(warning ? ui::WarningColor() : ui::TextColor());
@@ -206,6 +213,44 @@ void GameScene::Refresh() {
   RefreshHand();
   if (battle_->IsOver()) {
     ShowResultOverlay();
+  }
+}
+
+// Rebuilds one panel per living enemy, centered as a group. A defeated enemy
+// simply has no panel any more.
+void GameScene::RefreshEnemies(const combat::Card* selected) {
+  enemy_layer_->removeAllChildren();
+  const auto& enemies = battle_->enemies();
+  const float middle = (static_cast<float>(enemies.size()) - 1.0f) / 2.0f;
+  for (std::size_t i = 0; i < enemies.size(); ++i) {
+    const combat::Enemy& enemy = *enemies[i];
+    const float x = kEnemyRegionCenterX +
+                    (static_cast<float>(i) - middle) * kEnemySlotSpacing;
+
+    auto* zone = ui::TargetZone::Create(
+        cocos2d::Size(kEnemyZoneWidth, kZoneHeight),
+        [this, i]() { OnTargetClicked(combat::Target::OnEnemy(i)); });
+    if (zone != nullptr) {
+      zone->setPosition(x, kPanelBarY);
+      if (selected != nullptr) {
+        zone->SetMode(selected->target() == combat::TargetSide::kEnemy
+                          ? ui::TargetZone::Mode::kValidTarget
+                          : ui::TargetZone::Mode::kInvalidTarget);
+      }
+      enemy_layer_->addChild(zone);
+    }
+    ui::AddLabel(enemy_layer_, enemy.name(), 32.0f, ui::TitleColor(),
+                 cocos2d::Vec2(x, kPanelNameY));
+    auto* bar = ui::HpBar::Create(
+        cocos2d::Size(kEnemyBarWidth, ui::kHpBarHeight));
+    if (bar != nullptr) {
+      bar->SetValue(enemy.hp(), enemy.max_hp(), enemy.block());
+      bar->setPosition(x, kPanelBarY);
+      enemy_layer_->addChild(bar);
+    }
+    ui::AddLabel(enemy_layer_,
+                 battle_->IsOver() ? "" : IntentText(enemy.intent()), 24.0f,
+                 ui::WarningColor(), cocos2d::Vec2(x, kPanelStatusY));
   }
 }
 
@@ -233,13 +278,49 @@ void GameScene::ShowResultOverlay() {
   if (result_overlay_ != nullptr) {
     return;
   }
-  const bool won = battle_->phase() == combat::BattlePhase::kVictory;
-  auto* overlay = cocos2d::LayerColor::create(cocos2d::Color4B(0, 0, 0, 170));
-  ui::AddLabel(overlay, won ? "胜利" : "失败", ui::kTitleFontSize,
-               won ? ui::TitleColor() : ui::WarningColor(),
-               cocos2d::Vec2(ui::kDesignWidth / 2.0f, 440.0f));
-  ui::AddButton(overlay, "返回主菜单",
-                cocos2d::Vec2(ui::kDesignWidth / 2.0f, 340.0f),
+  const run::Settlement* settlement = run_->Settle();
+  if (settlement == nullptr) {
+    return;
+  }
+  const float center_x = ui::kDesignWidth / 2.0f;
+  auto* overlay = cocos2d::LayerColor::create(cocos2d::Color4B(0, 0, 0, 190));
+
+  std::string title = settlement->won ? "胜利" : "失败";
+  if (settlement->won && settlement->run_finished) {
+    title = "通关";
+  }
+  ui::AddLabel(overlay, title, ui::kTitleFontSize,
+               settlement->won ? ui::TitleColor() : ui::WarningColor(),
+               cocos2d::Vec2(center_x, 560.0f));
+
+  const combat::BattleSummary& summary = settlement->summary;
+  auto* stats = ui::AddLabel(
+      overlay,
+      "用时 " + std::to_string(summary.turns) + " 回合    打出 " +
+          std::to_string(summary.cards_played) + " 张牌    击败 " +
+          std::to_string(summary.enemies_defeated) + " 个敌人\n生命 " +
+          std::to_string(settlement->hero_hp) + "/" +
+          std::to_string(settlement->hero_max_hp) + "（本关损失 " +
+          std::to_string(summary.hero_hp_lost) + "）",
+      ui::kBodyFontSize, ui::TextColor(), cocos2d::Vec2(center_x, 440.0f));
+  if (stats != nullptr) {
+    stats->setAlignment(cocos2d::TextHAlignment::CENTER);
+  }
+
+  float button_y = 330.0f;
+  if (settlement->won && !settlement->run_finished) {
+    ui::AddButton(overlay, "选择下一关", cocos2d::Vec2(center_x, button_y),
+                  []() { GoTo(SceneId::kLevelMap); });
+    button_y -= 80.0f;
+  } else {
+    ui::AddButton(overlay, "重新开始", cocos2d::Vec2(center_x, button_y),
+                  []() {
+                    StartNewRun();
+                    GoTo(SceneId::kLevelMap);
+                  });
+    button_y -= 80.0f;
+  }
+  ui::AddButton(overlay, "返回主菜单", cocos2d::Vec2(center_x, button_y),
                 []() { GoTo(SceneId::kMainMenu); });
   addChild(overlay, 10);
   result_overlay_ = overlay;
@@ -259,7 +340,7 @@ void GameScene::OnCardClicked(std::size_t hand_index) {
   RequestRefresh();
 }
 
-void GameScene::OnTargetClicked(combat::TargetSide side) {
+void GameScene::OnTargetClicked(combat::Target target) {
   last_play_failed_ = false;
   local_warning_.clear();
   if (battle_->IsOver()) {
@@ -271,7 +352,7 @@ void GameScene::OnTargetClicked(combat::TargetSide side) {
     return;
   }
   const combat::PlayResult result =
-      battle_->TryPlayCard(*selected_index_, side);
+      battle_->TryPlayCard(*selected_index_, target);
   switch (result) {
     case combat::PlayResult::kOk:
     case combat::PlayResult::kNotPlayerTurn:

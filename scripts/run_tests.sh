@@ -7,6 +7,6 @@ OUT="$ROOT/build-tests"
 mkdir -p "$OUT"
 
 g++ -std=c++17 -Wall -Wextra -I"$ROOT/Classes" \
-    "$ROOT/tests/combat_test.cc" "$ROOT"/Classes/combat/*.cc \
+    "$ROOT/tests/combat_test.cc" "$ROOT"/Classes/combat/*.cc "$ROOT"/Classes/run/*.cc \
     -o "$OUT/combat_test"
 "$OUT/combat_test"

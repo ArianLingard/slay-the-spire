@@ -3,8 +3,8 @@
 
 #include "combat/battle.h"
 
+#include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -13,12 +13,24 @@
 
 namespace sts::combat {
 
-Battle::Battle(std::unique_ptr<Hero> hero, std::unique_ptr<Enemy> enemy,
-               std::vector<std::unique_ptr<Card>> starting_cards,
-               std::uint32_t seed)
-    : hero_(std::move(hero)),
-      enemy_(std::move(enemy)),
-      deck_(std::move(starting_cards), seed) {}
+namespace {
+
+std::string EnemyNames(const std::vector<std::unique_ptr<Enemy>>& enemies) {
+  std::string names;
+  for (const auto& enemy : enemies) {
+    if (!names.empty()) {
+      names += "、";
+    }
+    names += enemy->name();
+  }
+  return names;
+}
+
+}  // namespace
+
+Battle::Battle(Hero& hero, Deck& deck,
+               std::vector<std::unique_ptr<Enemy>> enemies)
+    : hero_(hero), deck_(deck), enemies_(std::move(enemies)) {}
 
 void Battle::SetOnChanged(std::function<void()> on_changed) {
   on_changed_ = std::move(on_changed);
@@ -30,29 +42,53 @@ void Battle::Notify() const {
   }
 }
 
+BattleSummary Battle::summary() const {
+  BattleSummary summary;
+  summary.turns = turn_;
+  summary.cards_played = cards_played_;
+  summary.enemies_defeated = enemies_defeated_;
+  summary.hero_hp_at_start = hero_hp_at_start_;
+  summary.hero_hp_lost = std::max(0, hero_hp_at_start_ - hero_.hp());
+  return summary;
+}
+
 void Battle::Start() {
   if (phase_ != BattlePhase::kSetup) {
     return;
   }
-  log_.Add("战斗开始：" + hero_->name() + " 对阵 " + enemy_->name());
+  hero_hp_at_start_ = hero_.hp();
+  log_.Add("战斗开始：" + hero_.name() + " 对阵 " + EnemyNames(enemies_));
   deck_.Reset();
-  enemy_->ChooseNextIntent(*hero_);
+  for (auto& enemy : enemies_) {
+    enemy->ChooseNextIntent(hero_);
+  }
   BeginPlayerTurn();
 }
 
 void Battle::BeginPlayerTurn() {
   phase_ = BattlePhase::kPlayerTurn;
   ++turn_;
-  hero_->OnTurnStart();
+  hero_.OnTurnStart();
   const int drawn = deck_.Draw(kCardsPerTurn);
-  log_.Add("第 " + std::to_string(turn_) + " 回合：" + hero_->name() +
-           " 恢复能量至 " + std::to_string(hero_->energy()) + "，抽 " +
+  log_.Add("第 " + std::to_string(turn_) + " 回合：" + hero_.name() +
+           " 恢复能量至 " + std::to_string(hero_.energy()) + "，抽 " +
            std::to_string(drawn) + " 张牌");
   last_message_ = "第 " + std::to_string(turn_) + " 回合，轮到你了";
   Notify();
 }
 
-PlayResult Battle::TryPlayCard(std::size_t hand_index, TargetSide target) {
+void Battle::RemoveDeadEnemies() {
+  auto first_dead = std::stable_partition(
+      enemies_.begin(), enemies_.end(),
+      [](const std::unique_ptr<Enemy>& enemy) { return enemy->IsAlive(); });
+  for (auto it = first_dead; it != enemies_.end(); ++it) {
+    log_.Add((*it)->name() + " 被击败");
+    ++enemies_defeated_;
+  }
+  enemies_.erase(first_dead, enemies_.end());
+}
+
+PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
   if (IsOver()) {
     last_message_ = "战斗已经结束";
     Notify();
@@ -69,27 +105,39 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, TargetSide target) {
     Notify();
     return PlayResult::kInvalidHandIndex;
   }
-  if (target != card->target()) {
+  if (target.side != card->target()) {
     last_message_ = "「" + card->name() + "」只能对" +
                     (card->target() == TargetSide::kEnemy ? "敌人" : "自己") +
                     "使用";
     Notify();
     return PlayResult::kInvalidTarget;
   }
-  if (!hero_->CanAfford(card->cost())) {
+  if (target.side == TargetSide::kEnemy &&
+      target.enemy_index >= enemies_.size()) {
+    last_message_ = "这个敌人已经不在场上";
+    Notify();
+    return PlayResult::kInvalidTarget;
+  }
+  if (!hero_.CanAfford(card->cost())) {
     last_message_ = "能量不足：「" + card->name() + "」需要 " +
                     std::to_string(card->cost()) + " 点，当前只有 " +
-                    std::to_string(hero_->energy()) + " 点";
+                    std::to_string(hero_.energy()) + " 点";
     Notify();
     return PlayResult::kNotEnoughEnergy;
   }
 
   const std::string card_name = card->name();
-  deck_.PlayCard(hand_index, *hero_, *enemy_, log_);
+  Combatant* victim = &hero_;
+  if (target.side == TargetSide::kEnemy) {
+    victim = enemies_[target.enemy_index].get();
+  }
+  deck_.PlayCard(hand_index, hero_, *victim, log_);
+  ++cards_played_;
   last_message_ = "使用了「" + card_name + "」";
-  if (!enemy_->IsAlive()) {
+  RemoveDeadEnemies();
+  if (enemies_.empty()) {
     phase_ = BattlePhase::kVictory;
-    log_.Add(enemy_->name() + " 被击败，战斗胜利");
+    log_.Add("所有敌人都被击败，战斗胜利");
     last_message_ = "战斗胜利！";
   }
   Notify();
@@ -102,32 +150,22 @@ void Battle::EndPlayerTurn() {
   }
   deck_.DiscardHand();
   phase_ = BattlePhase::kEnemyTurn;
-  log_.Add("第 " + std::to_string(turn_) + " 回合结束，" + enemy_->name() +
-           " 行动");
-  enemy_->TakeTurn(*hero_, log_);
-  if (!hero_->IsAlive()) {
-    phase_ = BattlePhase::kDefeat;
-    log_.Add(hero_->name() + " 倒下了，战斗失败");
-    last_message_ = "战斗失败……";
-    Notify();
-    return;
+  log_.Add("第 " + std::to_string(turn_) + " 回合结束，敌人依次行动");
+  for (auto& enemy : enemies_) {
+    enemy->TakeTurn(hero_, log_);
+    if (!hero_.IsAlive()) {
+      // Later enemies do not act once the hero is down.
+      phase_ = BattlePhase::kDefeat;
+      log_.Add(hero_.name() + " 倒下了，战斗失败");
+      last_message_ = "战斗失败……";
+      Notify();
+      return;
+    }
   }
-  enemy_->ChooseNextIntent(*hero_);
+  for (auto& enemy : enemies_) {
+    enemy->ChooseNextIntent(hero_);
+  }
   BeginPlayerTurn();
-}
-
-std::unique_ptr<Battle> CreateStarterBattle(std::uint32_t seed) {
-  std::vector<std::unique_ptr<Card>> cards;
-  for (int i = 0; i < 5; ++i) {
-    cards.push_back(std::make_unique<AttackCard>("打击", 1, 6));
-  }
-  for (int i = 0; i < 4; ++i) {
-    cards.push_back(std::make_unique<DefendCard>("防御", 1, 5));
-  }
-  cards.push_back(std::make_unique<AttackCard>("重击", 2, 14));
-  return std::make_unique<Battle>(std::make_unique<Hero>("战士", 30, 3),
-                                  std::make_unique<Slime>(15, 6),
-                                  std::move(cards), seed);
 }
 
 }  // namespace sts::combat

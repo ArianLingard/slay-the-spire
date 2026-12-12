@@ -51,7 +51,7 @@ int Deck::Draw(int count) {
   return drawn;
 }
 
-bool Deck::PlayCard(std::size_t index, Hero& hero, Enemy& enemy,
+bool Deck::PlayCard(std::size_t index, Hero& hero, Combatant& target,
                     BattleLog& log) {
   if (index >= hand_.size() || !hero.CanAfford(hand_[index]->cost())) {
     return false;
@@ -61,7 +61,7 @@ bool Deck::PlayCard(std::size_t index, Hero& hero, Enemy& enemy,
   std::unique_ptr<Card> card = std::move(hand_[index]);
   hand_.erase(hand_.begin() + static_cast<std::ptrdiff_t>(index));
   hero.SpendEnergy(card->cost());
-  card->Play(hero, enemy, log);
+  card->Play(hero, target, log);
   discard_pile_.push_back(std::move(card));
   return true;
 }

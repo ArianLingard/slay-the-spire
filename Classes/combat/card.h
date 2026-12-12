@@ -4,10 +4,12 @@
 #ifndef STS_COMBAT_CARD_H_
 #define STS_COMBAT_CARD_H_
 
+#include <cstddef>
+#include <memory>
 #include <string>
 
 #include "combat/battle_log.h"
-#include "combat/enemy.h"
+#include "combat/combatant.h"
 #include "combat/hero.h"
 
 namespace sts::combat {
@@ -17,6 +19,18 @@ enum class CardKind { kAttack, kSkill };
 // Who a card may be played on. Attack cards need an enemy; defend cards need
 // the hero (the player's own side).
 enum class TargetSide { kHero, kEnemy };
+
+// The concrete target the player picked. `enemy_index` is the position in the
+// battle's current enemy list and only matters when `side` is kEnemy.
+struct Target {
+  TargetSide side = TargetSide::kEnemy;
+  std::size_t enemy_index = 0;
+
+  static Target OnHero() { return Target{TargetSide::kHero, 0}; }
+  static Target OnEnemy(std::size_t index) {
+    return Target{TargetSide::kEnemy, index};
+  }
+};
 
 // Abstract card. A deck stores cards through this interface and calls Play()
 // without knowing which concrete card it holds. Cards are immutable once
@@ -32,8 +46,10 @@ class Card {
   CardKind kind() const { return kind_; }
   TargetSide target() const { return target_; }
 
-  // Applies the card's effect and logs it.
-  virtual void Play(Hero& hero, Enemy& enemy, BattleLog& log) const = 0;
+  // Applies the card's effect and logs it. `target` is the combatant the
+  // battle resolved from the player's choice; it is the hero itself for cards
+  // that target TargetSide::kHero.
+  virtual void Play(Hero& hero, Combatant& target, BattleLog& log) const = 0;
 
   // A one-line description of the effect, for display.
   virtual std::string Description() const = 0;
@@ -53,7 +69,7 @@ class AttackCard final : public Card {
  public:
   AttackCard(std::string name, int cost, int damage);
 
-  void Play(Hero& hero, Enemy& enemy, BattleLog& log) const override;
+  void Play(Hero& hero, Combatant& target, BattleLog& log) const override;
   std::string Description() const override;
 
  private:
@@ -65,12 +81,26 @@ class DefendCard final : public Card {
  public:
   DefendCard(std::string name, int cost, int block);
 
-  void Play(Hero& hero, Enemy& enemy, BattleLog& log) const override;
+  void Play(Hero& hero, Combatant& target, BattleLog& log) const override;
   std::string Description() const override;
 
  private:
   int block_;
 };
+
+// A plain description of a card, so a deck can be rebuilt or extended without
+// the caller knowing the concrete classes. `value` is the damage of an attack
+// card or the block of a skill (defend) card.
+struct CardSpec {
+  CardKind kind = CardKind::kAttack;
+  std::string name;
+  int cost = 1;
+  int value = 0;
+};
+
+// Builds the card described by `spec`: kAttack -> AttackCard, kSkill ->
+// DefendCard.
+std::unique_ptr<Card> MakeCard(const CardSpec& spec);
 
 }  // namespace sts::combat
 

@@ -28,6 +28,8 @@ set(GAME_SOURCE
     Classes/combat/deck.cc
     Classes/combat/enemy.cc
     Classes/combat/hero.cc
+    Classes/run/level_map.cc
+    Classes/run/run.cc
     Classes/ui/card_view.cc
     Classes/ui/hp_bar.cc
     Classes/ui/menu_button.cc
@@ -37,6 +39,7 @@ set(GAME_SOURCE
     Classes/scenes/main_menu_scene.cc
     Classes/scenes/character_select_scene.cc
     Classes/scenes/game_scene.cc
+    Classes/scenes/level_map_scene.cc
     Classes/scenes/settings_scene.cc
     Classes/scenes/multiplayer_scene.cc
     proj.linux/main.cc
