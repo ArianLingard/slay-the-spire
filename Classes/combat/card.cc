@@ -9,11 +9,14 @@
 
 namespace sts::combat {
 
-Card::Card(std::string name, int cost, CardKind kind)
-    : name_(std::move(name)), cost_(std::max(0, cost)), kind_(kind) {}
+Card::Card(std::string name, int cost, CardKind kind, TargetSide target)
+    : name_(std::move(name)),
+      cost_(std::max(0, cost)),
+      kind_(kind),
+      target_(target) {}
 
 AttackCard::AttackCard(std::string name, int cost, int damage)
-    : Card(std::move(name), cost, CardKind::kAttack),
+    : Card(std::move(name), cost, CardKind::kAttack, TargetSide::kEnemy),
       damage_(std::max(0, damage)) {}
 
 void AttackCard::Play(Hero& hero, Enemy& enemy, BattleLog& log) const {
@@ -29,7 +32,7 @@ std::string AttackCard::Description() const {
 }
 
 DefendCard::DefendCard(std::string name, int cost, int block)
-    : Card(std::move(name), cost, CardKind::kSkill),
+    : Card(std::move(name), cost, CardKind::kSkill, TargetSide::kHero),
       block_(std::max(0, block)) {}
 
 void DefendCard::Play(Hero& hero, Enemy& /*enemy*/, BattleLog& log) const {

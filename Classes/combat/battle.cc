@@ -52,7 +52,7 @@ void Battle::BeginPlayerTurn() {
   Notify();
 }
 
-PlayResult Battle::TryPlayCard(std::size_t hand_index) {
+PlayResult Battle::TryPlayCard(std::size_t hand_index, TargetSide target) {
   if (IsOver()) {
     last_message_ = "战斗已经结束";
     Notify();
@@ -68,6 +68,13 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index) {
     last_message_ = "没有这张牌";
     Notify();
     return PlayResult::kInvalidHandIndex;
+  }
+  if (target != card->target()) {
+    last_message_ = "「" + card->name() + "」只能对" +
+                    (card->target() == TargetSide::kEnemy ? "敌人" : "自己") +
+                    "使用";
+    Notify();
+    return PlayResult::kInvalidTarget;
   }
   if (!hero_->CanAfford(card->cost())) {
     last_message_ = "能量不足：「" + card->name() + "」需要 " +
@@ -118,8 +125,8 @@ std::unique_ptr<Battle> CreateStarterBattle(std::uint32_t seed) {
     cards.push_back(std::make_unique<DefendCard>("防御", 1, 5));
   }
   cards.push_back(std::make_unique<AttackCard>("重击", 2, 14));
-  return std::make_unique<Battle>(std::make_unique<Hero>("战士", 80, 3),
-                                  std::make_unique<Slime>(44, 6),
+  return std::make_unique<Battle>(std::make_unique<Hero>("战士", 30, 3),
+                                  std::make_unique<Slime>(15, 6),
                                   std::move(cards), seed);
 }
 

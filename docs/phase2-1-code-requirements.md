@@ -454,45 +454,6 @@ class Battle {
 
 ---
 
-## 6. 文件与构建
-
-新增文件：
-
-```
-Classes/combat/combatant.h/.cc
-Classes/combat/hero.h/.cc
-Classes/combat/enemy.h/.cc        （Intent + Enemy + JawWorm）
-Classes/combat/card.h/.cc         （Card + AttackCard + DefendCard）
-Classes/combat/deck.h/.cc
-Classes/combat/battle_log.h/.cc
-Classes/combat/battle.h/.cc
-Classes/ui/hp_bar.h/.cc
-Classes/ui/card_view.h/.cc
-```
-
-修改文件：
-
-- `CMakeLists.txt`：把上述 `.cc` 加入 `GAME_SOURCE`。
-- `Classes/scenes/game_scene.h/.cc`：改为战斗界面。
-- `Classes/ui/ui_theme.h`：补充血条、卡牌、意图需要的颜色与字号常量（保持现有「颜色用函数返回」的写法）。
-
-编译要求：`./scripts/build.sh` 一次通过，无新增警告（`-Wall` 视为目标）。
-
----
-
-## 7. 可测试性要求
-
-- `combat/` 不依赖 cocos2d，可以单独用 `g++` 编译成测试程序。
-- 建议新增 `tests/combat_test.cc`（简单的 `assert` 风格 `main` 即可，2.2 再换 gtest），至少覆盖：
-  1. 护盾吸收：英雄 5 护盾受到 6 伤害 → 生命 -1、护盾 0。
-  2. 抽牌洗回：抽牌堆空、弃牌堆 5 张时抽 3 张 → 抽牌堆剩 2、手牌 3，且总张数不变。
-  3. 能量不足：1 能量打出 2 费牌 → 返回 `kNotEnoughEnergy`，手牌数、能量、牌堆均不变。
-  4. 出牌进弃牌堆：打出攻击牌后手牌 -1、弃牌堆 +1、敌人生命减少 6。
-  5. 死亡判定：敌人生命降到 0 → `phase == kVictory`；英雄生命降到 0 → `phase == kDefeat`。
-- 同一种子构造两场战斗，洗牌顺序必须完全一致（可复现）。
-
----
-
 ## 8. 验收清单（对应 2.1 功能项）
 
 | 2.1 功能项 | 实现位置 | 判定方式 |
@@ -514,34 +475,3 @@ Classes/ui/card_view.h/.cc
 | 攻击牌固定伤害 | `AttackCard::Play` | 敌人掉 6 点（无护盾时） |
 | 防御牌加护盾 | `DefendCard::Play` | 英雄护盾 +5 |
 | 最小战斗流程 1–10 | `Battle::Start` / `TryPlayCard` / `EndPlayerTurn` | 连续点击、观察日志与血条 |
-
----
-
-## 9. 与后续阶段的衔接（不在 2.1 实现，但结构上要能扩展）
-
-- 更多敌人：新增 `Enemy` 子类，`Battle` 不改。
-- 更多卡牌效果：新增 `Card` 子类；中毒、消耗、多段伤害通过新的类或 `Card` 状态字段实现。
-- 遗物：新增 `Relic` 抽象类与 `Battle` 中的触发点（战斗开始、出牌、回合结束）。
-- 联机：`Battle` 只接受「出牌请求」「结束回合」两类操作，未来可直接由网络消息驱动，界面无需改动。
-
-本文所有类名、函数名以上述签名为准；实现时若要调整签名，先更新本文档，保证文档与代码一致。
-
----
-
-## 10. 实现与本文档的差异（以代码为准）
-
-| 文档写法 | 实际实现 | 原因 |
-| --- | --- | --- |
-| 访问器 `MaxHp()`、`Hp()`、`Block()` | `max_hp()`、`hp()`、`block()` | Google 风格允许简单访问器用 `snake_case` |
-| `Combatant::DisplayName()` 纯虚 | `name()` 非虚，基类保存名称；抽象性来自纯虚 `OnTurnStart()` | 英雄与敌人各写一个返回名称的虚函数没有意义 |
-| `TakeDamage` 返回「实际扣除的生命」 | 返回 `DamageResult{blocked, hp_lost}` | 日志需要同时显示护盾吸收量与生命损失 |
-| `Card::CanPlay(const Battle&)` | 未实现 | 2.1 没有额外出牌条件（YAGNI），费用与回合校验在 `Battle` 中完成 |
-| `Enemy::ChooseNextIntent()` 无参数；`TakeTurn(Hero&)` | `ChooseNextIntent(const Hero&)`；`TakeTurn(Hero&, BattleLog&)` | 子类选择意图时可以读取英雄状态；敌人行动需要写日志 |
-| `Battle` 调 `enemy.OnTurnStart()` 再 `TakeTurn` | `TakeTurn` 内部先调 `OnTurnStart()` | 模板方法固定「清护盾 → 执行意图」顺序 |
-| 敌人 `JawWorm` | `Slime`（史莱姆，44 生命，攻击 6） | 使用原创名称 |
-| 初始牌组 | 5×打击(1 费 6 伤害) + 4×防御(1 费 5 护盾) + 1×重击(2 费 14 伤害) | 重击用于演示费用差异 |
-| 可选的 `PlayCard` 返回 `bool` 之外的信息 | `Deck::PlayCard` 只返回 `bool`，拒绝原因由 `Battle::TryPlayCard` 返回 `PlayResult` | 校验顺序（回合、下标、能量）属于战斗流程，不属于牌堆 |
-| `Battle` 工厂 | 自由函数 `CreateStarterBattle(seed)`，定义在 `battle.cc` | 界面与测试共用同一套初始配置 |
-| C++ 标准 | C++17 | cocos2d-x 3.17 头文件在 C++20 下无法编译 |
-
-测试：`./scripts/run_tests.sh`，15 个用例、70 个断言，覆盖本文第 7 节列出的全部场景，另含非法下标/错误回合、护盾保护、日志顺序、同种子洗牌一致。

@@ -40,8 +40,9 @@ bool HpBar::Init(const cocos2d::Size& size) {
   return true;
 }
 
-void HpBar::SetValue(int current, int max) {
+void HpBar::SetValue(int current, int max, int block) {
   max = std::max(1, max);
+  block = std::max(0, block);
   current = std::clamp(current, 0, max);
   const cocos2d::Size size = getContentSize();
   const float ratio = static_cast<float>(current) / static_cast<float>(max);
@@ -61,9 +62,20 @@ void HpBar::SetValue(int current, int max) {
                          cocos2d::Vec2(size.width * ratio, size.height),
                          cocos2d::Color4F(fill));
   }
+  if (block > 0) {
+    const float block_ratio =
+        static_cast<float>(std::min(block, max)) / static_cast<float>(max);
+    draw_->drawSolidRect(cocos2d::Vec2::ZERO,
+                         cocos2d::Vec2(size.width * block_ratio, size.height),
+                         cocos2d::Color4F(BlockOverlayColor()));
+  }
   draw_->drawRect(cocos2d::Vec2::ZERO, cocos2d::Vec2(size.width, size.height),
                   cocos2d::Color4F(ButtonBorderColor()));
-  text_->setString(std::to_string(current) + " / " + std::to_string(max));
+  std::string text = std::to_string(current) + " / " + std::to_string(max);
+  if (block > 0) {
+    text += "  (护盾 " + std::to_string(block) + ")";
+  }
+  text_->setString(text);
 }
 
 }  // namespace sts::ui

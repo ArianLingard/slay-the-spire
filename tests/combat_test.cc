@@ -27,6 +27,7 @@ using sts::combat::Hero;
 using sts::combat::IntentKind;
 using sts::combat::PlayResult;
 using sts::combat::Slime;
+using sts::combat::TargetSide;
 
 int g_failures = 0;
 int g_checks = 0;
@@ -122,7 +123,8 @@ void TestNotEnoughEnergyChangesNothing() {
   const int hand = battle->deck().hand_size();
   const int energy = battle->hero().energy();
   const std::size_t log_size = battle->log().entries().size();
-  CHECK(battle->TryPlayCard(0) == PlayResult::kNotEnoughEnergy);
+  CHECK(battle->TryPlayCard(0, TargetSide::kEnemy) ==
+        PlayResult::kNotEnoughEnergy);
   CHECK(battle->deck().hand_size() == hand);
   CHECK(battle->deck().discard_pile_size() == 0);
   CHECK(battle->hero().energy() == energy);
@@ -133,17 +135,38 @@ void TestNotEnoughEnergyChangesNothing() {
 
 void TestInvalidIndexAndWrongPhase() {
   auto battle = MakeBattle(Repeat(5, 1, 6));
-  CHECK(battle->TryPlayCard(0) == PlayResult::kNotPlayerTurn);
+  CHECK(battle->TryPlayCard(0, TargetSide::kEnemy) ==
+        PlayResult::kNotPlayerTurn);
   battle->Start();
-  CHECK(battle->TryPlayCard(99) == PlayResult::kInvalidHandIndex);
+  CHECK(battle->TryPlayCard(99, TargetSide::kEnemy) ==
+        PlayResult::kInvalidHandIndex);
   CHECK(battle->hero().energy() == 3);
   CHECK(battle->deck().hand_size() == 5);
+}
+
+void TestWrongTargetIsRejected() {
+  Cards cards;
+  cards.push_back(std::make_unique<AttackCard>("打击", 1, 6));
+  cards.push_back(std::make_unique<DefendCard>("防御", 1, 5));
+  auto battle = MakeBattle(std::move(cards));
+  battle->Start();
+  const int energy = battle->hero().energy();
+  for (std::size_t i = 0; i < 2; ++i) {
+    const bool is_attack = battle->deck().CardAt(i)->name() == "打击";
+    const TargetSide wrong = is_attack ? TargetSide::kHero : TargetSide::kEnemy;
+    CHECK(battle->TryPlayCard(i, wrong) == PlayResult::kInvalidTarget);
+  }
+  CHECK(battle->hero().energy() == energy);
+  CHECK(battle->deck().hand_size() == 2);
+  CHECK(battle->deck().discard_pile_size() == 0);
+  CHECK(battle->enemy().hp() == 44);
+  CHECK(battle->hero().block() == 0);
 }
 
 void TestPlayCardMovesToDiscardAndHurtsEnemy() {
   auto battle = MakeBattle(Repeat(5, 1, 6));
   battle->Start();
-  CHECK(battle->TryPlayCard(0) == PlayResult::kOk);
+  CHECK(battle->TryPlayCard(0, TargetSide::kEnemy) == PlayResult::kOk);
   CHECK(battle->deck().hand_size() == 4);
   CHECK(battle->deck().discard_pile_size() == 1);
   CHECK(battle->hero().energy() == 2);
@@ -157,9 +180,9 @@ void TestDefendCardAddsBlock() {
   }
   auto battle = MakeBattle(std::move(cards));
   battle->Start();
-  CHECK(battle->TryPlayCard(0) == PlayResult::kOk);
+  CHECK(battle->TryPlayCard(0, TargetSide::kHero) == PlayResult::kOk);
   CHECK(battle->hero().block() == 5);
-  CHECK(battle->TryPlayCard(0) == PlayResult::kOk);
+  CHECK(battle->TryPlayCard(0, TargetSide::kHero) == PlayResult::kOk);
   CHECK(battle->hero().block() == 10);
 }
 
@@ -187,7 +210,7 @@ void TestBlockProtectsFromEnemyAttack() {
   }
   auto battle = MakeBattle(std::move(cards));
   battle->Start();
-  battle->TryPlayCard(0);
+  battle->TryPlayCard(0, TargetSide::kHero);
   battle->EndPlayerTurn();
   CHECK(battle->hero().hp() == 79);
   // Block was spent on the attack and, anyway, cleared on the new turn.
@@ -197,10 +220,10 @@ void TestBlockProtectsFromEnemyAttack() {
 void TestVictoryEndsBattleAtOnce() {
   auto battle = MakeBattle(Repeat(5, 1, 6), 6);
   battle->Start();
-  CHECK(battle->TryPlayCard(0) == PlayResult::kOk);
+  CHECK(battle->TryPlayCard(0, TargetSide::kEnemy) == PlayResult::kOk);
   CHECK(battle->phase() == BattlePhase::kVictory);
   CHECK(battle->IsOver());
-  CHECK(battle->TryPlayCard(0) == PlayResult::kBattleEnded);
+  CHECK(battle->TryPlayCard(0, TargetSide::kEnemy) == PlayResult::kBattleEnded);
   battle->EndPlayerTurn();
   CHECK(battle->hero().hp() == 80);  // The dead enemy never acted.
 }
@@ -211,7 +234,7 @@ void TestDefeat() {
   battle->EndPlayerTurn();
   CHECK(battle->hero().hp() == 0);
   CHECK(battle->phase() == BattlePhase::kDefeat);
-  CHECK(battle->TryPlayCard(0) == PlayResult::kBattleEnded);
+  CHECK(battle->TryPlayCard(0, TargetSide::kEnemy) == PlayResult::kBattleEnded);
 }
 
 void TestSameSeedSameShuffle() {
@@ -229,7 +252,7 @@ void TestSameSeedSameShuffle() {
 void TestLogOrder() {
   auto battle = MakeBattle(Repeat(5, 1, 6));
   battle->Start();
-  battle->TryPlayCard(0);
+  battle->TryPlayCard(0, TargetSide::kEnemy);
   battle->EndPlayerTurn();
   const auto& entries = battle->log().entries();
   CHECK(entries.size() == 6);
@@ -255,6 +278,7 @@ int main() {
       {"not enough energy changes nothing",
        TestNotEnoughEnergyChangesNothing},
       {"invalid index and wrong phase", TestInvalidIndexAndWrongPhase},
+      {"wrong target is rejected", TestWrongTargetIsRejected},
       {"play card moves to discard", TestPlayCardMovesToDiscardAndHurtsEnemy},
       {"defend card adds block", TestDefendCardAddsBlock},
       {"enemy intent and turn loop", TestEnemyIntentAndTurnLoop},

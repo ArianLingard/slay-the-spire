@@ -10,7 +10,9 @@
 - 卡组：初始牌组、抽牌堆 / 手牌 / 弃牌堆、抽牌（抽牌堆空时弃牌堆洗回）、出牌（校验回合、下标、能量，被拒绝时不消耗能量与卡牌）、出牌后进入弃牌堆。
 - 卡牌：攻击牌（固定伤害）、防御牌（护盾）。
 - 流程：开始 → 回合开始恢复能量并抽 5 张 → 出牌 → 结束回合 → 敌人行动 → 检查生命 → 下一回合或胜负结算。
-- 界面：双方血条、护盾与能量、敌人意图、手牌（可点击，能量不足时变灰并提示）、结束回合按钮、战斗日志、胜负覆盖层。
+- 出牌分两步：先点手牌使其进入「已选择、未打出」状态（金色边框、上抬），再点目标面板打出；攻击牌只能指向敌人，防御牌只能指向英雄，目标不合法时给出提示并保留选择。再点一次该牌取消选择。
+- 界面：英雄与敌人同一水平线；血条上以灰色覆盖层显示护盾；敌人意图、手牌、右下角结束回合按钮、战斗日志、胜负覆盖层。
+- 为便于测试，英雄生命 30，敌人生命 15。
 
 ### 战斗规则
 
@@ -66,7 +68,7 @@ Classes/
   app/       AppDelegate：窗口、设计分辨率、启动主菜单
   combat/    战斗逻辑（不依赖 cocos2d-x）：Combatant→Hero/Enemy→Slime、Card→AttackCard/DefendCard、Deck、Battle、BattleLog
   scenes/    SceneManager（SceneId、CreateScene、GoTo、QuitGame）与各场景；GameScene 为战斗界面
-  ui/        MenuButton、HpBar、CardView、scene_widgets（背景/标签/按钮辅助）、ui_theme（常量与配色）
+  ui/        MenuButton、HpBar、CardView、TargetZone、scene_widgets（背景/标签/按钮辅助）、ui_theme（常量与配色）
 tests/       combat_test.cc：战斗逻辑单元测试
 proj.linux/  main.cc
 compat/      glibc 兼容补丁（引擎预编译库所需符号）

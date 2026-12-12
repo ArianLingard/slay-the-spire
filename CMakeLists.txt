@@ -31,6 +31,7 @@ set(GAME_SOURCE
     Classes/ui/card_view.cc
     Classes/ui/hp_bar.cc
     Classes/ui/menu_button.cc
+    Classes/ui/target_zone.cc
     Classes/ui/scene_widgets.cc
     Classes/scenes/scene_manager.cc
     Classes/scenes/main_menu_scene.cc

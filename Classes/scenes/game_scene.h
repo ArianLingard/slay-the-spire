@@ -4,18 +4,26 @@
 #ifndef STS_SCENES_GAME_SCENE_H_
 #define STS_SCENES_GAME_SCENE_H_
 
+#include <cstddef>
 #include <memory>
+#include <optional>
+#include <string>
 
 #include "cocos2d.h"
 #include "combat/battle.h"
 #include "ui/hp_bar.h"
 #include "ui/menu_button.h"
+#include "ui/target_zone.h"
 
 namespace sts::scenes {
 
 // The battle screen. It owns a combat::Battle, forwards the player's clicks to
 // it, and redraws everything from the battle's read-only state after each
 // change. It never modifies battle data itself.
+//
+// Playing a card takes two clicks: first the card is selected (chosen but not
+// played), then a target panel is clicked. Whether the target is legal is
+// decided by the battle, not here; the screen only highlights the legal side.
 class GameScene : public cocos2d::Scene {
  public:
   // Returns an autoreleased scene, or nullptr if initialization fails.
@@ -38,6 +46,7 @@ class GameScene : public cocos2d::Scene {
   void ShowResultOverlay();
 
   void OnCardClicked(std::size_t hand_index);
+  void OnTargetClicked(combat::TargetSide side);
   void OnEndTurnClicked();
 
   std::unique_ptr<combat::Battle> battle_;
@@ -50,12 +59,19 @@ class GameScene : public cocos2d::Scene {
   cocos2d::Label* pile_label_ = nullptr;
   cocos2d::Label* message_label_ = nullptr;
   cocos2d::Label* log_label_ = nullptr;
+  ui::TargetZone* hero_zone_ = nullptr;
+  ui::TargetZone* enemy_zone_ = nullptr;
   cocos2d::Node* hand_layer_ = nullptr;
   ui::MenuButton* end_turn_button_ = nullptr;
   cocos2d::Node* result_overlay_ = nullptr;
 
-  bool refresh_pending_ = false;
+  // The hand card that is selected but not yet played.
+  std::optional<std::size_t> selected_index_;
+  // Set when the last click was refused; the battle's message explains why.
   bool last_play_failed_ = false;
+  // Set when a target is clicked while no card is selected.
+  std::string local_warning_;
+  bool refresh_pending_ = false;
 };
 
 }  // namespace sts::scenes

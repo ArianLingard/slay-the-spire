@@ -26,6 +26,7 @@ enum class PlayResult {
   kNotPlayerTurn,
   kBattleEnded,
   kInvalidHandIndex,
+  kInvalidTarget,
   kNotEnoughEnergy,
 };
 
@@ -35,7 +36,8 @@ enum class PlayResult {
 //   Start -> player turn (restore energy, draw 5) -> player plays cards ->
 //   EndPlayerTurn -> enemy acts -> check hp -> next player turn or result.
 //
-// Hp is checked right after each effect. The enemy dying ends the battle
+// A play is checked in this order: battle over, turn, hand index, target,
+// energy. Hp is checked right after each effect. The enemy dying ends the battle
 // immediately (it does not act); the hero dying ends it as a defeat.
 // Rejected operations never spend energy or move cards.
 class Battle {
@@ -54,9 +56,10 @@ class Battle {
   // player turn. Does nothing unless the phase is kSetup.
   void Start();
 
-  // Tries to play the hand card at `hand_index`. See PlayResult for why it
-  // can be refused; last_message() describes the outcome either way.
-  PlayResult TryPlayCard(std::size_t hand_index);
+  // Tries to play the hand card at `hand_index` on `target`. The target must
+  // match the card (attack -> enemy, defend -> hero). See PlayResult for why
+  // a play can be refused; last_message() describes the outcome either way.
+  PlayResult TryPlayCard(std::size_t hand_index, TargetSide target);
 
   // Ends the player's turn: discards the hand, lets the enemy act, then
   // starts the next turn unless someone died. Ignored outside kPlayerTurn.
@@ -92,7 +95,7 @@ class Battle {
   std::function<void()> on_changed_;
 };
 
-// Builds the default minimal battle: hero 80 hp / 3 energy, a 44 hp slime
+// Builds the default minimal battle: hero 30 hp / 3 energy, a 15 hp slime
 // that hits for 6, and a 10-card starter deck.
 std::unique_ptr<Battle> CreateStarterBattle(std::uint32_t seed);
 

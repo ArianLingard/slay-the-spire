@@ -14,9 +14,10 @@
 namespace sts::ui {
 
 CardView* CardView::Create(const combat::Card& card, bool affordable,
-                           std::function<void()> on_click) {
+                           bool selected, std::function<void()> on_click) {
   auto* view = new (std::nothrow) CardView();
-  if (view != nullptr && view->Init(card, affordable, std::move(on_click))) {
+  if (view != nullptr &&
+      view->Init(card, affordable, selected, std::move(on_click))) {
     view->autorelease();
     return view;
   }
@@ -24,7 +25,7 @@ CardView* CardView::Create(const combat::Card& card, bool affordable,
   return nullptr;
 }
 
-bool CardView::Init(const combat::Card& card, bool affordable,
+bool CardView::Init(const combat::Card& card, bool affordable, bool selected,
                     std::function<void()> on_click) {
   if (!cocos2d::Node::init()) {
     return false;
@@ -47,6 +48,14 @@ bool CardView::Init(const combat::Card& card, bool affordable,
   draw->drawRect(cocos2d::Vec2::ZERO, cocos2d::Vec2(size.width, size.height),
                  cocos2d::Color4F(affordable ? ButtonBorderColor()
                                              : MutedTextColor()));
+  if (selected) {
+    draw->drawRect(cocos2d::Vec2(-3.0f, -3.0f),
+                   cocos2d::Vec2(size.width + 3.0f, size.height + 3.0f),
+                   cocos2d::Color4F(TitleColor()));
+    draw->drawRect(cocos2d::Vec2(-4.0f, -4.0f),
+                   cocos2d::Vec2(size.width + 4.0f, size.height + 4.0f),
+                   cocos2d::Color4F(TitleColor()));
+  }
   draw->drawDot(cocos2d::Vec2(18.0f, size.height - 18.0f), 15.0f,
                 cocos2d::Color4F(cocos2d::Color4B(30, 30, 40, 255)));
   addChild(draw);

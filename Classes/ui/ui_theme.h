@@ -70,8 +70,8 @@ inline cocos2d::Color4B HpWarnColor() {
 inline cocos2d::Color4B HpDangerColor() {
   return cocos2d::Color4B(200, 60, 60, 255);
 }
-inline cocos2d::Color4B BlockColor() {
-  return cocos2d::Color4B(110, 170, 235, 255);
+inline cocos2d::Color4B BlockOverlayColor() {
+  return cocos2d::Color4B(150, 154, 166, 215);
 }
 inline cocos2d::Color4B EnergyColor() {
   return cocos2d::Color4B(250, 215, 90, 255);
