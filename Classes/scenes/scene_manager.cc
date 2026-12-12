@@ -8,7 +8,10 @@
 
 #include "cocos2d.h"
 #include "run/run.h"
+#include "scenes/card_gallery_scene.h"
 #include "scenes/character_select_scene.h"
+#include "scenes/custom_deck_scene.h"
+#include "scenes/deck_scene.h"
 #include "scenes/enemy_gallery_scene.h"
 #include "scenes/game_scene.h"
 #include "scenes/level_map_scene.h"
@@ -53,6 +56,12 @@ cocos2d::Scene* CreateScene(SceneId id) {
       return NodeEditorScene::Create();
     case SceneId::kEnemyGallery:
       return EnemyGalleryScene::Create();
+    case SceneId::kCardGallery:
+      return CardGalleryScene::Create();
+    case SceneId::kDecks:
+      return DeckScene::Create();
+    case SceneId::kCustomDeck:
+      return CustomDeckScene::Create();
     case SceneId::kGame:
       return GameScene::Create();
     case SceneId::kSettings:

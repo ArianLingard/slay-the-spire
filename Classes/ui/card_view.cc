@@ -15,9 +15,18 @@ namespace sts::ui {
 
 CardView* CardView::Create(const combat::Card& card, bool affordable,
                            bool selected, std::function<void()> on_click) {
+  return Create(card.name(), card.cost(), card.kind(), card.Description(),
+                affordable, selected, std::move(on_click));
+}
+
+CardView* CardView::Create(const std::string& name, int cost,
+                           combat::CardKind kind,
+                           const std::string& description, bool affordable,
+                           bool selected, std::function<void()> on_click) {
   auto* view = new (std::nothrow) CardView();
   if (view != nullptr &&
-      view->Init(card, affordable, selected, std::move(on_click))) {
+      view->Init(name, cost, kind, description, affordable, selected,
+                 std::move(on_click))) {
     view->autorelease();
     return view;
   }
@@ -25,7 +34,9 @@ CardView* CardView::Create(const combat::Card& card, bool affordable,
   return nullptr;
 }
 
-bool CardView::Init(const combat::Card& card, bool affordable, bool selected,
+bool CardView::Init(const std::string& name, int cost,
+                    combat::CardKind kind, const std::string& description,
+                    bool affordable, bool selected,
                     std::function<void()> on_click) {
   if (!cocos2d::Node::init()) {
     return false;
@@ -35,7 +46,7 @@ bool CardView::Init(const combat::Card& card, bool affordable, bool selected,
   setContentSize(size);
   setAnchorPoint(cocos2d::Vec2(0.5f, 0.5f));
 
-  cocos2d::Color4B body = card.kind() == combat::CardKind::kAttack
+  cocos2d::Color4B body = kind == combat::CardKind::kAttack
                               ? AttackCardColor()
                               : SkillCardColor();
   if (!affordable) {
@@ -62,26 +73,27 @@ bool CardView::Init(const combat::Card& card, bool affordable, bool selected,
 
   const cocos2d::Color4B text_color = affordable ? TextColor()
                                                  : MutedTextColor();
-  auto* cost = cocos2d::Label::createWithTTF(std::to_string(card.cost()),
-                                             kFontPath, kBodyFontSize);
-  auto* name = cocos2d::Label::createWithTTF(card.name(), kFontPath,
-                                             kButtonFontSize - 4.0f);
-  auto* description = cocos2d::Label::createWithTTF(
-      card.Description(), kFontPath, kSmallFontSize,
+  auto* cost_label = cocos2d::Label::createWithTTF(
+      std::to_string(cost), kFontPath, kBodyFontSize);
+  auto* name_label = cocos2d::Label::createWithTTF(name, kFontPath,
+                                                   kButtonFontSize - 4.0f);
+  auto* description_label = cocos2d::Label::createWithTTF(
+      description, kFontPath, kSmallFontSize,
       cocos2d::Size(size.width - 16.0f, 70.0f), cocos2d::TextHAlignment::CENTER,
       cocos2d::TextVAlignment::TOP);
-  if (cost == nullptr || name == nullptr || description == nullptr) {
+  if (cost_label == nullptr || name_label == nullptr ||
+      description_label == nullptr) {
     return false;
   }
-  cost->setTextColor(affordable ? EnergyColor() : MutedTextColor());
-  cost->setPosition(18.0f, size.height - 18.0f);
-  name->setTextColor(text_color);
-  name->setPosition(size.width / 2, size.height - 62.0f);
-  description->setTextColor(text_color);
-  description->setPosition(size.width / 2, 52.0f);
-  addChild(cost, 1);
-  addChild(name, 1);
-  addChild(description, 1);
+  cost_label->setTextColor(affordable ? EnergyColor() : MutedTextColor());
+  cost_label->setPosition(18.0f, size.height - 18.0f);
+  name_label->setTextColor(text_color);
+  name_label->setPosition(size.width / 2, size.height - 62.0f);
+  description_label->setTextColor(text_color);
+  description_label->setPosition(size.width / 2, 52.0f);
+  addChild(cost_label, 1);
+  addChild(name_label, 1);
+  addChild(description_label, 1);
 
   auto* touch = cocos2d::EventListenerTouchOneByOne::create();
   touch->setSwallowTouches(true);

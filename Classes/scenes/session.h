@@ -4,13 +4,14 @@
 #ifndef STS_SCENES_SESSION_H_
 #define STS_SCENES_SESSION_H_
 
+#include "gallery/deck_library.h"
 #include "sandbox/map_library.h"
 
 namespace sts::scenes {
 
 // State that outlives a single scene and is not part of a run: the hero
-// chosen on the character screen, the sandbox's maps, and what the map and
-// level editors are currently editing.
+// chosen on the character screen, the sandbox's maps, the gallery's custom
+// decks, and what the map and level editors are currently editing.
 
 // The hero slot picked on the character select screen (0-based).
 int SelectedHeroSlot();
@@ -22,6 +23,13 @@ sandbox::MapLibrary& Maps();
 // Writes the maps to disk. A failure is logged and otherwise ignored; the
 // maps stay usable for this session.
 void SaveMaps();
+
+// The custom decks of the card gallery. They are read from disk on first use
+// and written back by SaveDecks().
+gallery::DeckLibrary& Decks();
+// Writes the custom decks to disk. A failure is logged and otherwise
+// ignored; the decks stay usable for this session.
+void SaveDecks();
 
 struct EditorTarget {
   int map_id = -1;

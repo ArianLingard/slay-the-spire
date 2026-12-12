@@ -9,6 +9,7 @@
 
 #include "cocos2d.h"
 #include "ui/map_viewport.h"
+#include "ui/scroll_area.h"
 #include "ui/ui_theme.h"
 
 namespace sts::ui {
@@ -53,7 +54,8 @@ bool MenuButton::Init(const std::string& text, const cocos2d::Size& size,
   touch->onTouchBegan = [this](cocos2d::Touch* t, cocos2d::Event*) {
     if (!enabled_ || !isVisible() ||
         !ContainsWorldPoint(t->getLocation()) ||
-        MapViewport::IsClippedOut(this, t->getLocation())) {
+        MapViewport::IsClippedOut(this, t->getLocation()) ||
+        ScrollArea::IsClippedOut(this, t->getLocation())) {
       return false;
     }
     SetState(State::kPressed);
@@ -78,8 +80,10 @@ bool MenuButton::Init(const std::string& text, const cocos2d::Size& size,
     }
     auto* e = static_cast<cocos2d::EventMouse*>(event);
     const bool inside = ContainsWorldPoint(e->getLocationInView()) &&
-                        !MapViewport::IsClippedOut(this,
-                                                   e->getLocationInView());
+                        !MapViewport::IsClippedOut(
+                            this, e->getLocationInView()) &&
+                        !ScrollArea::IsClippedOut(
+                            this, e->getLocationInView());
     SetState(inside ? State::kHover : State::kNormal);
   };
   _eventDispatcher->addEventListenerWithSceneGraphPriority(mouse, this);

@@ -28,6 +28,8 @@ set(GAME_SOURCE
     Classes/combat/deck.cc
     Classes/combat/enemy.cc
     Classes/combat/hero.cc
+    Classes/gallery/card_catalog.cc
+    Classes/gallery/deck_library.cc
     Classes/run/hero_roster.cc
     Classes/run/run.cc
     Classes/sandbox/enemy_catalog.cc
@@ -40,6 +42,10 @@ set(GAME_SOURCE
     Classes/ui/target_zone.cc
     Classes/ui/text_input.cc
     Classes/ui/scene_widgets.cc
+    Classes/ui/scroll_area.cc
+    Classes/scenes/card_gallery_scene.cc
+    Classes/scenes/custom_deck_scene.cc
+    Classes/scenes/deck_scene.cc
     Classes/scenes/enemy_gallery_scene.cc
     Classes/scenes/map_editor_scene.cc
     Classes/scenes/map_layout.cc

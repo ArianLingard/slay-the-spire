@@ -29,6 +29,9 @@ enum class SceneId {
   kMapEditor,        // One map's levels and connections.
   kNodeEditor,       // One level's settings.
   kEnemyGallery,
+  kCardGallery,      // Every card, read-only.
+  kDecks,            // The preset and custom decks.
+  kCustomDeck,       // Build a custom deck from the gallery.
   kSettings,
   kMultiplayer,
 };
