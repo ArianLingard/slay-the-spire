@@ -14,9 +14,11 @@ namespace sts::ui {
 
 MenuButton* MenuButton::Create(const std::string& text,
                                const cocos2d::Size& size,
-                               std::function<void()> on_click) {
+                               std::function<void()> on_click,
+                               float font_size) {
   auto* button = new (std::nothrow) MenuButton();
-  if (button != nullptr && button->Init(text, size, std::move(on_click))) {
+  if (button != nullptr &&
+      button->Init(text, size, std::move(on_click), font_size)) {
     button->autorelease();
     return button;
   }
@@ -25,7 +27,7 @@ MenuButton* MenuButton::Create(const std::string& text,
 }
 
 bool MenuButton::Init(const std::string& text, const cocos2d::Size& size,
-                      std::function<void()> on_click) {
+                      std::function<void()> on_click, float font_size) {
   if (!cocos2d::Node::init()) {
     return false;
   }
@@ -36,7 +38,7 @@ bool MenuButton::Init(const std::string& text, const cocos2d::Size& size,
   background_ = cocos2d::DrawNode::create();
   addChild(background_);
 
-  auto* label = cocos2d::Label::createWithTTF(text, kFontPath, kButtonFontSize);
+  auto* label = cocos2d::Label::createWithTTF(text, kFontPath, font_size);
   if (label == nullptr) {
     return false;
   }

@@ -2,14 +2,23 @@
 
 参考《杀戮尖塔》的联机卡组构筑冒险游戏（课程选题三），基于 cocos2d-x 3.17.2，C++17。
 
-## 当前进度：第二阶段 2.2「完整多关卡战斗流程」
+## 当前进度：第二阶段 2.3「沙盒系统」
+
+- 主菜单新增「地图沙盒」「敌人图册」。
+- 敌人图册：列出史莱姆、小史莱姆、甲壳虫，点击查看血条和行动模式。
+- 进入游戏：先选英雄（5 个栏位，目前都是战士），再选地图（沙盒里的地图，内置「基础地图」）。
+- 地图沙盒：新增、删除、查看地图；地图页面里新增、删除、查看关卡节点，新增、删除节点之间的有向连接（树形，不允许成环、不允许一个关卡有两个前驱）。
+- 关卡节点设置：关卡名称（输入）、关卡模板（普通战斗 / 精英战斗 / Boss 战 / 休息点 / 宝箱 / 特殊事件）；战斗类可从敌人图册里新增、修改、删除敌人，宝箱类选宝箱模板，特殊事件写描述。休息点、宝箱、特殊事件暂未实现，游戏中到达后直接通过。
+- 地图自动保存到可执行文件旁的 `sandbox_maps.txt`，下次启动时读回。
+
+## 第二阶段 2.2「完整多关卡战斗流程」
 
 在 2.1 的单场战斗之上，加入了一局游戏（`Run`）与关卡地图：
 
 - 流程：选择角色 → 关卡地图（1 个起点，通关后有 2 个分支可选）→ 战斗 → 结算（回合数、出牌数、击败数、剩余/损失生命）→ 选择下一关；最后一关胜利显示「通关」，失败可「重新开始」。
 - 持续状态：英雄生命、卡组跨关卡保留（不回血）；每场战斗开始卡组收回并重新洗牌；护盾与能量只属于单场战斗。
 - 多敌人：每个敌人有独立的生命、护盾、意图与行动（史莱姆固定攻击；甲壳虫交替防御 / 攻击），打牌时点哪个敌人就打哪个；敌人死亡立即从场上移除；敌人按顺序依次行动，英雄倒下后其余敌人不再行动。
-- 关卡：起点（史莱姆 ×1）、林间小径（两只史莱姆）、岩石洞窟（甲壳虫 + 小史莱姆）。
+- 关卡：起点（史莱姆 ×1）、林间小径（两只小史莱姆）、岩石洞窟（甲壳虫 + 小史莱姆）。
 - 为便于测试，英雄生命 30，各敌人生命 8–18。
 
 ## 第二阶段 2.1「最小战斗轮次」
@@ -76,9 +85,10 @@ CMakeLists.txt
 Classes/
   app/       AppDelegate：窗口、设计分辨率、启动主菜单
   combat/    战斗逻辑（不依赖 cocos2d-x）：Combatant→Hero/Enemy→Slime/Shellback、Card→AttackCard/DefendCard、Deck、Battle、BattleLog
-  run/       一局游戏（不依赖 cocos2d-x）：Run（英雄、卡组、进度、结算）、LevelMap（关卡图）
-  scenes/    SceneManager（SceneId、CreateScene、GoTo、CurrentRun/StartNewRun、QuitGame）与各场景；LevelMapScene 为关卡地图，GameScene 为战斗界面
-  ui/        MenuButton、HpBar、CardView、TargetZone、scene_widgets（背景/标签/按钮辅助）、ui_theme（常量与配色）
+  run/       一局游戏（不依赖 cocos2d-x）：Run（英雄、卡组、进度、结算）、HeroTemplate（英雄栏位）
+  sandbox/   沙盒数据（不依赖 cocos2d-x）：MapDef（地图与树形约束）、MapLibrary（地图库与存取）、EnemyCatalog（敌人图册）
+  scenes/    SceneManager（SceneId、CreateScene、GoTo、CurrentRun/StartNewRun、QuitGame）与各场景；LevelMapScene 为关卡地图，GameScene 为战斗界面，另有沙盒、地图编辑、节点设置、敌人图册、选英雄、选地图各页面；session 保存跨场景的选择与地图库
+  ui/        MenuButton、HpBar、CardView、TargetZone、TextInput、scene_widgets（背景/标签/按钮辅助）、ui_theme（常量与配色）
 tests/       combat_test.cc：战斗逻辑单元测试
 proj.linux/  main.cc
 compat/      glibc 兼容补丁（引擎预编译库所需符号）

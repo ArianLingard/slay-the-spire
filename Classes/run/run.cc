@@ -3,10 +3,15 @@
 
 #include "run/run.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
+
+#include "sandbox/enemy_catalog.h"
 
 namespace sts::run {
 
@@ -23,6 +28,42 @@ std::vector<std::unique_ptr<combat::Card>> BuildStarterCards() {
   return cards;
 }
 
+// Builds the enemies of `node` from the catalog, skipping unknown ids. When
+// the same enemy appears more than once, the copies get a suffix so the log
+// and the screen can tell them apart.
+std::vector<std::unique_ptr<combat::Enemy>> BuildEnemies(
+    const sandbox::NodeDef& node) {
+  const sandbox::EnemyCatalog& catalog = sandbox::EnemyCatalog::Default();
+  std::vector<combat::EnemySpec> specs;
+  for (const std::string& id : node.enemy_ids) {
+    const sandbox::EnemyEntry* entry = catalog.Find(id);
+    if (entry != nullptr) {
+      specs.push_back(entry->spec);
+    }
+  }
+  static const char* const kSuffixes[] = {"甲", "乙", "丙", "丁", "戊", "己"};
+  constexpr std::size_t kSuffixCount = sizeof(kSuffixes) / sizeof(kSuffixes[0]);
+  std::vector<std::unique_ptr<combat::Enemy>> enemies;
+  for (std::size_t i = 0; i < specs.size(); ++i) {
+    combat::EnemySpec spec = specs[i];
+    const std::string base_name = spec.name;
+    const auto same = std::count_if(
+        specs.begin(), specs.end(), [&](const combat::EnemySpec& other) {
+          return other.name == base_name;
+        });
+    if (same > 1) {
+      const auto before = std::count_if(
+          specs.begin(), specs.begin() + static_cast<std::ptrdiff_t>(i),
+          [&](const combat::EnemySpec& other) {
+            return other.name == base_name;
+          });
+      spec.name += kSuffixes[static_cast<std::size_t>(before) % kSuffixCount];
+    }
+    enemies.push_back(combat::MakeEnemy(spec));
+  }
+  return enemies;
+}
+
 }  // namespace
 
 std::vector<CardSpec> DefaultDeckRecipe() {
@@ -37,35 +78,58 @@ std::vector<CardSpec> DefaultDeckRecipe() {
   return recipe;
 }
 
-Run::Run(std::uint32_t seed)
-    : hero_("战士", 30, 3),
+Run::Run(std::uint32_t seed, int hero_slot, sandbox::MapDef map)
+    : hero_slot_(hero_slot),
+      hero_(HeroForSlot(hero_slot).name, HeroForSlot(hero_slot).max_hp,
+            HeroForSlot(hero_slot).base_energy),
       deck_(BuildStarterCards(), seed),
-      map_(LevelMap::CreateDefault()) {
-  available_ = {map_.start_id()};
+      map_(std::move(map)) {
+  if (map_.PlayProblem().empty()) {
+    available_ = {map_.StartId()};
+  }
+}
+
+bool Run::CanEnter(int id) const {
+  if (state_ != RunState::kChoosingLevel) {
+    return false;
+  }
+  return std::find(available_.begin(), available_.end(), id) !=
+             available_.end() &&
+         map_.Find(id) != nullptr;
 }
 
 combat::Battle* Run::EnterLevel(int id) {
-  if (state_ != RunState::kChoosingLevel) {
+  if (!CanEnter(id)) {
     return nullptr;
   }
-  bool allowed = false;
-  for (int candidate : available_) {
-    allowed = allowed || candidate == id;
-  }
-  const LevelNode* node = map_.Find(id);
-  if (!allowed || node == nullptr) {
+  const sandbox::NodeDef& node = *map_.Find(id);
+  if (!sandbox::IsBattleType(node.type)) {
     return nullptr;
   }
-
-  std::vector<std::unique_ptr<combat::Enemy>> enemies;
-  for (const combat::EnemySpec& spec : node->enemies) {
-    enemies.push_back(combat::MakeEnemy(spec));
+  std::vector<std::unique_ptr<combat::Enemy>> enemies = BuildEnemies(node);
+  if (enemies.empty()) {
+    return nullptr;
   }
   battle_ = std::make_unique<combat::Battle>(hero_, deck_, std::move(enemies));
   current_level_ = id;
   settled_ = false;
   state_ = RunState::kInBattle;
   return battle_.get();
+}
+
+bool Run::PassLevel(int id) {
+  if (!CanEnter(id) || sandbox::IsBattleType(map_.Find(id)->type)) {
+    return false;
+  }
+  CompleteLevel(id);
+  return true;
+}
+
+void Run::CompleteLevel(int id) {
+  cleared_.push_back(id);
+  const sandbox::NodeDef* node = map_.Find(id);
+  available_ = node != nullptr ? node->next : std::vector<int>();
+  state_ = available_.empty() ? RunState::kWon : RunState::kChoosingLevel;
 }
 
 const Settlement* Run::Settle() {
@@ -92,12 +156,7 @@ const Settlement* Run::Settle() {
   if (!won) {
     state_ = RunState::kLost;
   } else {
-    cleared_.push_back(current_level_);
-    const LevelNode* node = map_.Find(current_level_);
-    if (node != nullptr) {
-      available_ = node->next;
-    }
-    state_ = available_.empty() ? RunState::kWon : RunState::kChoosingLevel;
+    CompleteLevel(current_level_);
   }
   settlement_.run_finished = state_ != RunState::kChoosingLevel;
   return &settlement_;

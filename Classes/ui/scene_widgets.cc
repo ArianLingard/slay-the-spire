@@ -43,6 +43,48 @@ MenuButton* AddButton(cocos2d::Node* parent, const std::string& text,
   return button;
 }
 
+MenuButton* AddSizedButton(cocos2d::Node* parent, const std::string& text,
+                           const cocos2d::Size& size,
+                           const cocos2d::Vec2& position,
+                           std::function<void()> on_click, float font_size) {
+  auto* button = MenuButton::Create(text, size, std::move(on_click), font_size);
+  if (button == nullptr) {
+    return nullptr;
+  }
+  button->setPosition(position);
+  parent->addChild(button);
+  return button;
+}
+
+cocos2d::Label* AddLeftLabel(cocos2d::Node* parent, const std::string& text,
+                             float font_size, const cocos2d::Color4B& color,
+                             const cocos2d::Vec2& position) {
+  cocos2d::Label* label = AddLabel(parent, text, font_size, color, position);
+  if (label != nullptr) {
+    label->setAnchorPoint(cocos2d::Vec2(0.0f, 0.5f));
+  }
+  return label;
+}
+
+cocos2d::Label* AddHeading(cocos2d::Node* parent, const std::string& title) {
+  return AddLabel(parent, title, kHeadingFontSize - 6.0f, TitleColor(),
+                  cocos2d::Vec2(kDesignWidth / 2.0f, kDesignHeight - 55.0f));
+}
+
+std::string Shorten(const std::string& text, std::size_t max_chars) {
+  std::size_t chars = 0;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    // Count only the first byte of each UTF-8 sequence.
+    if ((static_cast<unsigned char>(text[i]) & 0xC0) != 0x80) {
+      if (chars == max_chars) {
+        return text.substr(0, i) + "…";
+      }
+      ++chars;
+    }
+  }
+  return text;
+}
+
 void AddPageHeader(cocos2d::Node* parent, const std::string& title,
                    const std::string& description) {
   const float center_x = kDesignWidth / 2.0f;

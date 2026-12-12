@@ -7,12 +7,17 @@
 #include <random>
 
 #include "cocos2d.h"
-#include "scenes/character_select_scene.h"
 #include "run/run.h"
+#include "scenes/character_select_scene.h"
+#include "scenes/enemy_gallery_scene.h"
 #include "scenes/game_scene.h"
 #include "scenes/level_map_scene.h"
 #include "scenes/main_menu_scene.h"
+#include "scenes/map_editor_scene.h"
+#include "scenes/map_select_scene.h"
 #include "scenes/multiplayer_scene.h"
+#include "scenes/node_editor_scene.h"
+#include "scenes/sandbox_scene.h"
 #include "scenes/settings_scene.h"
 
 namespace sts::scenes {
@@ -36,8 +41,18 @@ cocos2d::Scene* CreateScene(SceneId id) {
       return MainMenuScene::Create();
     case SceneId::kCharacterSelect:
       return CharacterSelectScene::Create();
+    case SceneId::kMapSelect:
+      return MapSelectScene::Create();
     case SceneId::kLevelMap:
       return LevelMapScene::Create();
+    case SceneId::kSandbox:
+      return SandboxScene::Create();
+    case SceneId::kMapEditor:
+      return MapEditorScene::Create();
+    case SceneId::kNodeEditor:
+      return NodeEditorScene::Create();
+    case SceneId::kEnemyGallery:
+      return EnemyGalleryScene::Create();
     case SceneId::kGame:
       return GameScene::Create();
     case SceneId::kSettings:
@@ -59,9 +74,10 @@ void GoTo(SceneId id) {
 
 std::shared_ptr<run::Run> CurrentRun() { return CurrentRunHolder(); }
 
-void StartNewRun() {
+void StartNewRun(int hero_slot, const sandbox::MapDef& map) {
   std::random_device random_device;
-  CurrentRunHolder() = std::make_shared<run::Run>(random_device());
+  CurrentRunHolder() =
+      std::make_shared<run::Run>(random_device(), hero_slot, map);
 }
 
 void QuitGame() { cocos2d::Director::getInstance()->end(); }

@@ -1,0 +1,256 @@
+// Copyright 2026 The Spire Echoes Authors.
+// Licensed under the MIT License.
+
+#include "sandbox/map_library.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace sts::sandbox {
+
+namespace {
+
+constexpr char kHeader[] = "STS-MAPS 1";
+
+// Values are kept on one line: backslash, newline and carriage return are
+// written as \\, \n and \r.
+std::string Escape(const std::string& text) {
+  std::string out;
+  for (char c : text) {
+    switch (c) {
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      default:
+        out += c;
+    }
+  }
+  return out;
+}
+
+std::string Unescape(const std::string& text) {
+  std::string out;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == '\\' && i + 1 < text.size()) {
+      ++i;
+      out += text[i] == 'n' ? '\n' : text[i] == 'r' ? '\r' : text[i];
+    } else {
+      out += text[i];
+    }
+  }
+  return out;
+}
+
+bool ParseInt(const std::string& text, int* value) {
+  if (text.empty()) {
+    return false;
+  }
+  char* end = nullptr;
+  const long parsed = std::strtol(text.c_str(), &end, 10);
+  if (end == nullptr || *end != '\0') {
+    return false;
+  }
+  *value = static_cast<int>(parsed);
+  return true;
+}
+
+std::vector<std::string> SplitLines(const std::string& text) {
+  std::vector<std::string> lines;
+  std::string line;
+  for (char c : text) {
+    if (c == '\n') {
+      lines.push_back(line);
+      line.clear();
+    } else if (c != '\r') {
+      line += c;
+    }
+  }
+  if (!line.empty()) {
+    lines.push_back(line);
+  }
+  return lines;
+}
+
+void AddLine(std::string* out, const char* key, const std::string& value) {
+  *out += key;
+  *out += '=';
+  *out += Escape(value);
+  *out += '\n';
+}
+
+}  // namespace
+
+MapLibrary MapLibrary::CreateDefault() {
+  MapLibrary library;
+  const int id = library.AddMap("基础地图");
+  MapDef* map = library.FindMutable(id);
+  map->FindMutable(0)->title = "起点：训练场";
+
+  const int forest = map->AddNode("林间小径");
+  map->FindMutable(forest)->enemy_ids = {"small_slime", "small_slime"};
+  const int cave = map->AddNode("岩石洞窟");
+  map->FindMutable(cave)->enemy_ids = {"shellback", "small_slime"};
+  map->AddEdge(0, forest);
+  map->AddEdge(0, cave);
+  return library;
+}
+
+const MapDef* MapLibrary::Find(int id) const {
+  for (const MapDef& map : maps_) {
+    if (map.id() == id) {
+      return &map;
+    }
+  }
+  return nullptr;
+}
+
+MapDef* MapLibrary::FindMutable(int id) {
+  return const_cast<MapDef*>(static_cast<const MapLibrary*>(this)->Find(id));
+}
+
+int MapLibrary::AddMap(std::string name) {
+  const int id = next_map_id_++;
+  MapDef map(id, std::move(name));
+  const int start = map.AddNode("起点");
+  map.FindMutable(start)->enemy_ids = {"slime"};
+  maps_.push_back(std::move(map));
+  return id;
+}
+
+bool MapLibrary::RemoveMap(int id) {
+  const auto it = std::find_if(
+      maps_.begin(), maps_.end(),
+      [id](const MapDef& map) { return map.id() == id; });
+  if (it == maps_.end()) {
+    return false;
+  }
+  maps_.erase(it);
+  return true;
+}
+
+std::string MapLibrary::Serialize() const {
+  std::string out = std::string(kHeader) + "\n";
+  for (const MapDef& map : maps_) {
+    AddLine(&out, "map", std::to_string(map.id()));
+    AddLine(&out, "name", map.name());
+    for (const NodeDef& node : map.nodes()) {
+      AddLine(&out, "node", std::to_string(node.id));
+      AddLine(&out, "title", node.title);
+      AddLine(&out, "type", LevelTypeToken(node.type));
+      AddLine(&out, "chest", ChestTemplateToken(node.chest));
+      AddLine(&out, "text", node.text);
+      for (const std::string& enemy_id : node.enemy_ids) {
+        AddLine(&out, "enemy", enemy_id);
+      }
+      for (int next : node.next) {
+        AddLine(&out, "next", std::to_string(next));
+      }
+    }
+  }
+  return out;
+}
+
+bool MapLibrary::Parse(const std::string& text, MapLibrary* out) {
+  const std::vector<std::string> lines = SplitLines(text);
+  if (lines.empty() || lines.front() != kHeader) {
+    return false;
+  }
+
+  MapLibrary result;
+  bool have_map = false;
+  MapDef current(0, "");
+  int node_id = -1;
+  std::vector<std::pair<int, int>> edges;
+  int max_map_id = 0;
+
+  // Closes the map being read: connects its nodes and stores it.
+  auto finish_map = [&]() {
+    if (!have_map) {
+      return true;
+    }
+    for (const auto& edge : edges) {
+      if (current.AddEdge(edge.first, edge.second) != EdgeResult::kOk) {
+        return false;
+      }
+    }
+    edges.clear();
+    max_map_id = std::max(max_map_id, current.id());
+    result.maps_.push_back(std::move(current));
+    have_map = false;
+    node_id = -1;
+    return true;
+  };
+
+  for (std::size_t i = 1; i < lines.size(); ++i) {
+    const std::size_t eq = lines[i].find('=');
+    if (eq == std::string::npos) {
+      return false;
+    }
+    const std::string key = lines[i].substr(0, eq);
+    const std::string value = Unescape(lines[i].substr(eq + 1));
+    int number = 0;
+
+    if (key == "map") {
+      if (!finish_map() || !ParseInt(value, &number) || number < 0) {
+        return false;
+      }
+      current = MapDef(number, "");
+      have_map = true;
+      continue;
+    }
+    if (!have_map) {
+      return false;
+    }
+    if (key == "name") {
+      current.set_name(value);
+    } else if (key == "node") {
+      if (!ParseInt(value, &number) || !current.AddNodeWithId(number, "")) {
+        return false;
+      }
+      node_id = number;
+    } else {
+      NodeDef* node = current.FindMutable(node_id);
+      if (node == nullptr) {
+        return false;
+      }
+      if (key == "title") {
+        node->title = value;
+      } else if (key == "type") {
+        if (!ParseLevelType(value, &node->type)) {
+          return false;
+        }
+      } else if (key == "chest") {
+        if (!ParseChestTemplate(value, &node->chest)) {
+          return false;
+        }
+      } else if (key == "text") {
+        node->text = value;
+      } else if (key == "enemy") {
+        node->enemy_ids.push_back(value);
+      } else if (key == "next") {
+        if (!ParseInt(value, &number)) {
+          return false;
+        }
+        edges.emplace_back(node_id, number);
+      }
+      // Unknown keys are ignored so newer files still load.
+    }
+  }
+  if (!finish_map()) {
+    return false;
+  }
+  result.next_map_id_ = max_map_id + 1;
+  *out = std::move(result);
+  return true;
+}
+
+}  // namespace sts::sandbox

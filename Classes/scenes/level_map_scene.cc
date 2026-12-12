@@ -4,7 +4,6 @@
 #include "scenes/level_map_scene.h"
 
 #include <algorithm>
-#include <map>
 #include <memory>
 #include <new>
 #include <string>
@@ -12,6 +11,8 @@
 
 #include "cocos2d.h"
 #include "run/run.h"
+#include "sandbox/enemy_catalog.h"
+#include "scenes/map_layout.h"
 #include "scenes/scene_manager.h"
 #include "ui/menu_button.h"
 #include "ui/scene_widgets.h"
@@ -23,22 +24,32 @@ namespace {
 
 constexpr float kNodeWidth = 260.0f;
 constexpr float kNodeHeight = 64.0f;
-constexpr float kFirstColumnX = 260.0f;
-constexpr float kColumnSpacing = 440.0f;
-constexpr float kMapCenterY = 360.0f;
-constexpr float kRowSpacing = 250.0f;
 
 bool Contains(const std::vector<int>& ids, int id) {
   return std::find(ids.begin(), ids.end(), id) != ids.end();
 }
 
-std::string EnemyPreview(const run::LevelNode& node) {
-  std::string text;
-  for (const combat::EnemySpec& spec : node.enemies) {
-    if (!text.empty()) {
-      text += " / ";
+// The line under a level: its enemies, or what the placeholder level is.
+std::string Preview(const sandbox::NodeDef& node) {
+  if (!sandbox::IsBattleType(node.type)) {
+    std::string text = sandbox::LevelTypeName(node.type);
+    if (node.type == sandbox::LevelType::kChest) {
+      text += "：" + std::string(sandbox::ChestTemplateName(node.chest));
     }
-    text += spec.name + " " + std::to_string(spec.max_hp) + " 血";
+    return text + "（暂未实现，点击直接通过）";
+  }
+  std::string text = sandbox::LevelTypeName(node.type);
+  text += "：";
+  bool first = true;
+  for (const std::string& id : node.enemy_ids) {
+    const sandbox::EnemyEntry* entry =
+        sandbox::EnemyCatalog::Default().Find(id);
+    if (entry == nullptr) {
+      continue;
+    }
+    text += (first ? "" : " / ") + entry->spec.name + " " +
+            std::to_string(entry->spec.max_hp) + " 血";
+    first = false;
   }
   return text;
 }
@@ -64,10 +75,12 @@ bool LevelMapScene::Init() {
   }
   const std::shared_ptr<run::Run> run = CurrentRun();
   const combat::Hero& hero = run->hero();
+  const sandbox::MapDef& map = run->map();
 
   ui::AddBackground(this);
   const float center_x = ui::kDesignWidth / 2.0f;
-  ui::AddLabel(this, "关卡地图", ui::kHeadingFontSize, ui::TitleColor(),
+  ui::AddLabel(this, "关卡地图：" + ui::Shorten(map.name(), 12),
+               ui::kHeadingFontSize - 6.0f, ui::TitleColor(),
                cocos2d::Vec2(center_x, 660.0f));
   ui::AddLabel(this,
                hero.name() + "  生命 " + std::to_string(hero.hp()) + "/" +
@@ -76,72 +89,85 @@ bool LevelMapScene::Init() {
                ui::kBodyFontSize, ui::MutedTextColor(),
                cocos2d::Vec2(center_x, 605.0f));
 
-  // Lay the nodes out in one column per depth, spread vertically.
-  std::map<int, std::vector<const run::LevelNode*>> columns;
-  for (const run::LevelNode& node : run->map().nodes()) {
-    columns[node.depth].push_back(&node);
-  }
-  std::map<int, cocos2d::Vec2> centers;
-  for (const auto& [depth, nodes] : columns) {
-    const float middle = (static_cast<float>(nodes.size()) - 1.0f) / 2.0f;
-    for (std::size_t i = 0; i < nodes.size(); ++i) {
-      centers[nodes[i]->id] = cocos2d::Vec2(
-          kFirstColumnX + kColumnSpacing * depth,
-          kMapCenterY + (middle - static_cast<float>(i)) * kRowSpacing);
+  const std::vector<NodePlacement> placements = LayoutMap(
+      map, cocos2d::Rect(120.0f, 200.0f, 1040.0f, 360.0f), 440.0f, 250.0f);
+  auto find_center = [&placements](int id) {
+    for (const NodePlacement& placement : placements) {
+      if (placement.id == id) {
+        return placement.center;
+      }
     }
-  }
+    return cocos2d::Vec2::ZERO;
+  };
 
   // Connections first, so the buttons are drawn on top of them.
   auto* lines = cocos2d::DrawNode::create();
   addChild(lines);
   const cocos2d::Color4F line_color(0.74f, 0.63f, 0.35f, 1.0f);
-  for (const run::LevelNode& node : run->map().nodes()) {
+  for (const sandbox::NodeDef& node : map.nodes()) {
     for (int next_id : node.next) {
-      if (centers.count(next_id) == 0) {
-        continue;
-      }
-      const cocos2d::Vec2 from = centers[node.id] +
-                                 cocos2d::Vec2(kNodeWidth / 2.0f, 0.0f);
-      const cocos2d::Vec2 to = centers[next_id] -
-                               cocos2d::Vec2(kNodeWidth / 2.0f, 0.0f);
+      const cocos2d::Vec2 from =
+          find_center(node.id) + cocos2d::Vec2(kNodeWidth / 2.0f, 0.0f);
+      const cocos2d::Vec2 to =
+          find_center(next_id) - cocos2d::Vec2(kNodeWidth / 2.0f, 0.0f);
       lines->drawLine(from, to, line_color);
       lines->drawSolidCircle(to, 5.0f, 0.0f, 12, line_color);
     }
   }
 
   const bool choosing = run->state() == run::RunState::kChoosingLevel;
-  for (const run::LevelNode& node : run->map().nodes()) {
-    const bool cleared = Contains(run->cleared_levels(), node.id);
+  for (const NodePlacement& placement : placements) {
+    const sandbox::NodeDef* node = map.Find(placement.id);
+    if (node == nullptr) {
+      continue;
+    }
+    const int id = node->id;
+    const bool cleared = Contains(run->cleared_levels(), id);
     const bool available =
-        choosing && Contains(run->available_levels(), node.id);
-    const int id = node.id;
+        choosing && Contains(run->available_levels(), id);
     auto* button = ui::MenuButton::Create(
-        node.title, cocos2d::Size(kNodeWidth, kNodeHeight), [id]() {
+        ui::Shorten(node->title, 8), cocos2d::Size(kNodeWidth, kNodeHeight),
+        [id]() {
           const std::shared_ptr<run::Run> current = CurrentRun();
-          if (current != nullptr && current->EnterLevel(id) != nullptr) {
-            GoTo(SceneId::kGame);
+          if (current == nullptr) {
+            return;
           }
-        });
+          if (current->EnterLevel(id) != nullptr) {
+            GoTo(SceneId::kGame);
+          } else if (current->PassLevel(id)) {
+            GoTo(SceneId::kLevelMap);  // Show the updated map.
+          }
+        },
+        28.0f);
     if (button == nullptr) {
       continue;
     }
-    button->setPosition(centers[node.id]);
+    button->setPosition(placement.center);
     button->SetEnabled(available);
     addChild(button, 1);
-    ui::AddLabel(this, (cleared ? "已通过：" : "") + EnemyPreview(node),
+    ui::AddLabel(this, (cleared ? "已通过：" : "") + Preview(*node),
                  ui::kSmallFontSize,
                  available ? ui::TextColor() : ui::MutedTextColor(),
-                 centers[node.id] - cocos2d::Vec2(0.0f, 52.0f));
+                 placement.center - cocos2d::Vec2(0.0f, 52.0f));
   }
 
   if (choosing) {
     ui::AddLabel(this, "请选择一个可进入的关卡", ui::kBodyFontSize,
-                 ui::TitleColor(),
+                 ui::TitleColor(), cocos2d::Vec2(center_x, 125.0f));
+  } else if (run->state() == run::RunState::kWon) {
+    ui::AddLabel(this, "通关！", ui::kHeadingFontSize, ui::TitleColor(),
                  cocos2d::Vec2(center_x, 125.0f));
+    ui::AddSizedButton(this, "重新开始", cocos2d::Size(220.0f, 52.0f),
+                       cocos2d::Vec2(950.0f, 60.0f),
+                       [run]() {
+                         StartNewRun(run->hero_slot(), run->map());
+                         GoTo(SceneId::kLevelMap);
+                       },
+                       24.0f);
   }
-  ui::AddButton(this, "返回主菜单",
-                cocos2d::Vec2(center_x, 60.0f),
-                []() { GoTo(SceneId::kMainMenu); });
+  ui::AddSizedButton(this, "返回主菜单", cocos2d::Size(240.0f, 52.0f),
+                     cocos2d::Vec2(center_x, 60.0f),
+                     []() { GoTo(SceneId::kMainMenu); }, 24.0f);
   return true;
 }
 

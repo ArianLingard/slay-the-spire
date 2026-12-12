@@ -8,6 +8,7 @@
 #include <string>
 
 #include "cocos2d.h"
+#include "ui/ui_theme.h"
 
 namespace sts::ui {
 
@@ -20,7 +21,8 @@ class MenuButton : public cocos2d::Node {
   // caller does not own the result; add it to a parent node. `on_click` must
   // not be empty.
   static MenuButton* Create(const std::string& text, const cocos2d::Size& size,
-                            std::function<void()> on_click);
+                            std::function<void()> on_click,
+                            float font_size = kButtonFontSize);
 
   MenuButton(const MenuButton&) = delete;
   MenuButton& operator=(const MenuButton&) = delete;
@@ -35,7 +37,7 @@ class MenuButton : public cocos2d::Node {
   MenuButton() = default;
 
   bool Init(const std::string& text, const cocos2d::Size& size,
-            std::function<void()> on_click);
+            std::function<void()> on_click, float font_size);
   void SetState(State state);
   void Redraw();
   bool ContainsWorldPoint(const cocos2d::Vec2& world_point) const;

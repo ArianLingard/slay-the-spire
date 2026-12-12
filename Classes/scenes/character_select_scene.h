@@ -8,7 +8,8 @@
 
 namespace sts::scenes {
 
-// Placeholder for choosing a playable character.
+// Shows the hero slots (five, all the warrior for now). Picking one leads to
+// the map selection.
 class CharacterSelectScene : public cocos2d::Scene {
  public:
   // Returns an autoreleased scene, or nullptr if initialization fails.

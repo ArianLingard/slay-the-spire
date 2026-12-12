@@ -12,14 +12,23 @@ namespace sts::run {
 class Run;
 }  // namespace sts::run
 
+namespace sts::sandbox {
+class MapDef;
+}  // namespace sts::sandbox
+
 namespace sts::scenes {
 
 // Every top-level screen of the game.
 enum class SceneId {
   kMainMenu,
-  kCharacterSelect,
-  kLevelMap,
-  kGame,
+  kCharacterSelect,  // Pick the hero.
+  kMapSelect,        // Pick the sandbox map to play.
+  kLevelMap,         // The map of the running run.
+  kGame,             // A battle.
+  kSandbox,          // The list of sandbox maps.
+  kMapEditor,        // One map's levels and connections.
+  kNodeEditor,       // One level's settings.
+  kEnemyGallery,
   kSettings,
   kMultiplayer,
 };
@@ -37,9 +46,10 @@ void GoTo(SceneId id);
 // the run: a scene that keeps the returned pointer keeps its own run alive.
 std::shared_ptr<run::Run> CurrentRun();
 
-// Starts a fresh run with a random seed. Scenes that still hold the previous
-// run keep it alive until they are destroyed.
-void StartNewRun();
+// Starts a fresh run on a copy of `map` with the hero in `hero_slot` and a
+// random seed. Scenes that still hold the previous run keep it alive until
+// they are destroyed.
+void StartNewRun(int hero_slot, const sandbox::MapDef& map);
 
 // Ends the director loop, which closes the window.
 void QuitGame();

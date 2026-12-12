@@ -28,14 +28,26 @@ set(GAME_SOURCE
     Classes/combat/deck.cc
     Classes/combat/enemy.cc
     Classes/combat/hero.cc
-    Classes/run/level_map.cc
+    Classes/run/hero_roster.cc
     Classes/run/run.cc
+    Classes/sandbox/enemy_catalog.cc
+    Classes/sandbox/map_def.cc
+    Classes/sandbox/map_library.cc
     Classes/ui/card_view.cc
     Classes/ui/hp_bar.cc
     Classes/ui/menu_button.cc
     Classes/ui/target_zone.cc
+    Classes/ui/text_input.cc
     Classes/ui/scene_widgets.cc
+    Classes/scenes/enemy_gallery_scene.cc
+    Classes/scenes/map_editor_scene.cc
+    Classes/scenes/map_layout.cc
+    Classes/scenes/map_select_scene.cc
+    Classes/scenes/node_editor_scene.cc
+    Classes/scenes/rebuildable_scene.cc
+    Classes/scenes/sandbox_scene.cc
     Classes/scenes/scene_manager.cc
+    Classes/scenes/session.cc
     Classes/scenes/main_menu_scene.cc
     Classes/scenes/character_select_scene.cc
     Classes/scenes/game_scene.cc

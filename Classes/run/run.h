@@ -12,7 +12,8 @@
 #include "combat/card.h"
 #include "combat/deck.h"
 #include "combat/hero.h"
-#include "run/level_map.h"
+#include "run/hero_roster.h"
+#include "sandbox/map_def.h"
 
 namespace sts::run {
 
@@ -33,16 +34,20 @@ struct Settlement {
   bool run_finished = false;  // True after the last level or a defeat.
 };
 
-// One playthrough. It owns everything that outlives a single battle: the
-// hero (so hp carries over), the deck (so the card collection and its piles
-// carry over) and the position on the level map.
+// One playthrough of one map. It owns everything that outlives a single
+// battle: the hero (so hp carries over), the deck (so the card collection
+// and its piles carry over), a copy of the map and the position on it.
+//
+// Battle levels (normal, elite, boss) are played. The other kinds (rest,
+// chest, event) are not implemented yet: PassLevel() walks through them.
 //
 //   kChoosingLevel --EnterLevel--> kInBattle --Settle--> kChoosingLevel
 //                                                    \-> kWon / kLost
 class Run {
  public:
-  // `seed` drives all shuffling of the run.
-  explicit Run(std::uint32_t seed);
+  // `seed` drives all shuffling of the run. `map` should be playable (see
+  // MapDef::PlayProblem()); on an unplayable map no level is available.
+  Run(std::uint32_t seed, int hero_slot, sandbox::MapDef map);
 
   Run(const Run&) = delete;
   Run& operator=(const Run&) = delete;
@@ -50,7 +55,8 @@ class Run {
   RunState state() const { return state_; }
   const combat::Hero& hero() const { return hero_; }
   const combat::Deck& deck() const { return deck_; }
-  const LevelMap& map() const { return map_; }
+  const sandbox::MapDef& map() const { return map_; }
+  int hero_slot() const { return hero_slot_; }
 
   // Levels the player may enter now. Empty unless state() is kChoosingLevel.
   const std::vector<int>& available_levels() const { return available_; }
@@ -58,9 +64,16 @@ class Run {
   const std::vector<int>& cleared_levels() const { return cleared_; }
 
   // Builds the battle of level `id` and moves to kInBattle. Returns nullptr
-  // (and changes nothing) unless `id` is in available_levels(). The caller
-  // starts the battle with Battle::Start().
+  // (and changes nothing) unless `id` is in available_levels() and is a
+  // battle level with known enemies. The caller starts the battle with
+  // Battle::Start().
   combat::Battle* EnterLevel(int id);
+
+  // Walks through a level that is not a battle (rest, chest, event): marks
+  // it cleared and opens its successors, or finishes the run if it was the
+  // last one. Returns false (and changes nothing) for a level that is not
+  // available or is a battle.
+  bool PassLevel(int id);
 
   // The current battle, or nullptr when none was entered yet. It stays valid
   // until the next EnterLevel() call or the end of the run.
@@ -74,9 +87,14 @@ class Run {
   const Settlement* Settle();
 
  private:
+  bool CanEnter(int id) const;
+  // Marks `id` as cleared and moves to the next state.
+  void CompleteLevel(int id);
+
+  int hero_slot_;
   combat::Hero hero_;
   combat::Deck deck_;
-  LevelMap map_;
+  sandbox::MapDef map_;
   RunState state_ = RunState::kChoosingLevel;
   std::vector<int> available_;
   std::vector<int> cleared_;

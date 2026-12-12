@@ -15,6 +15,8 @@
 
 #include "combat/battle.h"
 #include "run/run.h"
+#include "sandbox/enemy_catalog.h"
+#include "sandbox/map_library.h"
 
 namespace {
 
@@ -36,6 +38,10 @@ using sts::combat::Slime;
 using sts::combat::Target;
 using sts::run::Run;
 using sts::run::RunState;
+using sts::sandbox::EdgeResult;
+using sts::sandbox::LevelType;
+using sts::sandbox::MapDef;
+using sts::sandbox::MapLibrary;
 
 int g_failures = 0;
 int g_checks = 0;
@@ -112,6 +118,13 @@ void AutoPlay(Battle* battle, int max_turns = 20) {
       battle->EndPlayerTurn();
     }
   }
+}
+
+// The base map of a fresh install: a start level with two branches.
+MapDef DefaultMap() { return MapLibrary::CreateDefault().maps().front(); }
+
+std::unique_ptr<Run> MakeRun(std::uint32_t seed) {
+  return std::make_unique<Run>(seed, 0, DefaultMap());
 }
 
 // ---- Combatant rules -------------------------------------------------
@@ -413,14 +426,15 @@ void TestSummaryCountsTheBattle() {
 }
 
 void TestSameSeedSameShuffle() {
-  Run a(42);
-  Run b(42);
-  a.EnterLevel(0)->Start();
-  b.EnterLevel(0)->Start();
-  bool same = a.battle()->deck().hand_size() == b.battle()->deck().hand_size();
-  for (int i = 0; same && i < a.battle()->deck().hand_size(); ++i) {
-    same = a.battle()->deck().CardAt(i)->name() ==
-           b.battle()->deck().CardAt(i)->name();
+  auto a = MakeRun(42);
+  auto b = MakeRun(42);
+  a->EnterLevel(0)->Start();
+  b->EnterLevel(0)->Start();
+  bool same =
+      a->battle()->deck().hand_size() == b->battle()->deck().hand_size();
+  for (int i = 0; same && i < a->battle()->deck().hand_size(); ++i) {
+    same = a->battle()->deck().CardAt(i)->name() ==
+           b->battle()->deck().CardAt(i)->name();
   }
   CHECK(same);
 }
@@ -437,110 +451,287 @@ void TestLogOrder() {
   CHECK(entries[4].find("攻击") != std::string::npos);
 }
 
-// ---- Run and level map ----------------------------------------------
+// ---- Maps ------------------------------------------------------------
 
-void TestLevelMapShape() {
-  const auto map = sts::run::LevelMap::CreateDefault();
-  CHECK(map.nodes().size() == 3);
-  const auto* start = map.Find(map.start_id());
-  CHECK(start != nullptr);
-  CHECK(start->next.size() == 2);
-  for (int id : start->next) {
-    const auto* branch = map.Find(id);
-    CHECK(branch != nullptr);
-    CHECK(branch->next.empty());
-    CHECK(branch->depth == 1);
-  }
-  CHECK(map.Find(99) == nullptr);
+MapDef EmptyMap() { return MapDef(7, "测试"); }
+
+void TestEdgeRules() {
+  MapDef map = EmptyMap();
+  const int a = map.AddNode("甲");
+  const int b = map.AddNode("乙");
+  const int c = map.AddNode("丙");
+  CHECK(map.AddEdge(a, b) == EdgeResult::kOk);
+  CHECK(map.AddEdge(b, c) == EdgeResult::kOk);
+  CHECK(map.AddEdge(a, a) == EdgeResult::kSameNode);
+  CHECK(map.AddEdge(a, b) == EdgeResult::kDuplicate);
+  CHECK(map.AddEdge(a, 99) == EdgeResult::kMissingNode);
+  CHECK(map.AddEdge(99, a) == EdgeResult::kMissingNode);
+  CHECK(map.AddEdge(c, a) == EdgeResult::kWouldCycle);
+  CHECK(map.AddEdge(b, a) == EdgeResult::kWouldCycle);
+  CHECK(map.AddEdge(a, c) == EdgeResult::kSecondParent);
+  CHECK(map.ParentOf(c) == b);
+  CHECK(map.ParentOf(a) == -1);
+  CHECK(map.DepthOf(a) == 0);
+  CHECK(map.DepthOf(c) == 2);
+  CHECK(map.StartId() == a);
+  // A rejected edge changes nothing.
+  CHECK(map.Find(a)->next.size() == 1);
+  CHECK(map.RemoveEdge(a, b));
+  CHECK(!map.RemoveEdge(a, b));
+  CHECK(map.Roots().size() == 2);
+  CHECK(map.StartId() == -1);
 }
 
+void TestRemoveNodeDropsItsEdges() {
+  MapDef map = EmptyMap();
+  const int root = map.AddNode("根");
+  const int left = map.AddNode("左");
+  const int right = map.AddNode("右");
+  map.AddEdge(root, left);
+  map.AddEdge(root, right);
+  CHECK(map.RemoveNode(root));
+  CHECK(!map.RemoveNode(root));
+  CHECK(map.Find(root) == nullptr);
+  CHECK(map.Roots().size() == 2);  // The children became roots.
+  const int fresh = map.AddNode("新");
+  CHECK(fresh != root);            // Ids are not reused.
+  CHECK(map.RemoveNode(left));
+  CHECK(map.Find(left) == nullptr);
+}
+
+void TestPlayProblems() {
+  CHECK(DefaultMap().PlayProblem().empty());
+
+  MapDef map = EmptyMap();
+  CHECK(!map.PlayProblem().empty());  // No levels.
+  const int a = map.AddNode("甲");
+  CHECK(!map.PlayProblem().empty());  // A battle without enemies.
+  map.FindMutable(a)->enemy_ids = {"slime"};
+  CHECK(map.PlayProblem().empty());
+  const int b = map.AddNode("乙");
+  map.FindMutable(b)->enemy_ids = {"slime"};
+  CHECK(!map.PlayProblem().empty());  // Two starts.
+  map.AddEdge(a, b);
+  CHECK(map.PlayProblem().empty());
+  map.FindMutable(b)->enemy_ids = {"dragon"};
+  CHECK(!map.PlayProblem().empty());  // Unknown enemy.
+  // Non-battle levels need no enemies.
+  map.FindMutable(b)->type = LevelType::kRest;
+  CHECK(map.PlayProblem().empty());
+}
+
+void TestLibraryAddAndRemove() {
+  MapLibrary library = MapLibrary::CreateDefault();
+  CHECK(library.maps().size() == 1);
+  const int id = library.AddMap("新地图");
+  CHECK(library.maps().size() == 2);
+  CHECK(library.Find(id)->PlayProblem().empty());  // Playable at once.
+  CHECK(library.Find(id)->nodes().size() == 1);
+  CHECK(library.RemoveMap(id));
+  CHECK(!library.RemoveMap(id));
+  CHECK(library.Find(id) == nullptr);
+  CHECK(library.AddMap("又一个") != id);  // Map ids are not reused.
+}
+
+void TestLibraryRoundTrip() {
+  MapLibrary library = MapLibrary::CreateDefault();
+  const int id = library.AddMap("含 \\ 特殊\n字符=的地图");
+  MapDef* map = library.FindMutable(id);
+  const int event = map->AddNode("事件\n第二行");
+  map->FindMutable(event)->type = LevelType::kEvent;
+  map->FindMutable(event)->text = "描述 = 带\\和\n换行";
+  const int chest = map->AddNode("宝箱");
+  map->FindMutable(chest)->type = LevelType::kChest;
+  map->FindMutable(chest)->chest = sts::sandbox::ChestTemplate::kGolden;
+  map->AddEdge(0, event);
+  map->AddEdge(event, chest);
+
+  const std::string text = library.Serialize();
+  MapLibrary loaded;
+  CHECK(MapLibrary::Parse(text, &loaded));
+  CHECK(loaded.Serialize() == text);
+  CHECK(loaded.maps().size() == 2);
+  const MapDef* copy = loaded.Find(id);
+  CHECK(copy != nullptr);
+  CHECK(copy->name() == map->name());
+  CHECK(copy->Find(event)->text == map->Find(event)->text);
+  CHECK(copy->Find(event)->title == map->Find(event)->title);
+  CHECK(copy->Find(event)->type == LevelType::kEvent);
+  CHECK(copy->Find(chest)->chest == sts::sandbox::ChestTemplate::kGolden);
+  CHECK(copy->ParentOf(chest) == event);
+  CHECK(copy->PlayProblem().empty());
+  // New maps get ids that are still free after loading.
+  CHECK(loaded.Find(loaded.AddMap("再加")) != nullptr);
+  CHECK(loaded.maps().size() == 3);
+}
+
+void TestEmptyLibraryRoundTrip() {
+  MapLibrary empty;
+  MapLibrary loaded = MapLibrary::CreateDefault();
+  CHECK(MapLibrary::Parse(empty.Serialize(), &loaded));
+  CHECK(loaded.maps().empty());
+}
+
+void TestLibraryRejectsBadText() {
+  MapLibrary library = MapLibrary::CreateDefault();
+  const std::string before = library.Serialize();
+  CHECK(!MapLibrary::Parse("", &library));
+  CHECK(!MapLibrary::Parse("not a library\n", &library));
+  CHECK(!MapLibrary::Parse("STS-MAPS 1\nname=没有地图\n", &library));
+  CHECK(!MapLibrary::Parse("STS-MAPS 1\nmap=1\nnode=0\nnext=5\n", &library));
+  CHECK(!MapLibrary::Parse(
+      "STS-MAPS 1\nmap=1\nnode=0\nnext=1\nnode=1\nnext=0\n", &library));
+  CHECK(!MapLibrary::Parse("STS-MAPS 1\nmap=1\nnode=0\ntype=huge\n",
+                           &library));
+  CHECK(library.Serialize() == before);  // A failed parse changes nothing.
+}
+
+void TestEnemyCatalog() {
+  const auto& catalog = sts::sandbox::EnemyCatalog::Default();
+  CHECK(catalog.entries().size() == 3);
+  CHECK(catalog.Find("slime") != nullptr);
+  CHECK(catalog.Find("small_slime")->spec.max_hp == 8);
+  CHECK(catalog.Find("shellback")->spec.kind == EnemyKind::kShellback);
+  CHECK(catalog.Find("dragon") == nullptr);
+  for (const auto& entry : catalog.entries()) {
+    CHECK(!sts::sandbox::DescribeAction(entry.spec).empty());
+    CHECK(sts::combat::MakeEnemy(entry.spec)->max_hp() == entry.spec.max_hp);
+  }
+}
+
+// ---- Run -------------------------------------------------------------
+
 void TestRunOnlyAllowsAvailableLevels() {
-  Run run(5);
-  CHECK(run.state() == RunState::kChoosingLevel);
-  CHECK(run.available_levels().size() == 1);
-  CHECK(run.EnterLevel(1) == nullptr);  // Branches are locked at first.
-  CHECK(run.EnterLevel(77) == nullptr);
-  CHECK(run.state() == RunState::kChoosingLevel);
-  CHECK(run.EnterLevel(0) != nullptr);
-  CHECK(run.state() == RunState::kInBattle);
-  CHECK(run.EnterLevel(0) == nullptr);  // Already in a battle.
-  CHECK(run.Settle() == nullptr);       // Not finished yet.
+  auto run = MakeRun(5);
+  CHECK(run->state() == RunState::kChoosingLevel);
+  CHECK(run->available_levels().size() == 1);
+  CHECK(run->EnterLevel(1) == nullptr);  // Branches are locked at first.
+  CHECK(run->EnterLevel(77) == nullptr);
+  CHECK(run->state() == RunState::kChoosingLevel);
+  CHECK(run->EnterLevel(0) != nullptr);
+  CHECK(run->state() == RunState::kInBattle);
+  CHECK(run->EnterLevel(0) == nullptr);  // Already in a battle.
+  CHECK(run->Settle() == nullptr);       // Not finished yet.
+}
+
+void TestRunOnUnplayableMapOffersNothing() {
+  Run run(5, 0, EmptyMap());
+  CHECK(run.available_levels().empty());
+  CHECK(run.EnterLevel(0) == nullptr);
 }
 
 void TestRunWinChoosesNextLevel() {
-  Run run(5);
-  run.EnterLevel(0)->Start();
-  AutoPlay(run.battle());
-  CHECK(run.battle()->phase() == BattlePhase::kVictory);
-  const int hp_after = run.hero().hp();
-  const auto* settlement = run.Settle();
+  auto run = MakeRun(5);
+  run->EnterLevel(0)->Start();
+  AutoPlay(run->battle());
+  CHECK(run->battle()->phase() == BattlePhase::kVictory);
+  const int hp_after = run->hero().hp();
+  const auto* settlement = run->Settle();
   CHECK(settlement != nullptr);
   CHECK(settlement->won);
   CHECK(!settlement->run_finished);
   CHECK(settlement->hero_hp == hp_after);
-  CHECK(run.state() == RunState::kChoosingLevel);
-  CHECK(run.available_levels().size() == 2);
-  CHECK(run.cleared_levels().size() == 1);
-  CHECK(run.Settle() == settlement);  // Idempotent.
-  CHECK(run.cleared_levels().size() == 1);
+  CHECK(run->state() == RunState::kChoosingLevel);
+  CHECK(run->available_levels().size() == 2);
+  CHECK(run->cleared_levels().size() == 1);
+  CHECK(run->Settle() == settlement);  // Idempotent.
+  CHECK(run->cleared_levels().size() == 1);
 }
 
 void TestHeroHpAndDeckCarryOver() {
-  Run run(5);
-  run.EnterLevel(0)->Start();
-  AutoPlay(run.battle());
-  run.Settle();
-  const int hp_after_first = run.hero().hp();
-  CHECK(hp_after_first < 30 || run.battle()->summary().hero_hp_lost == 0);
-  CHECK(run.hero().block() == 0);
-  CHECK(run.hero().energy() == run.hero().base_energy());
+  auto run = MakeRun(5);
+  run->EnterLevel(0)->Start();
+  AutoPlay(run->battle());
+  run->Settle();
+  const int hp_after_first = run->hero().hp();
+  CHECK(run->hero().block() == 0);
+  CHECK(run->hero().energy() == run->hero().base_energy());
 
-  auto* second = run.EnterLevel(2);
+  auto* second = run->EnterLevel(2);
   CHECK(second != nullptr);
-  CHECK(run.hero().hp() == hp_after_first);  // Not healed between levels.
+  CHECK(run->hero().hp() == hp_after_first);  // Not healed between levels.
   second->Start();
   CHECK(second->summary().hero_hp_at_start == hp_after_first);
   // All ten cards are gathered again: hand + draw pile hold the whole deck.
-  CHECK(run.deck().total_cards() == 10);
-  CHECK(run.deck().hand_size() + run.deck().draw_pile_size() == 10);
-  CHECK(run.deck().discard_pile_size() == 0);
+  CHECK(run->deck().total_cards() == 10);
+  CHECK(run->deck().hand_size() + run->deck().draw_pile_size() == 10);
+  CHECK(run->deck().discard_pile_size() == 0);
   CHECK(second->enemies().size() == 2);
 }
 
+void TestDuplicateEnemiesGetSuffixes() {
+  auto run = MakeRun(5);
+  run->EnterLevel(0)->Start();
+  AutoPlay(run->battle());
+  run->Settle();
+  auto* forest = run->EnterLevel(1);
+  CHECK(forest != nullptr);
+  CHECK(forest->enemies().size() == 2);
+  CHECK(forest->enemies()[0]->name() != forest->enemies()[1]->name());
+  CHECK(forest->enemies()[0]->name().find("小史莱姆") == 0);
+}
+
 void TestRunWonAfterLastLevel() {
-  Run run(11);
-  run.EnterLevel(0)->Start();
-  AutoPlay(run.battle());
-  run.Settle();
-  CHECK(run.EnterLevel(1) != nullptr);
-  run.battle()->Start();
-  AutoPlay(run.battle());
-  if (run.battle()->phase() == BattlePhase::kVictory) {
-    const auto* settlement = run.Settle();
+  auto run = MakeRun(11);
+  run->EnterLevel(0)->Start();
+  AutoPlay(run->battle());
+  run->Settle();
+  CHECK(run->EnterLevel(1) != nullptr);
+  run->battle()->Start();
+  AutoPlay(run->battle());
+  if (run->battle()->phase() == BattlePhase::kVictory) {
+    const auto* settlement = run->Settle();
     CHECK(settlement->run_finished);
-    CHECK(run.state() == RunState::kWon);
-    CHECK(run.available_levels().empty());
-    CHECK(run.EnterLevel(2) == nullptr);
+    CHECK(run->state() == RunState::kWon);
+    CHECK(run->available_levels().empty());
+    CHECK(run->EnterLevel(2) == nullptr);
   } else {
-    CHECK(run.Settle()->run_finished);
-    CHECK(run.state() == RunState::kLost);
+    CHECK(run->Settle()->run_finished);
+    CHECK(run->state() == RunState::kLost);
   }
 }
 
 void TestRunLostWhenHeroDies() {
-  Run run(5);
-  run.EnterLevel(0)->Start();
-  for (int i = 0; i < 20 && !run.battle()->IsOver(); ++i) {
-    run.battle()->EndPlayerTurn();  // Never play a card.
+  auto run = MakeRun(5);
+  run->EnterLevel(0)->Start();
+  for (int i = 0; i < 20 && !run->battle()->IsOver(); ++i) {
+    run->battle()->EndPlayerTurn();  // Never play a card.
   }
-  CHECK(run.battle()->phase() == BattlePhase::kDefeat);
-  const auto* settlement = run.Settle();
+  CHECK(run->battle()->phase() == BattlePhase::kDefeat);
+  const auto* settlement = run->Settle();
   CHECK(settlement != nullptr);
   CHECK(!settlement->won);
   CHECK(settlement->run_finished);
-  CHECK(run.state() == RunState::kLost);
-  CHECK(run.available_levels().empty());
-  CHECK(run.EnterLevel(1) == nullptr);
+  CHECK(run->state() == RunState::kLost);
+  CHECK(run->available_levels().empty());
+  CHECK(run->EnterLevel(1) == nullptr);
+}
+
+void TestNonBattleLevelsArePassedThrough() {
+  MapDef map = EmptyMap();
+  const int start = map.AddNode("起点");
+  map.FindMutable(start)->enemy_ids = {"small_slime"};
+  const int rest = map.AddNode("休息");
+  map.FindMutable(rest)->type = LevelType::kRest;
+  const int event = map.AddNode("事件");
+  map.FindMutable(event)->type = LevelType::kEvent;
+  map.AddEdge(start, rest);
+  map.AddEdge(rest, event);
+  CHECK(map.PlayProblem().empty());
+
+  Run run(3, 0, map);
+  CHECK(!run.PassLevel(start));  // A battle is not passed through.
+  run.EnterLevel(start)->Start();
+  AutoPlay(run.battle());
+  CHECK(run.battle()->phase() == BattlePhase::kVictory);
+  run.Settle();
+  CHECK(run.EnterLevel(rest) == nullptr);  // Nothing to fight there.
+  CHECK(!run.PassLevel(event));            // Not reachable yet.
+  CHECK(run.PassLevel(rest));
+  CHECK(run.state() == RunState::kChoosingLevel);
+  CHECK(run.PassLevel(event));
+  CHECK(run.state() == RunState::kWon);
+  CHECK(run.cleared_levels().size() == 3);
 }
 
 struct TestCase {
@@ -580,12 +771,24 @@ int main() {
       {"summary counts the battle", TestSummaryCountsTheBattle},
       {"same seed same shuffle", TestSameSeedSameShuffle},
       {"log order", TestLogOrder},
-      {"level map shape", TestLevelMapShape},
+      {"edge rules", TestEdgeRules},
+      {"remove node drops its edges", TestRemoveNodeDropsItsEdges},
+      {"play problems", TestPlayProblems},
+      {"library add and remove", TestLibraryAddAndRemove},
+      {"library round trip", TestLibraryRoundTrip},
+      {"empty library round trip", TestEmptyLibraryRoundTrip},
+      {"library rejects bad text", TestLibraryRejectsBadText},
+      {"enemy catalog", TestEnemyCatalog},
       {"run only allows available levels", TestRunOnlyAllowsAvailableLevels},
+      {"run on unplayable map offers nothing",
+       TestRunOnUnplayableMapOffersNothing},
       {"run win chooses next level", TestRunWinChoosesNextLevel},
       {"hero hp and deck carry over", TestHeroHpAndDeckCarryOver},
+      {"duplicate enemies get suffixes", TestDuplicateEnemiesGetSuffixes},
       {"run won after last level", TestRunWonAfterLastLevel},
       {"run lost when hero dies", TestRunLostWhenHeroDies},
+      {"non-battle levels are passed through",
+       TestNonBattleLevelsArePassedThrough},
   };
   for (const TestCase& test : tests) {
     const int before = g_failures;

@@ -1,0 +1,59 @@
+// Copyright 2026 The Spire Echoes Authors.
+// Licensed under the MIT License.
+
+#include "scenes/session.h"
+
+#include <string>
+
+#include "cocos2d.h"
+
+namespace sts::scenes {
+
+namespace {
+
+constexpr char kMapsFileName[] = "sandbox_maps.txt";
+
+int g_selected_hero_slot = 0;
+EditorTarget g_editing;
+
+std::string MapsPath() {
+  return cocos2d::FileUtils::getInstance()->getWritablePath() + kMapsFileName;
+}
+
+sandbox::MapLibrary LoadMaps() {
+  cocos2d::FileUtils* files = cocos2d::FileUtils::getInstance();
+  const std::string path = MapsPath();
+  if (files->isFileExist(path)) {
+    sandbox::MapLibrary library;
+    if (sandbox::MapLibrary::Parse(files->getStringFromFile(path), &library)) {
+      return library;
+    }
+    CCLOG("Could not read %s; starting from the base map.", path.c_str());
+  }
+  return sandbox::MapLibrary::CreateDefault();
+}
+
+}  // namespace
+
+int SelectedHeroSlot() { return g_selected_hero_slot; }
+
+void SetSelectedHeroSlot(int slot) { g_selected_hero_slot = slot; }
+
+sandbox::MapLibrary& Maps() {
+  // Allocated once and never freed, so no static destructor runs.
+  static sandbox::MapLibrary* library =
+      new sandbox::MapLibrary(LoadMaps());
+  return *library;
+}
+
+void SaveMaps() {
+  const std::string path = MapsPath();
+  if (!cocos2d::FileUtils::getInstance()->writeStringToFile(
+          Maps().Serialize(), path)) {
+    CCLOG("Could not write %s.", path.c_str());
+  }
+}
+
+EditorTarget& Editing() { return g_editing; }
+
+}  // namespace sts::scenes

@@ -124,7 +124,7 @@ void GameScene::BuildHud() {
                              ui::MutedTextColor(),
                              cocos2d::Vec2(ui::kDesignWidth / 2.0f, 260.0f));
 
-  const run::LevelNode* level = run_->map().Find(run_->current_level());
+  const sandbox::NodeDef* level = run_->map().Find(run_->current_level());
   if (level != nullptr) {
     ui::AddLabel(this, "关卡：" + level->title, 24.0f, ui::TitleColor(),
                  cocos2d::Vec2(860.0f, 685.0f));
@@ -315,9 +315,10 @@ void GameScene::ShowResultOverlay() {
                   []() { GoTo(SceneId::kLevelMap); });
     button_y -= 80.0f;
   } else {
+    // The lambda keeps the run alive while it starts the next one.
     ui::AddButton(overlay, "重新开始", cocos2d::Vec2(center_x, button_y),
-                  []() {
-                    StartNewRun();
+                  [run = run_]() {
+                    StartNewRun(run->hero_slot(), run->map());
                     GoTo(SceneId::kLevelMap);
                   });
     button_y -= 80.0f;

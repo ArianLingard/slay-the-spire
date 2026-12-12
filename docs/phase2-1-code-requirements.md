@@ -3,7 +3,8 @@
 > 本文说明第二阶段两个小阶段的代码：谁是一个对象、对象内部封装什么数据与函数、函数用什么算法、类之间如何继承与多态协作。
 > - 2.1 最小轮次模板：一个英雄 + 一个敌人 + 两种卡牌 + 一个回合循环。
 > - 2.2 完整多关卡战斗流程：在 2.1 之上扩展为多敌人、多关卡（1 个起点 + 2 个分支），英雄生命与卡组跨关卡保留。
-> 不涉及卡组构筑、遗物、联机。文中凡标注「（2.2）」的是 2.2 新增或改动的部分。
+> - 2.3 沙盒系统：地图沙盒（新增、删除、编辑地图，地图是树形结构，每个关卡可设置模板与敌人）、敌人图册，以及进入游戏后「先选英雄、再选地图」。
+> 不涉及卡组构筑、遗物、联机。文中凡标注「（2.2）」「（2.3）」的是该阶段新增或改动的部分。
 > 代码标准与命名遵循 `AGENTS.md` 指向的 Google C++ Style Guide（C++17）。所有新代码放在 `sts` 命名空间下，文件后缀 `.cc`/`.h`。
 
 ---
@@ -19,13 +20,19 @@
 |  ui/card_view       手牌卡片控件（含「已选择、未发出」状态）                    |
 |  ui/target_zone     角色面板上的可点击目标区（合法/非法目标高亮）               |
 |  scenes/level_map_scene  （2.2）关卡地图：显示流程、选择进入的关卡              |
+|  scenes/sandbox_scene、map_editor_scene、node_editor_scene  （2.3）沙盒三级页面 |
+|  scenes/enemy_gallery_scene、map_select_scene  （2.3）敌人图册、选图            |
+|  ui/text_input      （2.3）可输入文字的输入框                                    |
 +----------------------------------+-----------------------------------------------+
                                    |  调用 EnterLevel / Settle（跑局）
                                    |  调用 TryPlayCard / EndPlayerTurn
                                    |  读取 hero() / enemies() / deck() / phase()
 +----------------------------------v-----------------------------------------------+
-|  run/run             （2.2）一局游戏：持有英雄、卡组、关卡进度，结算每场战斗     |
-|  run/level_map       （2.2）关卡图：节点（敌人配置）与后继关系                  |
+|  run/run             （2.2）一局游戏：持有英雄、卡组、地图副本与进度，结算每场战斗 |
+|  run/hero_roster     （2.3）英雄栏位：5 个栏位，目前都是战士                    |
+|  sandbox/map_def     （2.3）地图数据：关卡、模板、有向无环的树形连接            |
+|  sandbox/map_library （2.3）沙盒里的全部地图，及其文本存取                      |
+|  sandbox/enemy_catalog （2.3）敌人图册：可用的敌人模板                          |
 |  combat/battle       战斗门面：借用英雄与卡组，持有敌人，驱动回合状态机          |
 |  combat/hero         英雄（能量、护盾继承自 Combatant）                          |
 |  combat/enemy        敌人基类（意图）与具体敌人                                  |
@@ -38,7 +45,7 @@
 
 硬性约束：
 
-1. `Classes/combat/` 与 `Classes/run/` 下的文件**不允许** `#include "cocos2d.h"`，也不使用 `cocos2d::` 任何符号。这样战斗规则可以脱离图形环境单独编译、单独测试（为后续加分项「可运行的单元测试」打基础）。
+1. `Classes/combat/`、`Classes/run/` 与 `Classes/sandbox/` 下的文件**不允许** `#include "cocos2d.h"`，也不使用 `cocos2d::` 任何符号。这样战斗规则可以脱离图形环境单独编译、单独测试（为后续加分项「可运行的单元测试」打基础）。
 2. 表现层只做两件事：把玩家操作转成 `Battle` 的方法调用；在每次操作后调用一次刷新函数，把 `Battle` 的只读状态画到屏幕上。表现层不修改任何战斗数据。
 3. 所有随机行为（洗牌）必须能注入种子，便于复现和测试。
 
@@ -435,39 +442,109 @@ struct BattleSummary {
 
 初始牌组由 `run::DefaultDeckRecipe()` 给出：5 张「打击」（1 费，6 伤害）、4 张「防御」（1 费，5 护盾）、1 张「重击」（2 费，14 伤害）。英雄为「战士」30 血、3 能量。
 
-### 2.8 `LevelMap`——关卡图（`run/level_map.h/.cc`，2.2）
+### 2.8 `MapDef`——地图数据（`sandbox/map_def.h/.cc`，2.2 起，2.3 重写）
 
-用最简单的有向图表示关卡流程：节点是一场普通战斗，边表示通关后可以去哪里。
+地图是一组关卡（节点）加上它们之间的有向连接。2.3 起地图由玩家在沙盒里编辑，所以数据结构要能被安全地增删改，并始终保持「有向无环的树形」。
 
 ```cpp
-struct LevelNode {
-  int id = 0;
-  std::string title;
-  int depth = 0;                          // 离起点几步，界面按它分列
-  std::vector<combat::EnemySpec> enemies; // 本关的敌人配置
-  std::vector<int> next;                  // 通关后可选的下一关
+enum class LevelType {            // 关卡模板
+  kNormalBattle, kEliteBattle, kBossBattle,   // 战斗类：可设置敌人
+  kRest, kChest, kEvent                       // 休息点、宝箱、特殊事件
+};
+enum class ChestTemplate { kWooden, kIron, kGolden };
+
+struct NodeDef {                  // 一个关卡
+  int id;
+  std::string title;              // 关卡名称（填写类）
+  LevelType type;                 // 关卡模板（选择类）
+  std::vector<std::string> enemy_ids;   // 战斗类：敌人图册里的 id
+  ChestTemplate chest;            // 宝箱类：宝箱模板
+  std::string text;               // 特殊事件：描述（填写类）
+  std::vector<int> next;          // 有向连接：通关后可去的关卡
 };
 
-class LevelMap {
+enum class EdgeResult { kOk, kMissingNode, kSameNode, kDuplicate,
+                        kSecondParent, kWouldCycle };
+
+class MapDef {
  public:
-  static LevelMap CreateDefault();        // 起点 + 两个分支
-  int start_id() const;
-  const std::vector<LevelNode>& nodes() const;
-  const LevelNode* Find(int id) const;    // 找不到返回 nullptr
+  int AddNode(std::string title);        // 新增节点，编号不复用
+  bool RemoveNode(int id);               // 同时删掉与它相连的所有连接
+  EdgeResult AddEdge(int from, int to);
+  bool RemoveEdge(int from, int to);
+  int ParentOf(int id) const;            // 前驱，没有则 -1
+  int DepthOf(int id) const;             // 距根的步数
+  std::vector<int> Roots() const;        // 没有前驱的节点
+  int StartId() const;                   // 恰好一个根时的那个根，否则 -1
+  std::string PlayProblem() const;       // 空串表示可游玩，否则是第一个问题
 };
 ```
 
-默认地图（3 个普通关卡，1 个起点下有 2 个分支）：
+**树形结构的约束**写在 `AddEdge` 里，每次加连接按下面的顺序检查，任一条不满足就返回对应的 `EdgeResult`，地图不变：
+
+1. 两端节点都存在，否则 `kMissingNode`。
+2. `from != to`，否则 `kSameNode`。
+3. 这条连接还不存在，否则 `kDuplicate`。
+4. `to` 还没有前驱，否则 `kSecondParent`（树形：每个关卡至多一个前驱）。
+5. 沿前驱方向从 `from` 往上走，不会遇到 `to`，否则 `kWouldCycle`（有向无环）。
+
+`PlayProblem()` 判定一张地图能不能被选来玩：至少有一个关卡；恰好一个起点（没有前驱的节点）；每个战斗类关卡至少有一个敌人，且敌人 id 都在图册里。树形加上唯一的根，保证所有关卡都能从起点走到。非战斗类关卡不检查敌人。
+
+**关卡模板的实现程度**：6 种模板都能在沙盒里选择和设置；战斗类（普通、精英、Boss）在游戏里按战斗处理；休息点、宝箱、特殊事件目前只是占位，游戏里到达后点击直接通过（见 2.11 的 `PassLevel`）。
+
+### 2.9 `EnemyCatalog`——敌人图册（`sandbox/enemy_catalog.h/.cc`，2.3）
+
+```cpp
+struct EnemyEntry { std::string id; combat::EnemySpec spec; };
+
+class EnemyCatalog {
+ public:
+  static const EnemyCatalog& Default();     // 只读，全局一份
+  const std::vector<EnemyEntry>& entries() const;
+  const EnemyEntry* Find(const std::string& id) const;
+};
+std::string DescribeAction(const combat::EnemySpec& spec);   // 行动模式文字
+```
+
+图册里目前有三种敌人，关卡只保存它们的 `id`，战斗开始时再由 `MakeEnemy(spec)` 造出对象：
+
+| id | 名称 | 生命 | 行动模式 |
+| --- | --- | --- | --- |
+| `slime` | 史莱姆 | 15 | 每回合攻击，造成 6 点伤害 |
+| `small_slime` | 小史莱姆 | 8 | 每回合攻击，造成 4 点伤害 |
+| `shellback` | 甲壳虫 | 18 | 两回合一循环：先防御获得 6 点护盾，再攻击造成 8 点伤害 |
+
+`DescribeAction` 按敌人种类（`EnemyKind`）生成文字，新增敌人种类时只在这里加一个分支，图册页面不用改。
+
+### 2.10 `MapLibrary`——沙盒里的全部地图（`sandbox/map_library.h/.cc`，2.3）
+
+```cpp
+class MapLibrary {
+ public:
+  static MapLibrary CreateDefault();       // 只有「基础地图」
+  const std::vector<MapDef>& maps() const;
+  const MapDef* Find(int id) const;
+  MapDef* FindMutable(int id);
+  int AddMap(std::string name);            // 带一个起点关卡（打 1 只史莱姆），立刻可玩
+  bool RemoveMap(int id);                  // 地图编号不复用
+  std::string Serialize() const;
+  static bool Parse(const std::string& text, MapLibrary* out);
+};
+```
+
+**基础地图**（沿用 2.2 的三关结构）：
 
 | id | 关卡 | 敌人 | 后继 |
 | --- | --- | --- | --- |
-| 0 | 起点：训练场 | 史莱姆（15 血，攻击 6） | 1、2 |
-| 1 | 林间小径 | 史莱姆甲、史莱姆乙（各 10 血，攻击 4） | 无 |
-| 2 | 岩石洞窟 | 甲壳虫（18 血，防御 6 / 攻击 8 交替）、小史莱姆（8 血，攻击 4） | 无 |
+| 0 | 起点：训练场 | 史莱姆 | 1、2 |
+| 1 | 林间小径 | 小史莱姆 ×2 | 无 |
+| 2 | 岩石洞窟 | 甲壳虫、小史莱姆 | 无 |
 
-关卡的数值只出现在 `CreateDefault` 一处；增加关卡只需追加节点，不改 `Run` 与界面。
+**存取算法**：地图保存为按行的 `key=value` 文本（第一行 `STS-MAPS 1`），`map=` 开始一张地图，`node=` 开始一个关卡，其后的 `title/type/chest/text/enemy/next` 属于当前关卡，`enemy` 和 `next` 可重复。值里的反斜杠和换行写成 `\\`、`\n`、`\r`，所以名称和事件描述里可以含任意字符。读取时先建好全部关卡，再用 `AddEdge` 逐条连接，因此文件里的环、第二个前驱、指向不存在关卡的连接都会被拒绝，整个读取失败且不改动原来的地图库（失败时回到基础地图）。未知的 key 被忽略，方便以后加字段。
 
-### 2.9 `Run`——一局游戏（`run/run.h/.cc`，2.2）
+文件位置：`FileUtils::getWritablePath() + "sandbox_maps.txt"`，由界面层的 `scenes/session.cc` 读写，`combat/`、`run/`、`sandbox/` 本身不接触文件系统。第一次启动没有文件时使用基础地图；每次修改后立即保存。
+
+### 2.11 `Run`——一局游戏（`run/run.h/.cc`，2.2；2.3 起按所选英雄和地图创建）
 
 `Run` 持有所有「比一场战斗活得久」的东西：英雄、卡组、关卡图、通关进度。它是持续状态管理的唯一负责人。
 
@@ -485,17 +562,25 @@ struct Settlement {              // 一场战斗结束后的结算
 
 class Run {
  public:
-  explicit Run(std::uint32_t seed);
+  // （2.3）hero_slot 是选中的英雄栏位；map 是沙盒地图的一份副本，游玩期间
+  // 编辑沙盒不会影响这一局。
+  Run(std::uint32_t seed, int hero_slot, sandbox::MapDef map);
 
   RunState state() const;
   const combat::Hero& hero() const;
   const combat::Deck& deck() const;
-  const LevelMap& map() const;
+  const sandbox::MapDef& map() const;
+  int hero_slot() const;
   const std::vector<int>& available_levels() const;  // 现在可选的关卡
   const std::vector<int>& cleared_levels() const;    // 已通过，按顺序
 
-  // 只有 id 在 available_levels() 里才成功：造出该关的 Battle，进入 kInBattle。
+  // 只有 id 在 available_levels() 里、且是有敌人的战斗类关卡才成功：
+  // 造出该关的 Battle（敌人由 id 经图册造出，重名的加「甲、乙」后缀），
+  // 进入 kInBattle。
   combat::Battle* EnterLevel(int id);
+  // （2.3）休息点、宝箱、特殊事件暂未实现：直接记为通过，开放后继关卡；
+  // 没有后继则通关。对战斗类关卡或不可选的关卡返回 false。
+  bool PassLevel(int id);
   combat::Battle* battle();
   int current_level() const;
 
@@ -530,6 +615,18 @@ kChoosingLevel --EnterLevel(id)--> kInBattle --Settle(胜, 还有后继)--> kCho
 | 能量 | `Hero` | 每个玩家回合开始回满，结算时也回满 |
 | 护盾 | `Combatant` | 自己回合开始清零，结算时清零 |
 | 敌人 | `Battle::enemies_` | 每场战斗按关卡配置新建，死亡即移除，不带入下一关 |
+
+### 2.12 `HeroTemplate`——英雄栏位（`run/hero_roster.h/.cc`，2.3）
+
+```cpp
+inline constexpr int kHeroSlotCount = 5;   // 角色选择页的栏位数
+
+struct HeroTemplate { std::string name; int max_hp; int base_energy; };
+
+HeroTemplate HeroForSlot(int slot);        // 栏位 -> 英雄配置
+```
+
+目前 5 个栏位全部返回「战士」（30 生命、3 能量），越界的栏位也返回战士。`Run` 的构造函数通过它造出英雄，以后给某个栏位换成别的英雄，只改 `HeroForSlot`，选择页与 `Run` 都不用动。
 
 ---
 
@@ -592,10 +689,10 @@ kChoosingLevel --EnterLevel(id)--> kInBattle --Settle(胜, 还有后继)--> kCho
 
 **跑局流程**（2.2，由 `Run` 与场景配合完成）：
 
-1. 角色选择点「进入游戏」→ 新建 `Run` → 关卡地图（只有起点可点）。
-2. 点关卡 → `Run::EnterLevel(id)` → 进入战斗界面，`Battle::Start()`。
+1. （2.3）主菜单点「开始单机游戏」→ 选英雄栏位 → 选地图（沙盒里可玩的地图）→ 新建 `Run(seed, 栏位, 地图副本)` → 关卡地图（只有起点可点）。
+2. 点战斗类关卡 → `Run::EnterLevel(id)` → 进入战斗界面，`Battle::Start()`；点休息点 / 宝箱 / 特殊事件 → `Run::PassLevel(id)` 直接通过，回到地图。
 3. 战斗结束 → 界面调用 `Run::Settle()` → 显示结算（用时回合数、打出牌数、击败敌人数、剩余/损失生命）。
-4. 胜利且还有后继 →「选择下一关」回到地图，已通过的关卡变暗，只剩后继关卡可点；最后一关胜利显示「通关」；失败显示「失败」并可「重新开始」（新建 `Run`）。
+4. 胜利且还有后继 →「选择下一关」回到地图，已通过的关卡变暗，只剩后继关卡可点；最后一关胜利显示「通关」；失败显示「失败」并可「重新开始」（用同一个英雄栏位和同一张地图新建 `Run`）；最后一关是非战斗关卡时，通过后直接在地图页显示「通关」。
 
 ---
 
@@ -657,6 +754,25 @@ kChoosingLevel --EnterLevel(id)--> kInBattle --Settle(胜, 还有后继)--> kCho
 - 顶部显示英雄当前/最大生命与牌组张数，用来看到生命是否被带入下一关。
 
 **场景之间共享状态：** `scene_manager` 提供 `StartNewRun()` 与 `CurrentRun()`，当前 `Run` 由它持有（原始指针，重新开始时释放旧的）。场景只在创建时读取，不跨场景保存指针。
+
+**（2.3）页面流转：**
+
+```
+主菜单 ─开始单机游戏─> 选英雄 ─选栏位─> 选地图 ─选可玩的地图─> 关卡地图 ─> 战斗
+  ├────地图沙盒───────> 沙盒（地图列表）─点地图─> 地图页面 ─查看节点─> 关卡节点设置页面
+  └────敌人图册───────> 图册（敌人列表 + 详情）
+各页面左下或底部有返回按钮；地图页面返回沙盒，节点设置页面返回地图页面。
+```
+
+- **敌人图册** `scenes/enemy_gallery_scene`：左侧列出图册里的敌人，被选中的用「【】」标出；右侧显示名称、满血的血条（直接复用 `HpBar`）、生命值上限和「行动模式」文字（`DescribeAction`）。
+- **选英雄** `scenes/character_select_scene`：并排 5 个栏位，每个显示栏位号、英雄名与生命、能量；点击记下栏位（`SetSelectedHeroSlot`）并进入选地图。
+- **选地图** `scenes/map_select_scene`：列出沙盒里的地图，每页 5 个；`PlayProblem()` 不为空的地图变暗并在旁边显示原因；点击可玩的地图 → `StartNewRun(栏位, 地图)` → 关卡地图。
+- **地图沙盒** `scenes/sandbox_scene`：地图列表（每页 5 个）；点名字进入地图页面；「删除」要点两次（第二次按钮变为「确认删除？」）；「新增地图」建一张带起点的新地图。
+- **地图页面** `scenes/map_editor_scene`：用 `LayoutMap` 把关卡按深度分列、深度优先排行，画成树，连线带箭头圆点；点关卡选中（金色框）。底部工具栏：新增节点、删除节点、查看节点（进入节点设置页面）、新增连接、删除连接。「新增连接」「删除连接」先选起点关卡，再点按钮进入对应模式，再点目标关卡；连接被规则拒绝时（自己、重复、第二个前驱、成环）在状态行用红字说明原因，地图不变。状态行下面一行显示这张地图能不能玩。顶部的地图名称是输入框。
+- **关卡节点设置页面** `scenes/node_editor_scene`：关卡名称（输入框）；关卡模板（6 个按钮，选中的用「【】」标出）；随模板变化的下半部分：战斗类显示敌人列表，每行有「修改」「删除」，下面有「新增敌人」（最多 4 个），修改和新增都弹出图册列表让玩家选；宝箱类显示 3 个宝箱模板按钮；休息点显示「无需进一步设置」；特殊事件显示一个多行输入框（最多 80 字）。每次修改立即保存。
+- **输入框** `ui/text_input`：基于引擎的 `TextFieldTTF`（使用游戏自己的字体，能显示中文）；点击框内开始输入，点击框外或按回车结束，结束时回调带出文字；限制最大字数、不接受换行。
+
+所有会重建界面的页面都继承 `RebuildableScene`：按钮点击只改数据并 `RequestRebuild()`，下一帧再重画，避免在按钮自己的触摸回调里销毁它。
 
 选牌与出牌的完整交互：
 
@@ -733,3 +849,26 @@ kChoosingLevel --EnterLevel(id)--> kInBattle --Settle(胜, 还有后继)--> kCho
 | 必须处于正确的回合 | `phase_` | 敌方回合或战斗结束时返回 `kNotPlayerTurn` / `kBattleEnded` |
 | 目标必须合法 | `Target`、`kInvalidTarget` | 攻击牌点英雄、防御牌点敌人、点已死亡敌人都被拒绝 |
 | 非法操作不改变游戏状态 | 校验在结算前完成 | 各 `Test*Rejected` 检查能量、手牌、弃牌堆、生命都不变 |
+
+### 2.3 验收清单
+
+| 2.3 功能项 | 实现位置 | 判定方式 |
+| --- | --- | --- |
+| 菜单页面有地图沙盒、敌人图册入口 | `MainMenuScene` | 主菜单出现「地图沙盒」「敌人图册」 |
+| 敌人图册里有史莱姆、小史莱姆、甲壳虫 | `EnemyCatalog::Default` | `TestEnemyCatalog`；图册页面左侧三项 |
+| 点击敌人看血条和行动模式 | `EnemyGalleryScene`、`DescribeAction` | 右侧显示血条和行动模式文字 |
+| 进入游戏先选英雄（5 个空位，都是战士） | `CharacterSelectScene`、`HeroForSlot` | 选英雄页并排 5 个「战士」栏位 |
+| 再选地图（沙盒里的地图，预留基础地图） | `MapSelectScene`、`MapLibrary::CreateDefault` | 选地图页有「基础地图」，点击后进入关卡地图 |
+| 沙盒页面有若干地图 | `SandboxScene` | 列表显示地图名和关卡数 |
+| 新增、删除、查看地图 | `MapLibrary::AddMap/RemoveMap`、`SandboxScene` | `TestLibraryAddAndRemove`；「新增地图」「删除」（二次确认）、点名字进入地图页面 |
+| 地图是有向无环的树形结构 | `MapDef::AddEdge` | `TestEdgeRules`：自己、重复、第二个前驱、成环都被拒绝 |
+| 新增、删除、查看节点 | `MapDef::AddNode/RemoveNode`、`MapEditorScene` | `TestRemoveNodeDropsItsEdges`；工具栏三个按钮，「查看节点」进入设置页面 |
+| 节点之间新增、删除有向连接 | `AddEdge/RemoveEdge`、连接模式 | 地图页面「新增连接」「删除连接」，被拒绝时红字说明 |
+| 关卡名称（填写类） | `NodeEditorScene` + `TextInput` | 输入后保存，地图页面上节点名同步变化 |
+| 关卡模板（选择类） | `LevelType`、6 个按钮 | 点击切换，选中的有「【】」 |
+| 战斗类可新增、删除、修改敌人（来自图册） | `BuildBattlePanel`、`ShowEnemyPicker` | 弹出图册列表选择；最多 4 个；没有敌人时地图显示「不可游玩」 |
+| 宝箱类有宝箱模板（选择类） | `ChestTemplate`、`BuildChestPanel` | 3 个宝箱按钮 |
+| 休息类无需填写 | `NodeEditorScene` | 只显示一行说明 |
+| 特殊事件有文本框描述（填写类） | `BuildEventPanel` | 多行输入框，最多 80 字 |
+| 关卡类型模板预留且仅展示 | `LevelType`、`Run::PassLevel` | 6 种类型都能选；非战斗类在游戏里直接通过（`TestNonBattleLevelsArePassedThrough`） |
+| 地图保存与读取 | `MapLibrary::Serialize/Parse` | `TestLibraryRoundTrip`、`TestLibraryRejectsBadText` |

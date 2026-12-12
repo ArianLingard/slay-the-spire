@@ -1,0 +1,37 @@
+// Copyright 2026 The Spire Echoes Authors.
+// Licensed under the MIT License.
+
+#ifndef STS_SCENES_SESSION_H_
+#define STS_SCENES_SESSION_H_
+
+#include "sandbox/map_library.h"
+
+namespace sts::scenes {
+
+// State that outlives a single scene and is not part of a run: the hero
+// chosen on the character screen, the sandbox's maps, and what the map and
+// level editors are currently editing.
+
+// The hero slot picked on the character select screen (0-based).
+int SelectedHeroSlot();
+void SetSelectedHeroSlot(int slot);
+
+// The sandbox maps. They are read from disk on first use (a fresh install
+// gets the base map) and written back by SaveMaps().
+sandbox::MapLibrary& Maps();
+// Writes the maps to disk. A failure is logged and otherwise ignored; the
+// maps stay usable for this session.
+void SaveMaps();
+
+struct EditorTarget {
+  int map_id = -1;
+  int node_id = -1;
+};
+
+// What the map editor and the level editor show. Plain data; the scenes
+// check that the ids still exist.
+EditorTarget& Editing();
+
+}  // namespace sts::scenes
+
+#endif  // STS_SCENES_SESSION_H_
