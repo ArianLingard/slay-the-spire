@@ -11,6 +11,7 @@
 #include "scenes/map_layout.h"
 #include "scenes/scene_manager.h"
 #include "scenes/session.h"
+#include "ui/map_viewport.h"
 #include "ui/scene_widgets.h"
 #include "ui/text_input.h"
 #include "ui/ui_theme.h"
@@ -19,12 +20,16 @@ namespace sts::scenes {
 
 namespace {
 
-constexpr float kMinMapScale = 0.3f;
 constexpr float kNodeWidth = 170.0f;
 constexpr float kNodeHeight = 50.0f;
 constexpr float kToolbarY = 58.0f;
 constexpr float kStatusY = 118.0f;
 constexpr float kProblemY = 148.0f;
+
+// The highest layer a new level can go into: one past the last layer in use.
+int MaxNewLayer(const sandbox::MapDef& map) {
+  return std::min(map.LayerCount() + 1, sandbox::kMaxLayers);
+}
 
 std::string Quote(const sandbox::NodeDef* node) {
   return node == nullptr ? "?" : "「" + ui::Shorten(node->title, 8) + "」";
@@ -99,18 +104,21 @@ void MapEditorScene::Rebuild() {
     selected_ = -1;
     mode_ = Mode::kSelect;
   }
+  // A new level may start at most one new layer after the last one.
+  new_layer_ = std::clamp(new_layer_, 1, MaxNewLayer(*current));
 
-  // The map is drawn at its natural size inside `canvas`, which is scaled to
-  // fit the free part of the page.
+  // The map is laid out at its natural size inside a viewport that the
+  // player can zoom and pan.
   const cocos2d::Size node_size(kNodeWidth, kNodeHeight);
   const MapLayout layout = LayoutMap(*current, node_size, 80.0f, 50.0f);
-  const cocos2d::Rect area(60.0f, 185.0f, 1160.0f, 405.0f);
-  const float scale = FitScale(layout.size, area, kMinMapScale);
-  auto* canvas = cocos2d::Node::create();
-  canvas->setScale(scale);
-  canvas->setPosition(area.getMidX() - layout.size.width * scale / 2.0f,
-                      area.getMidY() - layout.size.height * scale / 2.0f);
-  content_->addChild(canvas);
+  auto* viewport = ui::MapViewport::Create(
+      cocos2d::Rect(40.0f, 185.0f, 1200.0f, 405.0f), layout.size,
+      &view_state_);
+  if (viewport == nullptr) {
+    return;
+  }
+  content_->addChild(viewport);
+  cocos2d::Node* canvas = viewport->content();
 
   auto find_center = [&layout](int id) {
     for (const NodePlacement& placement : layout.placements) {
@@ -219,7 +227,9 @@ void MapEditorScene::OnStartClicked() {
 }
 
 void MapEditorScene::OnChangeLayer(int delta) {
-  new_layer_ = std::clamp(new_layer_ + delta, 1, sandbox::kMaxLayers);
+  const sandbox::MapDef* current = map();
+  const int most = current == nullptr ? 1 : MaxNewLayer(*current);
+  new_layer_ = std::clamp(new_layer_ + delta, 1, most);
   RequestRebuild();
 }
 

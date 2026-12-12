@@ -5,6 +5,7 @@
 #define STS_SCENES_LEVEL_MAP_SCENE_H_
 
 #include "cocos2d.h"
+#include "ui/map_viewport.h"
 
 namespace sts::scenes {
 
@@ -23,6 +24,10 @@ class LevelMapScene : public cocos2d::Scene {
   LevelMapScene() = default;
 
   bool Init();
+
+  // Zoom and position of the map; kept here because the viewport refers to
+  // it for as long as the scene lives.
+  ui::MapViewState view_state_;
 };
 
 }  // namespace sts::scenes

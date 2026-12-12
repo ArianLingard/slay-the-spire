@@ -9,6 +9,7 @@
 #include "cocos2d.h"
 #include "sandbox/map_def.h"
 #include "scenes/rebuildable_scene.h"
+#include "ui/map_viewport.h"
 
 namespace sts::scenes {
 
@@ -18,8 +19,9 @@ namespace sts::scenes {
 // player picks a level (click it), then uses the toolbar to add or delete
 // levels (a new level goes into the layer set with the layer buttons), open
 // the selected level's settings, or add and delete a connection from the
-// selected level to a level of a later layer. A map with many levels is
-// scaled down to fit the page. Every change is saved at once.
+// selected level to a level of a later layer. The map can be zoomed and
+// panned (see ui::MapViewport). Deleting the last level of a layer closes the
+// gap by renumbering the later layers. Every change is saved at once.
 class MapEditorScene : public RebuildableScene {
  public:
   // Returns an autoreleased scene, or nullptr when the map being edited does
@@ -53,6 +55,7 @@ class MapEditorScene : public RebuildableScene {
   std::string status_;
   bool status_is_warning_ = false;
   cocos2d::Node* content_ = nullptr;  // Owned by this scene's children.
+  ui::MapViewState view_state_;       // Zoom and position survive rebuilds.
 };
 
 }  // namespace sts::scenes

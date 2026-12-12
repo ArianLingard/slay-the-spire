@@ -234,6 +234,7 @@ bool MapLibrary::Parse(const std::string& text, MapLibrary* out) {
       }
     }
     edges.clear();
+    current.CompactLayers();  // Files written by hand may skip layers.
     max_map_id = std::max(max_map_id, current.id());
     result.maps_.push_back(std::move(current));
     have_map = false;

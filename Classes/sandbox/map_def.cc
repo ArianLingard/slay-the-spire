@@ -140,7 +140,8 @@ NodeDef* MapDef::FindMutable(int id) {
 
 int MapDef::AddNode(std::string title, int layer) {
   const int id = next_node_id_;
-  AddNodeWithId(id, std::move(title), std::clamp(layer, 1, kMaxLayers));
+  const int last_allowed = std::min(LayerCount() + 1, kMaxLayers);
+  AddNodeWithId(id, std::move(title), std::clamp(layer, 1, last_allowed));
   return id;
 }
 
@@ -169,7 +170,30 @@ bool MapDef::RemoveNode(int id) {
     node.next.erase(std::remove(node.next.begin(), node.next.end(), id),
                     node.next.end());
   }
+  CompactLayers();
   return true;
+}
+
+int MapDef::LayerCount() const {
+  int last = 0;
+  for (const NodeDef& node : nodes_) {
+    last = std::max(last, node.layer);
+  }
+  return last;
+}
+
+void MapDef::CompactLayers() {
+  std::vector<int> used;
+  for (const NodeDef& node : nodes_) {
+    if (std::find(used.begin(), used.end(), node.layer) == used.end()) {
+      used.push_back(node.layer);
+    }
+  }
+  std::sort(used.begin(), used.end());
+  for (NodeDef& node : nodes_) {
+    node.layer = static_cast<int>(
+        std::find(used.begin(), used.end(), node.layer) - used.begin()) + 1;
+  }
 }
 
 std::vector<int> MapDef::ParentsOf(int id) const {

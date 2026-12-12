@@ -17,9 +17,8 @@ struct NodePlacement {
 };
 
 // A map drawn at its natural size, with the origin at the bottom left. The
-// caller puts everything into one node at these coordinates and scales that
-// node to fit the screen (see FitScale), so a map with many levels shrinks as
-// a whole instead of overflowing.
+// caller puts everything into the content node of a ui::MapViewport at these
+// coordinates; the viewport lets the player zoom and pan.
 struct MapLayout {
   cocos2d::Size size;                    // Natural size of the drawing.
   cocos2d::Vec2 start_center;            // The start (sentinel) marker.
@@ -38,11 +37,6 @@ struct MapLayout {
 // possible. Nodes are `node_size` big, `column_gap` and `row_gap` apart.
 MapLayout LayoutMap(const sandbox::MapDef& map, const cocos2d::Size& node_size,
                     float column_gap, float row_gap);
-
-// The scale (at most 1, at least `min_scale`) that makes a drawing of `size`
-// fit into `area`.
-float FitScale(const cocos2d::Size& size, const cocos2d::Rect& area,
-               float min_scale);
 
 }  // namespace sts::scenes
 
