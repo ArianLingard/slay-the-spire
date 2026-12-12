@@ -19,7 +19,8 @@ class MapLibrary {
   // An empty library.
   MapLibrary() = default;
 
-  // The library a fresh install starts with: the base map.
+  // The library a fresh install starts with: the base map, whose first layer
+  // offers two branches that meet again in layer 2.
   static MapLibrary CreateDefault();
 
   const std::vector<MapDef>& maps() const { return maps_; }
@@ -28,7 +29,7 @@ class MapLibrary {
   const MapDef* Find(int id) const;
   MapDef* FindMutable(int id);
 
-  // Adds a map that holds a single start level (a normal battle against one
+  // Adds a map that holds a single layer-1 level (a normal battle against one
   // slime), so it can be played right away. Returns the new map's id.
   int AddMap(std::string name);
   // Returns false when there is no such map.
@@ -36,7 +37,10 @@ class MapLibrary {
 
   std::string Serialize() const;
   // Replaces `*out` with the maps in `text`. Returns false, leaving `*out`
-  // untouched, when the text is not a valid library.
+  // untouched, when the text is not a valid library. Text saved by the first
+  // format version (no layers; the start was a level of a tree) is accepted:
+  // each level gets the layer of its depth in the tree, so the old start
+  // level becomes the single level of layer 1.
   static bool Parse(const std::string& text, MapLibrary* out);
 
  private:

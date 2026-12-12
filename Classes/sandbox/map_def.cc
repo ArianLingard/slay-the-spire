@@ -138,19 +138,20 @@ NodeDef* MapDef::FindMutable(int id) {
   return const_cast<NodeDef*>(static_cast<const MapDef*>(this)->Find(id));
 }
 
-int MapDef::AddNode(std::string title) {
+int MapDef::AddNode(std::string title, int layer) {
   const int id = next_node_id_;
-  AddNodeWithId(id, std::move(title));
+  AddNodeWithId(id, std::move(title), std::clamp(layer, 1, kMaxLayers));
   return id;
 }
 
-bool MapDef::AddNodeWithId(int id, std::string title) {
-  if (id < 0 || Find(id) != nullptr) {
+bool MapDef::AddNodeWithId(int id, std::string title, int layer) {
+  if (id < 0 || Find(id) != nullptr || layer < 1 || layer > kMaxLayers) {
     return false;
   }
   NodeDef node;
   node.id = id;
   node.title = std::move(title);
+  node.layer = layer;
   nodes_.push_back(std::move(node));
   next_node_id_ = std::max(next_node_id_, id + 1);
   return true;
@@ -171,39 +172,34 @@ bool MapDef::RemoveNode(int id) {
   return true;
 }
 
-int MapDef::ParentOf(int id) const {
+std::vector<int> MapDef::ParentsOf(int id) const {
+  std::vector<int> parents;
   for (const NodeDef& node : nodes_) {
     if (std::find(node.next.begin(), node.next.end(), id) != node.next.end()) {
-      return node.id;
+      parents.push_back(node.id);
     }
   }
-  return -1;
+  return parents;
 }
 
 EdgeResult MapDef::AddEdge(int from, int to) {
   NodeDef* source = FindMutable(from);
-  if (source == nullptr || Find(to) == nullptr) {
+  const NodeDef* target = Find(to);
+  if (source == nullptr || target == nullptr) {
     return EdgeResult::kMissingNode;
   }
   if (from == to) {
     return EdgeResult::kSameNode;
   }
+  if (source->layer == target->layer) {
+    return EdgeResult::kSameLayer;
+  }
+  if (source->layer > target->layer) {
+    return EdgeResult::kBackward;
+  }
   if (std::find(source->next.begin(), source->next.end(), to) !=
       source->next.end()) {
     return EdgeResult::kDuplicate;
-  }
-  if (ParentOf(to) != -1) {
-    return EdgeResult::kSecondParent;
-  }
-  // `to` has no parent, so it is a root. The edge closes a cycle exactly
-  // when `to` is an ancestor of `from`, i.e. when walking up from `from`
-  // reaches `to`.
-  std::size_t steps = 0;
-  for (int cur = from; cur != -1 && steps <= nodes_.size();
-       cur = ParentOf(cur), ++steps) {
-    if (cur == to) {
-      return EdgeResult::kWouldCycle;
-    }
   }
   source->next.push_back(to);
   return EdgeResult::kOk;
@@ -222,41 +218,29 @@ bool MapDef::RemoveEdge(int from, int to) {
   return true;
 }
 
-int MapDef::DepthOf(int id) const {
-  int depth = 0;
-  std::size_t steps = 0;
-  for (int cur = ParentOf(id); cur != -1 && steps <= nodes_.size();
-       cur = ParentOf(cur), ++steps) {
-    ++depth;
-  }
-  return depth;
-}
-
-std::vector<int> MapDef::Roots() const {
-  std::vector<int> roots;
+std::vector<int> MapDef::FirstLayer() const {
+  std::vector<int> ids;
   for (const NodeDef& node : nodes_) {
-    if (ParentOf(node.id) == -1) {
-      roots.push_back(node.id);
+    if (node.layer == 1) {
+      ids.push_back(node.id);
     }
   }
-  return roots;
-}
-
-int MapDef::StartId() const {
-  const std::vector<int> roots = Roots();
-  return roots.size() == 1 ? roots.front() : -1;
+  return ids;
 }
 
 std::string MapDef::PlayProblem() const {
   if (nodes_.empty()) {
     return "地图里还没有关卡";
   }
-  const std::vector<int> roots = Roots();
-  if (roots.size() != 1) {
-    return "需要恰好一个起点，现在有 " + std::to_string(roots.size()) +
-           " 个没有前驱的关卡";
+  if (FirstLayer().empty()) {
+    return "第一层还没有关卡，起点无处可去";
   }
   const EnemyCatalog& catalog = EnemyCatalog::Default();
+  for (const NodeDef& node : nodes_) {
+    if (node.layer > 1 && ParentsOf(node.id).empty()) {
+      return "「" + node.title + "」没有前驱，走不到这一关";
+    }
+  }
   for (const NodeDef& node : nodes_) {
     if (!IsBattleType(node.type)) {
       continue;

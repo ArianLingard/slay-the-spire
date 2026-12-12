@@ -4,6 +4,7 @@
 #include "sandbox/map_library.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdlib>
 #include <string>
 #include <utility>
@@ -13,7 +14,8 @@ namespace sts::sandbox {
 
 namespace {
 
-constexpr char kHeader[] = "STS-MAPS 1";
+constexpr char kHeader[] = "STS-MAPS 2";
+constexpr char kOldHeader[] = "STS-MAPS 1";
 
 // Values are kept on one line: backslash, newline and carriage return are
 // written as \\, \n and \r.
@@ -80,6 +82,47 @@ std::vector<std::string> SplitLines(const std::string& text) {
   return lines;
 }
 
+// For the first file format: gives every level of `map` the layer of its
+// depth, counting a level without predecessor as layer 1. Fails when the
+// edges contain a cycle or need more than kMaxLayers layers.
+bool AssignLayersFromEdges(MapDef* map,
+                           const std::vector<std::pair<int, int>>& edges) {
+  const std::size_t count = map->nodes().size();
+  std::vector<int> ids;
+  for (const NodeDef& node : map->nodes()) {
+    ids.push_back(node.id);
+  }
+  std::vector<int> layers(count, 1);
+  auto index_of = [&ids](int id) {
+    return std::find(ids.begin(), ids.end(), id) - ids.begin();
+  };
+  for (std::size_t round = 0; round <= count; ++round) {
+    bool changed = false;
+    for (const auto& edge : edges) {
+      const std::ptrdiff_t from = index_of(edge.first);
+      const std::ptrdiff_t to = index_of(edge.second);
+      if (from >= static_cast<std::ptrdiff_t>(count) ||
+          to >= static_cast<std::ptrdiff_t>(count)) {
+        return false;  // An edge to a missing level.
+      }
+      if (layers[to] < layers[from] + 1) {
+        layers[to] = layers[from] + 1;
+        changed = true;
+      }
+    }
+    if (!changed) {
+      for (std::size_t i = 0; i < count; ++i) {
+        if (layers[i] > kMaxLayers) {
+          return false;
+        }
+        map->FindMutable(ids[i])->layer = layers[i];
+      }
+      return true;
+    }
+  }
+  return false;  // Still changing after `count` rounds: a cycle.
+}
+
 void AddLine(std::string* out, const char* key, const std::string& value) {
   *out += key;
   *out += '=';
@@ -93,14 +136,16 @@ MapLibrary MapLibrary::CreateDefault() {
   MapLibrary library;
   const int id = library.AddMap("基础地图");
   MapDef* map = library.FindMutable(id);
-  map->FindMutable(0)->title = "起点：训练场";
-
-  const int forest = map->AddNode("林间小径");
-  map->FindMutable(forest)->enemy_ids = {"small_slime", "small_slime"};
-  const int cave = map->AddNode("岩石洞窟");
+  // AddMap made one layer-1 level; use it as the first branch.
+  NodeDef* forest = map->FindMutable(0);
+  forest->title = "林间小径";
+  forest->enemy_ids = {"small_slime", "small_slime"};
+  const int cave = map->AddNode("岩石洞窟", 1);
   map->FindMutable(cave)->enemy_ids = {"shellback", "small_slime"};
-  map->AddEdge(0, forest);
-  map->AddEdge(0, cave);
+  const int gate = map->AddNode("峡谷出口", 2);
+  map->FindMutable(gate)->enemy_ids = {"slime"};
+  map->AddEdge(0, gate);
+  map->AddEdge(cave, gate);
   return library;
 }
 
@@ -120,7 +165,7 @@ MapDef* MapLibrary::FindMutable(int id) {
 int MapLibrary::AddMap(std::string name) {
   const int id = next_map_id_++;
   MapDef map(id, std::move(name));
-  const int start = map.AddNode("起点");
+  const int start = map.AddNode("第一关", 1);
   map.FindMutable(start)->enemy_ids = {"slime"};
   maps_.push_back(std::move(map));
   return id;
@@ -145,6 +190,7 @@ std::string MapLibrary::Serialize() const {
     for (const NodeDef& node : map.nodes()) {
       AddLine(&out, "node", std::to_string(node.id));
       AddLine(&out, "title", node.title);
+      AddLine(&out, "layer", std::to_string(node.layer));
       AddLine(&out, "type", LevelTypeToken(node.type));
       AddLine(&out, "chest", ChestTemplateToken(node.chest));
       AddLine(&out, "text", node.text);
@@ -161,9 +207,11 @@ std::string MapLibrary::Serialize() const {
 
 bool MapLibrary::Parse(const std::string& text, MapLibrary* out) {
   const std::vector<std::string> lines = SplitLines(text);
-  if (lines.empty() || lines.front() != kHeader) {
+  if (lines.empty() ||
+      (lines.front() != kHeader && lines.front() != kOldHeader)) {
     return false;
   }
+  const bool old_format = lines.front() == kOldHeader;
 
   MapLibrary result;
   bool have_map = false;
@@ -176,6 +224,9 @@ bool MapLibrary::Parse(const std::string& text, MapLibrary* out) {
   auto finish_map = [&]() {
     if (!have_map) {
       return true;
+    }
+    if (old_format && !AssignLayersFromEdges(&current, edges)) {
+      return false;
     }
     for (const auto& edge : edges) {
       if (current.AddEdge(edge.first, edge.second) != EdgeResult::kOk) {
@@ -213,7 +264,7 @@ bool MapLibrary::Parse(const std::string& text, MapLibrary* out) {
     if (key == "name") {
       current.set_name(value);
     } else if (key == "node") {
-      if (!ParseInt(value, &number) || !current.AddNodeWithId(number, "")) {
+      if (!ParseInt(value, &number) || !current.AddNodeWithId(number, "", 1)) {
         return false;
       }
       node_id = number;
@@ -224,6 +275,11 @@ bool MapLibrary::Parse(const std::string& text, MapLibrary* out) {
       }
       if (key == "title") {
         node->title = value;
+      } else if (key == "layer") {
+        if (!ParseInt(value, &number) || number < 1 || number > kMaxLayers) {
+          return false;
+        }
+        node->layer = number;
       } else if (key == "type") {
         if (!ParseLevelType(value, &node->type)) {
           return false;

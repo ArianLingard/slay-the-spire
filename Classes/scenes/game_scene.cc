@@ -3,6 +3,7 @@
 
 #include "scenes/game_scene.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <new>
@@ -26,7 +27,8 @@ constexpr char kRefreshKey[] = "game_scene_refresh";
 constexpr float kHeroPanelX = 210.0f;
 constexpr float kHeroZoneWidth = 330.0f;
 constexpr float kHeroBarWidth = 280.0f;
-constexpr float kEnemyRegionCenterX = 840.0f;
+constexpr float kEnemyRegionCenterX = 830.0f;
+constexpr float kEnemyRegionWidth = 860.0f;
 constexpr float kEnemySlotSpacing = 280.0f;
 constexpr float kEnemyZoneWidth = 266.0f;
 constexpr float kEnemyBarWidth = 230.0f;
@@ -219,40 +221,50 @@ void GameScene::Refresh() {
 }
 
 // Rebuilds one panel per living enemy, centered as a group. A defeated enemy
-// simply has no panel any more.
+// simply has no panel any more. The row is `kEnemyRegionWidth` wide: with
+// more enemies than fit at full size, every panel is scaled down evenly.
 void GameScene::RefreshEnemies(const combat::Card* selected) {
   enemy_layer_->removeAllChildren();
   const auto& enemies = battle_->enemies();
-  const float middle = (static_cast<float>(enemies.size()) - 1.0f) / 2.0f;
+  if (enemies.empty()) {
+    return;
+  }
+  const float count = static_cast<float>(enemies.size());
+  const float slot = std::min(kEnemySlotSpacing, kEnemyRegionWidth / count);
+  const float scale = slot / kEnemySlotSpacing;
   for (std::size_t i = 0; i < enemies.size(); ++i) {
     const combat::Enemy& enemy = *enemies[i];
     const float x = kEnemyRegionCenterX +
-                    (static_cast<float>(i) - middle) * kEnemySlotSpacing;
+                    (static_cast<float>(i) - (count - 1.0f) / 2.0f) * slot;
+
+    // The panel is laid out around its health bar and scaled about it.
+    auto* panel = cocos2d::Node::create();
+    panel->setPosition(x, kPanelBarY);
+    panel->setScale(scale);
+    enemy_layer_->addChild(panel);
 
     auto* zone = ui::TargetZone::Create(
         cocos2d::Size(kEnemyZoneWidth, kZoneHeight),
         [this, i]() { OnTargetClicked(combat::Target::OnEnemy(i)); });
     if (zone != nullptr) {
-      zone->setPosition(x, kPanelBarY);
       if (selected != nullptr) {
         zone->SetMode(selected->target() == combat::TargetSide::kEnemy
                           ? ui::TargetZone::Mode::kValidTarget
                           : ui::TargetZone::Mode::kInvalidTarget);
       }
-      enemy_layer_->addChild(zone);
+      panel->addChild(zone);
     }
-    ui::AddLabel(enemy_layer_, enemy.name(), 32.0f, ui::TitleColor(),
-                 cocos2d::Vec2(x, kPanelNameY));
+    ui::AddLabel(panel, enemy.name(), 32.0f, ui::TitleColor(),
+                 cocos2d::Vec2(0.0f, kPanelNameY - kPanelBarY));
     auto* bar = ui::HpBar::Create(
         cocos2d::Size(kEnemyBarWidth, ui::kHpBarHeight));
     if (bar != nullptr) {
       bar->SetValue(enemy.hp(), enemy.max_hp(), enemy.block());
-      bar->setPosition(x, kPanelBarY);
-      enemy_layer_->addChild(bar);
+      panel->addChild(bar);
     }
-    ui::AddLabel(enemy_layer_,
-                 battle_->IsOver() ? "" : IntentText(enemy.intent()), 24.0f,
-                 ui::WarningColor(), cocos2d::Vec2(x, kPanelStatusY));
+    ui::AddLabel(panel, battle_->IsOver() ? "" : IntentText(enemy.intent()),
+                 24.0f, ui::WarningColor(),
+                 cocos2d::Vec2(0.0f, kPanelStatusY - kPanelBarY));
   }
 }
 

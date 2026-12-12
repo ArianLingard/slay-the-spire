@@ -11,7 +11,6 @@
 
 #include "cocos2d.h"
 #include "run/run.h"
-#include "sandbox/enemy_catalog.h"
 #include "scenes/map_layout.h"
 #include "scenes/scene_manager.h"
 #include "ui/menu_button.h"
@@ -22,36 +21,12 @@ namespace sts::scenes {
 
 namespace {
 
-constexpr float kNodeWidth = 260.0f;
-constexpr float kNodeHeight = 64.0f;
+constexpr float kNodeWidth = 200.0f;
+constexpr float kNodeHeight = 60.0f;
+constexpr float kMinMapScale = 0.3f;
 
 bool Contains(const std::vector<int>& ids, int id) {
   return std::find(ids.begin(), ids.end(), id) != ids.end();
-}
-
-// The line under a level: its enemies, or what the placeholder level is.
-std::string Preview(const sandbox::NodeDef& node) {
-  if (!sandbox::IsBattleType(node.type)) {
-    std::string text = sandbox::LevelTypeName(node.type);
-    if (node.type == sandbox::LevelType::kChest) {
-      text += "：" + std::string(sandbox::ChestTemplateName(node.chest));
-    }
-    return text + "（暂未实现，点击直接通过）";
-  }
-  std::string text = sandbox::LevelTypeName(node.type);
-  text += "：";
-  bool first = true;
-  for (const std::string& id : node.enemy_ids) {
-    const sandbox::EnemyEntry* entry =
-        sandbox::EnemyCatalog::Default().Find(id);
-    if (entry == nullptr) {
-      continue;
-    }
-    text += (first ? "" : " / ") + entry->spec.name + " " +
-            std::to_string(entry->spec.max_hp) + " 血";
-    first = false;
-  }
-  return text;
 }
 
 }  // namespace
@@ -89,10 +64,21 @@ bool LevelMapScene::Init() {
                ui::kBodyFontSize, ui::MutedTextColor(),
                cocos2d::Vec2(center_x, 605.0f));
 
-  const std::vector<NodePlacement> placements = LayoutMap(
-      map, cocos2d::Rect(120.0f, 200.0f, 1040.0f, 360.0f), 440.0f, 250.0f);
-  auto find_center = [&placements](int id) {
-    for (const NodePlacement& placement : placements) {
+  // The map is drawn at its natural size inside `canvas`, which is scaled to
+  // fit the free part of the page, so a big map shrinks instead of
+  // overflowing.
+  const cocos2d::Size node_size(kNodeWidth, kNodeHeight);
+  const MapLayout layout = LayoutMap(map, node_size, 90.0f, 50.0f);
+  const cocos2d::Rect area(60.0f, 170.0f, 1160.0f, 420.0f);
+  const float scale = FitScale(layout.size, area, kMinMapScale);
+  auto* canvas = cocos2d::Node::create();
+  canvas->setScale(scale);
+  canvas->setPosition(area.getMidX() - layout.size.width * scale / 2.0f,
+                      area.getMidY() - layout.size.height * scale / 2.0f);
+  addChild(canvas);
+
+  auto find_center = [&layout](int id) {
+    for (const NodePlacement& placement : layout.placements) {
       if (placement.id == id) {
         return placement.center;
       }
@@ -102,21 +88,31 @@ bool LevelMapScene::Init() {
 
   // Connections first, so the buttons are drawn on top of them.
   auto* lines = cocos2d::DrawNode::create();
-  addChild(lines);
+  canvas->addChild(lines);
   const cocos2d::Color4F line_color(0.74f, 0.63f, 0.35f, 1.0f);
+  const cocos2d::Vec2 half_width(kNodeWidth / 2.0f, 0.0f);
+  auto draw_edge = [&](const cocos2d::Vec2& from, const cocos2d::Vec2& to) {
+    lines->drawLine(from + half_width, to - half_width, line_color);
+    lines->drawSolidCircle(to - half_width, 5.0f, 0.0f, 12, line_color);
+  };
+  for (int id : map.FirstLayer()) {
+    draw_edge(layout.start_center, find_center(id));
+  }
   for (const sandbox::NodeDef& node : map.nodes()) {
     for (int next_id : node.next) {
-      const cocos2d::Vec2 from =
-          find_center(node.id) + cocos2d::Vec2(kNodeWidth / 2.0f, 0.0f);
-      const cocos2d::Vec2 to =
-          find_center(next_id) - cocos2d::Vec2(kNodeWidth / 2.0f, 0.0f);
-      lines->drawLine(from, to, line_color);
-      lines->drawSolidCircle(to, 5.0f, 0.0f, 12, line_color);
+      draw_edge(find_center(node.id), find_center(next_id));
     }
   }
 
+  // The start is the entry in front of the first layer; it is not a level.
+  auto* start = ui::AddSizedButton(canvas, "起点", node_size,
+                                   layout.start_center, []() {}, 28.0f);
+  if (start != nullptr) {
+    start->SetEnabled(false);
+  }
+
   const bool choosing = run->state() == run::RunState::kChoosingLevel;
-  for (const NodePlacement& placement : placements) {
+  for (const NodePlacement& placement : layout.placements) {
     const sandbox::NodeDef* node = map.Find(placement.id);
     if (node == nullptr) {
       continue;
@@ -125,8 +121,8 @@ bool LevelMapScene::Init() {
     const bool cleared = Contains(run->cleared_levels(), id);
     const bool available =
         choosing && Contains(run->available_levels(), id);
-    auto* button = ui::MenuButton::Create(
-        ui::Shorten(node->title, 8), cocos2d::Size(kNodeWidth, kNodeHeight),
+    auto* button = ui::AddSizedButton(
+        canvas, ui::Shorten(node->title, 8), node_size, placement.center,
         [id]() {
           const std::shared_ptr<run::Run> current = CurrentRun();
           if (current == nullptr) {
@@ -138,17 +134,17 @@ bool LevelMapScene::Init() {
             GoTo(SceneId::kLevelMap);  // Show the updated map.
           }
         },
-        28.0f);
+        26.0f);
     if (button == nullptr) {
       continue;
     }
-    button->setPosition(placement.center);
     button->SetEnabled(available);
-    addChild(button, 1);
-    ui::AddLabel(this, (cleared ? "已通过：" : "") + Preview(*node),
-                 ui::kSmallFontSize,
-                 available ? ui::TextColor() : ui::MutedTextColor(),
-                 placement.center - cocos2d::Vec2(0.0f, 52.0f));
+    // Only the level's name and kind; the enemies stay a surprise.
+    ui::AddLabel(canvas,
+                 std::string(sandbox::LevelTypeName(node->type)) +
+                     (cleared ? "（已通过）" : ""),
+                 18.0f, available ? ui::TextColor() : ui::MutedTextColor(),
+                 placement.center - cocos2d::Vec2(0.0f, 44.0f));
   }
 
   if (choosing) {

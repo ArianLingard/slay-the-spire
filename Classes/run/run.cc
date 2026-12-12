@@ -85,7 +85,7 @@ Run::Run(std::uint32_t seed, int hero_slot, sandbox::MapDef map)
       deck_(BuildStarterCards(), seed),
       map_(std::move(map)) {
   if (map_.PlayProblem().empty()) {
-    available_ = {map_.StartId()};
+    available_ = map_.FirstLayer();
   }
 }
 

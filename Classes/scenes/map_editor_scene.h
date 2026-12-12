@@ -12,10 +12,14 @@
 
 namespace sts::scenes {
 
-// The page of one sandbox map: its levels drawn as a tree. The player picks
-// a level (click it), then uses the toolbar to add or delete levels, open the
-// selected level's settings, or add and delete a directed connection from
-// the selected level to another one. Every change is saved at once.
+// The page of one sandbox map: the start and its levels drawn in layers from
+// left to right. The start is a fixed entry that leads to every level of
+// layer 1; it is not a level and cannot be connected from elsewhere. The
+// player picks a level (click it), then uses the toolbar to add or delete
+// levels (a new level goes into the layer set with the layer buttons), open
+// the selected level's settings, or add and delete a connection from the
+// selected level to a level of a later layer. A map with many levels is
+// scaled down to fit the page. Every change is saved at once.
 class MapEditorScene : public RebuildableScene {
  public:
   // Returns an autoreleased scene, or nullptr when the map being edited does
@@ -34,7 +38,9 @@ class MapEditorScene : public RebuildableScene {
   sandbox::MapDef* map();  // nullptr if the map was deleted.
   void SetStatus(const std::string& text, bool warning);
 
+  void OnStartClicked();
   void OnNodeClicked(int id);
+  void OnChangeLayer(int delta);
   void OnAddNode();
   void OnRemoveNode();
   void OnViewNode();
@@ -42,6 +48,7 @@ class MapEditorScene : public RebuildableScene {
 
   int map_id_ = -1;
   int selected_ = -1;
+  int new_layer_ = 1;  // The layer the next added level goes into.
   Mode mode_ = Mode::kSelect;
   std::string status_;
   bool status_is_warning_ = false;

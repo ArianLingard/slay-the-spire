@@ -455,48 +455,67 @@ void TestLogOrder() {
 
 MapDef EmptyMap() { return MapDef(7, "测试"); }
 
+// A map with one layer-1 battle level (id 0) against a small slime.
+MapDef SingleLevelMap() {
+  MapDef map = EmptyMap();
+  const int start = map.AddNode("第一关", 1);
+  map.FindMutable(start)->enemy_ids = {"small_slime"};
+  return map;
+}
+
 void TestEdgeRules() {
   MapDef map = EmptyMap();
-  const int a = map.AddNode("甲");
-  const int b = map.AddNode("乙");
-  const int c = map.AddNode("丙");
-  CHECK(map.AddEdge(a, b) == EdgeResult::kOk);
-  CHECK(map.AddEdge(b, c) == EdgeResult::kOk);
+  const int a = map.AddNode("甲", 1);
+  const int b = map.AddNode("乙", 1);
+  const int c = map.AddNode("丙", 2);
+  const int d = map.AddNode("丁", 3);
+  CHECK(map.AddEdge(a, c) == EdgeResult::kOk);
+  CHECK(map.AddEdge(b, c) == EdgeResult::kOk);  // Several predecessors.
+  CHECK(map.AddEdge(c, d) == EdgeResult::kOk);
+  CHECK(map.AddEdge(a, d) == EdgeResult::kOk);  // Skipping a layer is fine.
   CHECK(map.AddEdge(a, a) == EdgeResult::kSameNode);
-  CHECK(map.AddEdge(a, b) == EdgeResult::kDuplicate);
+  CHECK(map.AddEdge(a, b) == EdgeResult::kSameLayer);
+  CHECK(map.AddEdge(c, a) == EdgeResult::kBackward);
+  CHECK(map.AddEdge(d, a) == EdgeResult::kBackward);
+  CHECK(map.AddEdge(a, c) == EdgeResult::kDuplicate);
   CHECK(map.AddEdge(a, 99) == EdgeResult::kMissingNode);
   CHECK(map.AddEdge(99, a) == EdgeResult::kMissingNode);
-  CHECK(map.AddEdge(c, a) == EdgeResult::kWouldCycle);
-  CHECK(map.AddEdge(b, a) == EdgeResult::kWouldCycle);
-  CHECK(map.AddEdge(a, c) == EdgeResult::kSecondParent);
-  CHECK(map.ParentOf(c) == b);
-  CHECK(map.ParentOf(a) == -1);
-  CHECK(map.DepthOf(a) == 0);
-  CHECK(map.DepthOf(c) == 2);
-  CHECK(map.StartId() == a);
-  // A rejected edge changes nothing.
-  CHECK(map.Find(a)->next.size() == 1);
-  CHECK(map.RemoveEdge(a, b));
-  CHECK(!map.RemoveEdge(a, b));
-  CHECK(map.Roots().size() == 2);
-  CHECK(map.StartId() == -1);
+  // Rejected connections change nothing.
+  CHECK(map.Find(a)->next.size() == 2);
+  CHECK(map.ParentsOf(c).size() == 2);
+  CHECK(map.ParentsOf(a).empty());
+  CHECK(map.FirstLayer().size() == 2);
+  CHECK(map.RemoveEdge(a, c));
+  CHECK(!map.RemoveEdge(a, c));
+  CHECK(map.ParentsOf(c).size() == 1);
+}
+
+void TestLayerLimits() {
+  MapDef map = EmptyMap();
+  CHECK(map.Find(map.AddNode("太低", 0))->layer == 1);
+  CHECK(map.Find(map.AddNode("太高", 99))->layer == sts::sandbox::kMaxLayers);
+  CHECK(!map.AddNodeWithId(50, "错", 0));
+  CHECK(!map.AddNodeWithId(51, "错", sts::sandbox::kMaxLayers + 1));
+  CHECK(!map.AddNodeWithId(-1, "错", 1));
+  CHECK(map.AddNodeWithId(50, "对", 3));
+  CHECK(!map.AddNodeWithId(50, "重复", 3));
+  CHECK(map.AddNode("之后", 1) == 51);  // Ids continue after the highest.
 }
 
 void TestRemoveNodeDropsItsEdges() {
   MapDef map = EmptyMap();
-  const int root = map.AddNode("根");
-  const int left = map.AddNode("左");
-  const int right = map.AddNode("右");
-  map.AddEdge(root, left);
-  map.AddEdge(root, right);
-  CHECK(map.RemoveNode(root));
-  CHECK(!map.RemoveNode(root));
-  CHECK(map.Find(root) == nullptr);
-  CHECK(map.Roots().size() == 2);  // The children became roots.
-  const int fresh = map.AddNode("新");
-  CHECK(fresh != root);            // Ids are not reused.
-  CHECK(map.RemoveNode(left));
-  CHECK(map.Find(left) == nullptr);
+  const int a = map.AddNode("甲", 1);
+  const int b = map.AddNode("乙", 2);
+  const int c = map.AddNode("丙", 3);
+  map.AddEdge(a, b);
+  map.AddEdge(b, c);
+  map.AddEdge(a, c);
+  CHECK(map.RemoveNode(b));
+  CHECK(!map.RemoveNode(b));
+  CHECK(map.Find(b) == nullptr);
+  CHECK(map.Find(a)->next.size() == 1);
+  CHECK(map.ParentsOf(c).size() == 1);
+  CHECK(map.AddNode("新", 2) != b);  // Ids are not reused.
 }
 
 void TestPlayProblems() {
@@ -504,19 +523,23 @@ void TestPlayProblems() {
 
   MapDef map = EmptyMap();
   CHECK(!map.PlayProblem().empty());  // No levels.
-  const int a = map.AddNode("甲");
+  const int deep = map.AddNode("深处", 2);
+  map.FindMutable(deep)->enemy_ids = {"slime"};
+  CHECK(!map.PlayProblem().empty());  // Nothing in layer 1.
+  const int first = map.AddNode("第一层", 1);
+  CHECK(!map.PlayProblem().empty());  // Layer 2 cannot be reached.
+  map.AddEdge(first, deep);
   CHECK(!map.PlayProblem().empty());  // A battle without enemies.
-  map.FindMutable(a)->enemy_ids = {"slime"};
+  map.FindMutable(first)->enemy_ids = {"slime"};
   CHECK(map.PlayProblem().empty());
-  const int b = map.AddNode("乙");
-  map.FindMutable(b)->enemy_ids = {"slime"};
-  CHECK(!map.PlayProblem().empty());  // Two starts.
-  map.AddEdge(a, b);
-  CHECK(map.PlayProblem().empty());
-  map.FindMutable(b)->enemy_ids = {"dragon"};
+  map.FindMutable(deep)->enemy_ids = {"dragon"};
   CHECK(!map.PlayProblem().empty());  // Unknown enemy.
   // Non-battle levels need no enemies.
-  map.FindMutable(b)->type = LevelType::kRest;
+  map.FindMutable(deep)->type = LevelType::kRest;
+  CHECK(map.PlayProblem().empty());
+  // Two layer-1 levels are two branches, which is fine.
+  const int other = map.AddNode("另一支", 1);
+  map.FindMutable(other)->enemy_ids = {"slime"};
   CHECK(map.PlayProblem().empty());
 }
 
@@ -527,24 +550,37 @@ void TestLibraryAddAndRemove() {
   CHECK(library.maps().size() == 2);
   CHECK(library.Find(id)->PlayProblem().empty());  // Playable at once.
   CHECK(library.Find(id)->nodes().size() == 1);
+  CHECK(library.Find(id)->nodes().front().layer == 1);
   CHECK(library.RemoveMap(id));
   CHECK(!library.RemoveMap(id));
   CHECK(library.Find(id) == nullptr);
   CHECK(library.AddMap("又一个") != id);  // Map ids are not reused.
 }
 
+void TestDefaultMapShape() {
+  const MapDef map = DefaultMap();
+  CHECK(map.nodes().size() == 3);
+  CHECK(map.FirstLayer().size() == 2);  // Two branches to choose from.
+  const auto* gate = map.Find(2);
+  CHECK(gate != nullptr);
+  CHECK(gate->layer == 2);
+  CHECK(map.ParentsOf(2).size() == 2);  // The branches meet again.
+  CHECK(gate->next.empty());
+}
+
 void TestLibraryRoundTrip() {
   MapLibrary library = MapLibrary::CreateDefault();
   const int id = library.AddMap("含 \\ 特殊\n字符=的地图");
   MapDef* map = library.FindMutable(id);
-  const int event = map->AddNode("事件\n第二行");
+  const int event = map->AddNode("事件\n第二行", 2);
   map->FindMutable(event)->type = LevelType::kEvent;
   map->FindMutable(event)->text = "描述 = 带\\和\n换行";
-  const int chest = map->AddNode("宝箱");
+  const int chest = map->AddNode("宝箱", 4);
   map->FindMutable(chest)->type = LevelType::kChest;
   map->FindMutable(chest)->chest = sts::sandbox::ChestTemplate::kGolden;
   map->AddEdge(0, event);
   map->AddEdge(event, chest);
+  map->AddEdge(0, chest);
 
   const std::string text = library.Serialize();
   MapLibrary loaded;
@@ -557,8 +593,10 @@ void TestLibraryRoundTrip() {
   CHECK(copy->Find(event)->text == map->Find(event)->text);
   CHECK(copy->Find(event)->title == map->Find(event)->title);
   CHECK(copy->Find(event)->type == LevelType::kEvent);
+  CHECK(copy->Find(event)->layer == 2);
+  CHECK(copy->Find(chest)->layer == 4);
   CHECK(copy->Find(chest)->chest == sts::sandbox::ChestTemplate::kGolden);
-  CHECK(copy->ParentOf(chest) == event);
+  CHECK(copy->ParentsOf(chest).size() == 2);
   CHECK(copy->PlayProblem().empty());
   // New maps get ids that are still free after loading.
   CHECK(loaded.Find(loaded.AddMap("再加")) != nullptr);
@@ -577,13 +615,42 @@ void TestLibraryRejectsBadText() {
   const std::string before = library.Serialize();
   CHECK(!MapLibrary::Parse("", &library));
   CHECK(!MapLibrary::Parse("not a library\n", &library));
-  CHECK(!MapLibrary::Parse("STS-MAPS 1\nname=没有地图\n", &library));
-  CHECK(!MapLibrary::Parse("STS-MAPS 1\nmap=1\nnode=0\nnext=5\n", &library));
+  CHECK(!MapLibrary::Parse("STS-MAPS 2\nname=没有地图\n", &library));
+  CHECK(!MapLibrary::Parse("STS-MAPS 2\nmap=1\nnode=0\nnext=5\n", &library));
+  CHECK(!MapLibrary::Parse("STS-MAPS 2\nmap=1\nnode=0\ntype=huge\n", &library));
+  CHECK(!MapLibrary::Parse("STS-MAPS 2\nmap=1\nnode=0\nlayer=0\n", &library));
+  // A connection inside one layer, or backwards, is refused on loading.
   CHECK(!MapLibrary::Parse(
-      "STS-MAPS 1\nmap=1\nnode=0\nnext=1\nnode=1\nnext=0\n", &library));
-  CHECK(!MapLibrary::Parse("STS-MAPS 1\nmap=1\nnode=0\ntype=huge\n",
-                           &library));
+      "STS-MAPS 2\nmap=1\nnode=0\nlayer=1\nnext=1\nnode=1\nlayer=1\n",
+      &library));
+  CHECK(!MapLibrary::Parse(
+      "STS-MAPS 2\nmap=1\nnode=0\nlayer=2\nnext=1\nnode=1\nlayer=1\n",
+      &library));
   CHECK(library.Serialize() == before);  // A failed parse changes nothing.
+}
+
+void TestOldTreeFormatGainsLayers() {
+  // The first file version had no layers; its start was an ordinary level.
+  const std::string old_text =
+      "STS-MAPS 1\nmap=3\nname=旧地图\n"
+      "node=0\ntitle=起点\ntype=normal\nenemy=slime\nnext=1\nnext=2\n"
+      "node=1\ntitle=甲\ntype=normal\nenemy=slime\n"
+      "node=2\ntitle=乙\ntype=normal\nenemy=slime\nnext=3\n"
+      "node=3\ntitle=丙\ntype=rest\n";
+  MapLibrary loaded;
+  CHECK(MapLibrary::Parse(old_text, &loaded));
+  const MapDef* map = loaded.Find(3);
+  CHECK(map != nullptr);
+  CHECK(map->Find(0)->layer == 1);  // The old start became layer 1.
+  CHECK(map->Find(1)->layer == 2);
+  CHECK(map->Find(2)->layer == 2);
+  CHECK(map->Find(3)->layer == 3);
+  CHECK(map->ParentsOf(3).size() == 1);
+  CHECK(map->PlayProblem().empty());
+  CHECK(loaded.Serialize().find("STS-MAPS 2") == 0);
+  // A cycle in the old format cannot be given layers.
+  CHECK(!MapLibrary::Parse(
+      "STS-MAPS 1\nmap=1\nnode=0\nnext=1\nnode=1\nnext=0\n", &loaded));
 }
 
 void TestEnemyCatalog() {
@@ -601,16 +668,16 @@ void TestEnemyCatalog() {
 
 // ---- Run -------------------------------------------------------------
 
-void TestRunOnlyAllowsAvailableLevels() {
+void TestRunStartsWithTheFirstLayer() {
   auto run = MakeRun(5);
   CHECK(run->state() == RunState::kChoosingLevel);
-  CHECK(run->available_levels().size() == 1);
-  CHECK(run->EnterLevel(1) == nullptr);  // Branches are locked at first.
+  CHECK(run->available_levels().size() == 2);  // Pick a branch at once.
+  CHECK(run->EnterLevel(2) == nullptr);        // The gate is still locked.
   CHECK(run->EnterLevel(77) == nullptr);
   CHECK(run->state() == RunState::kChoosingLevel);
   CHECK(run->EnterLevel(0) != nullptr);
   CHECK(run->state() == RunState::kInBattle);
-  CHECK(run->EnterLevel(0) == nullptr);  // Already in a battle.
+  CHECK(run->EnterLevel(1) == nullptr);  // Already in a battle.
   CHECK(run->Settle() == nullptr);       // Not finished yet.
 }
 
@@ -620,7 +687,7 @@ void TestRunOnUnplayableMapOffersNothing() {
   CHECK(run.EnterLevel(0) == nullptr);
 }
 
-void TestRunWinChoosesNextLevel() {
+void TestRunWinOpensTheSuccessors() {
   auto run = MakeRun(5);
   run->EnterLevel(0)->Start();
   AutoPlay(run->battle());
@@ -632,10 +699,13 @@ void TestRunWinChoosesNextLevel() {
   CHECK(!settlement->run_finished);
   CHECK(settlement->hero_hp == hp_after);
   CHECK(run->state() == RunState::kChoosingLevel);
-  CHECK(run->available_levels().size() == 2);
+  CHECK(run->available_levels().size() == 1);  // Only the gate follows.
+  CHECK(run->available_levels().front() == 2);
   CHECK(run->cleared_levels().size() == 1);
   CHECK(run->Settle() == settlement);  // Idempotent.
   CHECK(run->cleared_levels().size() == 1);
+  // The other branch is not on the path any more.
+  CHECK(run->EnterLevel(1) == nullptr);
 }
 
 void TestHeroHpAndDeckCarryOver() {
@@ -656,15 +726,12 @@ void TestHeroHpAndDeckCarryOver() {
   CHECK(run->deck().total_cards() == 10);
   CHECK(run->deck().hand_size() + run->deck().draw_pile_size() == 10);
   CHECK(run->deck().discard_pile_size() == 0);
-  CHECK(second->enemies().size() == 2);
+  CHECK(second->enemies().size() == 1);
 }
 
 void TestDuplicateEnemiesGetSuffixes() {
   auto run = MakeRun(5);
-  run->EnterLevel(0)->Start();
-  AutoPlay(run->battle());
-  run->Settle();
-  auto* forest = run->EnterLevel(1);
+  auto* forest = run->EnterLevel(0);
   CHECK(forest != nullptr);
   CHECK(forest->enemies().size() == 2);
   CHECK(forest->enemies()[0]->name() != forest->enemies()[1]->name());
@@ -676,7 +743,7 @@ void TestRunWonAfterLastLevel() {
   run->EnterLevel(0)->Start();
   AutoPlay(run->battle());
   run->Settle();
-  CHECK(run->EnterLevel(1) != nullptr);
+  CHECK(run->EnterLevel(2) != nullptr);
   run->battle()->Start();
   AutoPlay(run->battle());
   if (run->battle()->phase() == BattlePhase::kVictory) {
@@ -684,7 +751,7 @@ void TestRunWonAfterLastLevel() {
     CHECK(settlement->run_finished);
     CHECK(run->state() == RunState::kWon);
     CHECK(run->available_levels().empty());
-    CHECK(run->EnterLevel(2) == nullptr);
+    CHECK(run->EnterLevel(1) == nullptr);
   } else {
     CHECK(run->Settle()->run_finished);
     CHECK(run->state() == RunState::kLost);
@@ -693,8 +760,8 @@ void TestRunWonAfterLastLevel() {
 
 void TestRunLostWhenHeroDies() {
   auto run = MakeRun(5);
-  run->EnterLevel(0)->Start();
-  for (int i = 0; i < 20 && !run->battle()->IsOver(); ++i) {
+  run->EnterLevel(1)->Start();  // Shellback and a small slime.
+  for (int i = 0; i < 30 && !run->battle()->IsOver(); ++i) {
     run->battle()->EndPlayerTurn();  // Never play a card.
   }
   CHECK(run->battle()->phase() == BattlePhase::kDefeat);
@@ -704,24 +771,22 @@ void TestRunLostWhenHeroDies() {
   CHECK(settlement->run_finished);
   CHECK(run->state() == RunState::kLost);
   CHECK(run->available_levels().empty());
-  CHECK(run->EnterLevel(1) == nullptr);
+  CHECK(run->EnterLevel(0) == nullptr);
 }
 
 void TestNonBattleLevelsArePassedThrough() {
-  MapDef map = EmptyMap();
-  const int start = map.AddNode("起点");
-  map.FindMutable(start)->enemy_ids = {"small_slime"};
-  const int rest = map.AddNode("休息");
+  MapDef map = SingleLevelMap();
+  const int rest = map.AddNode("休息", 2);
   map.FindMutable(rest)->type = LevelType::kRest;
-  const int event = map.AddNode("事件");
+  const int event = map.AddNode("事件", 3);
   map.FindMutable(event)->type = LevelType::kEvent;
-  map.AddEdge(start, rest);
+  map.AddEdge(0, rest);
   map.AddEdge(rest, event);
   CHECK(map.PlayProblem().empty());
 
   Run run(3, 0, map);
-  CHECK(!run.PassLevel(start));  // A battle is not passed through.
-  run.EnterLevel(start)->Start();
+  CHECK(!run.PassLevel(0));  // A battle is not passed through.
+  run.EnterLevel(0)->Start();
   AutoPlay(run.battle());
   CHECK(run.battle()->phase() == BattlePhase::kVictory);
   run.Settle();
@@ -772,17 +837,20 @@ int main() {
       {"same seed same shuffle", TestSameSeedSameShuffle},
       {"log order", TestLogOrder},
       {"edge rules", TestEdgeRules},
+      {"layer limits", TestLayerLimits},
       {"remove node drops its edges", TestRemoveNodeDropsItsEdges},
       {"play problems", TestPlayProblems},
       {"library add and remove", TestLibraryAddAndRemove},
+      {"default map shape", TestDefaultMapShape},
       {"library round trip", TestLibraryRoundTrip},
       {"empty library round trip", TestEmptyLibraryRoundTrip},
       {"library rejects bad text", TestLibraryRejectsBadText},
+      {"old tree format gains layers", TestOldTreeFormatGainsLayers},
       {"enemy catalog", TestEnemyCatalog},
-      {"run only allows available levels", TestRunOnlyAllowsAvailableLevels},
+      {"run starts with the first layer", TestRunStartsWithTheFirstLayer},
       {"run on unplayable map offers nothing",
        TestRunOnUnplayableMapOffersNothing},
-      {"run win chooses next level", TestRunWinChoosesNextLevel},
+      {"run win opens the successors", TestRunWinOpensTheSuccessors},
       {"hero hp and deck carry over", TestHeroHpAndDeckCarryOver},
       {"duplicate enemies get suffixes", TestDuplicateEnemiesGetSuffixes},
       {"run won after last level", TestRunWonAfterLastLevel},

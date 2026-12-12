@@ -34,6 +34,10 @@ enum class ChestTemplate { kWooden, kIron, kGolden };
 
 inline constexpr int kChestTemplateCount = 3;
 
+// Levels sit in numbered layers, 1 to kMaxLayers, drawn as columns from left
+// to right.
+inline constexpr int kMaxLayers = 10;
+
 ChestTemplate ChestTemplateAt(int index);
 const char* ChestTemplateName(ChestTemplate chest);
 
@@ -45,6 +49,7 @@ struct NodeDef {
   std::vector<std::string> enemy_ids;  // Battle kinds: EnemyCatalog ids.
   ChestTemplate chest = ChestTemplate::kWooden;  // Chest kind only.
   std::string text;                    // Event kind only.
+  int layer = 1;                       // 1..kMaxLayers.
   std::vector<int> next;               // Ids of the levels that follow.
 };
 
@@ -52,15 +57,21 @@ enum class EdgeResult {
   kOk,
   kMissingNode,
   kSameNode,
+  kSameLayer,  // Both levels are in the same layer.
+  kBackward,   // `to` is in an earlier layer than `from`.
   kDuplicate,
-  kSecondParent,  // `to` already has a different parent.
-  kWouldCycle,    // `to` is an ancestor of `from`.
 };
 
-// A level map: a forest of directed levels in which every level has at most
-// one predecessor and there are no cycles. A map can be played when it is a
-// single tree (exactly one level has no predecessor) whose battle levels all
-// have at least one known enemy.
+// A level map: a directed acyclic graph of levels, like an activity-on-vertex
+// network. The map has one source, the start, which is not a level but a
+// sentinel in front of layer 1: every layer-1 level follows it, and it can
+// have no predecessor. A level can have several predecessors and successors,
+// but a connection always leads to a later layer, so there are no cycles and
+// no connections within a layer.
+//
+// A map can be played when layer 1 is not empty, every level of a later
+// layer has a predecessor (so it can be reached) and every battle level has
+// at least one known enemy.
 class MapDef {
  public:
   MapDef(int id, std::string name);
@@ -74,28 +85,27 @@ class MapDef {
   const NodeDef* Find(int id) const;
   NodeDef* FindMutable(int id);
 
-  // Adds a normal-battle node without enemies or connections and returns its
-  // id. Ids are never reused within one map.
-  int AddNode(std::string title);
+  // Adds a normal-battle node in `layer` (clamped to 1..kMaxLayers) without
+  // enemies or connections and returns its id. Ids are never reused within
+  // one map.
+  int AddNode(std::string title, int layer);
   // Adds a node with a chosen id (used when loading). Returns false when the
-  // id is negative or taken.
-  bool AddNodeWithId(int id, std::string title);
-  // Removes the node and every connection to or from it. Its children become
-  // roots. Returns false when there is no such node.
+  // id is negative or taken, or the layer is out of range.
+  bool AddNodeWithId(int id, std::string title, int layer);
+  // Removes the node and every connection to or from it. Returns false when
+  // there is no such node.
   bool RemoveNode(int id);
 
+  // Connects `from` to `to`. Only a connection to a later layer is allowed,
+  // which also rules out cycles; the map is unchanged on any other result.
   EdgeResult AddEdge(int from, int to);
   // Returns false when there is no connection from `from` to `to`.
   bool RemoveEdge(int from, int to);
 
-  // The predecessor of `id`, or -1.
-  int ParentOf(int id) const;
-  // Number of predecessors on the way up to a root (a root has depth 0).
-  int DepthOf(int id) const;
-  // Ids of the nodes without a predecessor, in node order.
-  std::vector<int> Roots() const;
-  // The only root, or -1 when there is none or more than one.
-  int StartId() const;
+  // The levels that lead to `id`, in node order. The start is not included.
+  std::vector<int> ParentsOf(int id) const;
+  // The levels of layer 1, which follow the start, in node order.
+  std::vector<int> FirstLayer() const;
 
   // An empty string when the map can be played, otherwise the first problem,
   // worded for the player.

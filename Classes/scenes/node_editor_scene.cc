@@ -85,6 +85,9 @@ bool NodeEditorScene::Init() {
     name_input->setPosition(440.0f, 595.0f);
     addChild(name_input, 2);
   }
+  ui::AddLabel(this, "所在层：第 " + std::to_string(current->layer) + " 层",
+               ui::kBodyFontSize, ui::MutedTextColor(),
+               cocos2d::Vec2(1010.0f, 595.0f));
   ui::AddLeftLabel(this, "关卡模板", 26.0f, ui::TitleColor(),
                    cocos2d::Vec2(kLabelX, kTemplateY + 55.0f));
   Rebuild();
