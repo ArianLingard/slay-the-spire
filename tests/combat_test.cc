@@ -1340,6 +1340,49 @@ void TestRewardCardsAreNewAndTakenOnce() {
   CHECK(run->reward_cards().empty());
 }
 
+void TestShopStockRoundTripAndPurchases() {
+  using sts::run::ShopItem;
+  MapLibrary library;
+  const int id = library.AddMap("独立商店");
+  auto* map = library.FindMutable(id);
+  const int second = map->AddNode("空店", 2);
+  map->AddEdge(0, second);
+  auto* first = map->FindMutable(0);
+  first->type = LevelType::kShop;
+  first->enemy_ids.clear();
+  first->shop_stock.reset();
+  first->shop_stock.set(static_cast<std::size_t>(ShopItem::kGoldenBell));
+  auto* empty = map->FindMutable(second);
+  empty->type = LevelType::kShop;
+  empty->shop_stock.reset();
+  MapLibrary loaded;
+  CHECK(MapLibrary::Parse(library.Serialize(), &loaded));
+  CHECK(loaded.Serialize() == library.Serialize());
+  Run run(7, 0, *loaded.Find(id));
+  run.AddGold(40);
+  CHECK(run.EnterShop(0));
+  CHECK(run.ShopOffers(ShopItem::kGoldenBell));
+  CHECK(!run.ShopOffers(ShopItem::kRattanArmor));
+  const int before = run.deck().total_cards();
+  CHECK(!run.Buy(ShopItem::kRattanArmor).ok);
+  CHECK(run.gold() == 40);
+  CHECK(run.Buy(ShopItem::kGoldenBell).ok);
+  CHECK(run.gold() == 30);
+  CHECK(run.deck().total_cards() == before + 1);
+  CHECK(run.LeaveShop());
+  CHECK(run.EnterShop(second));
+  CHECK(!run.Buy(ShopItem::kGoldenBell).ok);
+  CHECK(!run.Buy(static_cast<ShopItem>(99)).ok);
+  CHECK(run.gold() == 30);
+  CHECK(run.LeaveShop());
+  CHECK(run.state() == RunState::kWon);
+  const std::string old = "STS-MAPS 2\nmap=1\nnode=0\ntype=rest\n";
+  CHECK(MapLibrary::Parse(old, &loaded));
+  CHECK(loaded.Find(1)->Find(0)->shop_stock.all());
+  CHECK(!MapLibrary::Parse(old + "shop_stock=00002x\n", &loaded));
+  CHECK(!MapLibrary::Parse(old + "shop_stock=111\n", &loaded));
+}
+
 void TestShopNeedsARestPointAndGold() {
   int rest = 0;
   auto run = RunAtShop(7, &rest);
@@ -2993,6 +3036,7 @@ int main() {
       {"reward cards are new and taken once",
        TestRewardCardsAreNewAndTakenOnce},
       {"shop needs a rest point and gold", TestShopNeedsARestPointAndGold},
+      {"per-node shop stock and persistence", TestShopStockRoundTripAndPurchases},
       {"shop items work", TestShopItemsWork},
       {"strength potion lasts five turns", TestStrengthPotionLastsFiveTurns},
       {"shop sells adrenaline and golden bell",

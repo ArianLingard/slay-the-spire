@@ -27,15 +27,7 @@ enum class RunState {
   kLost,           // The hero died.
 };
 
-// What a rest point sells.
-enum class ShopItem {
-  kHealPotion,
-  kStrengthPotion,
-  kMagicPotion,
-  kRattanArmor,
-  kAdrenaline,
-  kGoldenBell,
-};
+using ShopItem = sandbox::ShopItem;
 
 // The price in gold and the Chinese name of `item`.
 int ShopPrice(ShopItem item);
@@ -129,6 +121,7 @@ class Run {
   bool EnterShop(int id);
   // The rest point being visited, or -1.
   int shop_level() const { return shop_level_; }
+  bool ShopOffers(ShopItem item) const;
   // True while a strength potion waits for the next battle.
   bool strength_potion_pending() const { return strength_potion_pending_; }
   // Buys `item` at the rest point being visited. Nothing is spent when the
