@@ -180,9 +180,14 @@ bool LevelMapScene::Init() {
                        },
                        24.0f);
   }
-  ui::AddSizedButton(this, "返回地图选择", cocos2d::Size(240.0f, 52.0f),
+  // Only entering a battle updates current_level; shops alone do not count.
+  const bool after_battle = Contains(run->cleared_levels(), run->current_level());
+  ui::AddSizedButton(this, after_battle ? "返回主菜单" : "返回地图选择",
+                     cocos2d::Size(240.0f, 52.0f),
                      cocos2d::Vec2(center_x, 60.0f),
-                     []() { GoTo(SceneId::kMapSelect); }, 24.0f);
+                     [after_battle]() {
+                       GoTo(after_battle ? SceneId::kMainMenu : SceneId::kMapSelect);
+                     }, 24.0f);
   return true;
 }
 
