@@ -32,6 +32,7 @@ class Deck {
 
   Deck(const Deck&) = delete;
   Deck& operator=(const Deck&) = delete;
+  Deck& operator=(Deck&&) = default;
 
   // Adds `card` to the deck for good (a reward or a purchase). Call it
   // between battles; the card joins the draw pile.

@@ -1307,6 +1307,69 @@ std::unique_ptr<Run> RunAtShop(std::uint32_t seed, int* rest_id) {
   return run;
 }
 
+void TestRunCheckpoint() {
+  int shop = 0;
+  auto run = RunAtShop(7, &shop);
+  CHECK(run->TakeRewardCard(1));
+  const auto after_win = Run::Restore(run->Checkpoint(), 12);
+  CHECK(after_win != nullptr);
+  if (!after_win) return;
+  CHECK(after_win->hero_slot() == 0);
+  CHECK(after_win->hero().hp() == run->hero().hp());
+  CHECK(after_win->gold() == run->gold());
+  CHECK(after_win->deck().total_cards() == run->deck().total_cards());
+  CHECK(after_win->reward_cards().empty());
+  CHECK(after_win->cleared_levels() == run->cleared_levels());
+  CHECK(after_win->current_level() == 0);
+  CHECK(!after_win->EnterLevel(0));
+  CHECK(after_win->EnterShop(shop));
+  after_win->AddGold(30);
+  CHECK(after_win->Buy(sts::run::ShopItem::kStrengthPotion).ok);
+  CHECK(after_win->Buy(sts::run::ShopItem::kAdrenaline).ok);
+  CHECK(after_win->LeaveShop());
+  const int last = after_win->available_levels().front();
+  const auto data = after_win->Checkpoint(last);
+  const auto resume = Run::Restore(data, 9);
+  CHECK(resume != nullptr);
+  if (!resume) return;
+  CHECK(resume->strength_potion_pending());
+  CHECK(resume->gold() == after_win->gold());
+  CHECK(resume->deck().AllCardNames() == after_win->deck().AllCardNames());
+  CHECK(resume->resume_level() == last);
+  CHECK(resume->EnterLevel(last) != nullptr);
+  CHECK(resume->Checkpoint().empty());
+  resume->battle()->Start();
+  AutoPlay(resume->battle());
+  CHECK(resume->Settle() != nullptr);
+  CHECK(resume->Checkpoint().empty());
+  CHECK(!Run::Restore(data.substr(0, data.size() / 2), 7));
+  CHECK(!Run::Restore("FINISHED\n", 7));
+  CHECK(after_win->Checkpoint(0).empty());
+}
+
+void TestCustomCheckpoint() {
+  auto map = SingleLevelMap();
+  const int alt = map.AddNode("分支", 1);
+  map.FindMutable(alt)->enemy_ids = {"small_slime"};
+  map.set_name("快照 = 地图");
+  auto hero = sts::run::HeroForSlot(2);
+  hero.name = "自定义 \"英雄\"";
+  hero.card_ids = {"strike", "strike", "adrenaline"};
+  Run run(7, hero, map);
+  const auto data = run.Checkpoint(alt);
+  map.RemoveNode(alt);
+  auto copy = Run::Restore(data, 1);
+  CHECK(copy != nullptr);
+  if (!copy) return;
+  CHECK(copy->hero_slot() == -1);
+  CHECK(copy->hero_template().card_ids == hero.card_ids);
+  CHECK(copy->hero().name() == hero.name);
+  CHECK(copy->map().name() == "快照 = 地图");
+  CHECK(copy->available_levels().size() == 2);
+  CHECK(copy->resume_level() == alt);
+  CHECK(copy->Checkpoint() == data);
+}
+
 void TestVictoryPaysGoldByEnemyTag() {
   int rest = 0;
   auto run = RunAtShop(7, &rest);
@@ -3075,6 +3138,8 @@ int main() {
        TestPoisonedHeroCannotPlayAttackCards},
       {"enemy tags and gold", TestEnemyTagsAndGold},
       {"victory pays gold by enemy tag", TestVictoryPaysGoldByEnemyTag},
+      {"run checkpoint", TestRunCheckpoint},
+      {"custom hero checkpoint", TestCustomCheckpoint},
       {"reward cards are new and taken once",
        TestRewardCardsAreNewAndTakenOnce},
       {"shop needs a rest point and gold", TestShopNeedsARestPointAndGold},
