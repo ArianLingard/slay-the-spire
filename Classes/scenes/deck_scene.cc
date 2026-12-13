@@ -110,6 +110,7 @@ void AddCreateCard(cocos2d::Node* parent, float y) {
   };
   touch->onTouchEnded = [contains](cocos2d::Touch* t, cocos2d::Event*) {
     if (contains(t->getLocation())) {
+      SetEditingDeckId(-1);
       GoTo(SceneId::kCustomDeck);
     }
   };
@@ -170,7 +171,7 @@ void DeckScene::BuildList(cocos2d::Node* parent,
   ui::AddHeading(parent, "卡组");
   ui::AddLeftLabel(parent,
                    "四种英雄卡组与自定义卡组，点击查看；自定义卡组可在详情页"
-                   "删除，滚到底部可新建",
+                   "编辑或删除，滚到底部可新建",
                    ui::kSmallFontSize, ui::MutedTextColor(),
                    cocos2d::Vec2(120.0f, 612.0f));
 
@@ -240,6 +241,14 @@ void DeckScene::BuildDetail(cocos2d::Node* parent,
       selected_ >= static_cast<int>(gallery::PresetDecks().size());
   if (custom) {
     const int deck_id = deck.id;
+    ui::AddSizedButton(
+        parent, "编辑卡组", cocos2d::Size(180.0f, 48.0f),
+        cocos2d::Vec2(1150.0f, 602.0f),
+        [deck_id]() {
+          SetEditingDeckId(deck_id);
+          GoTo(SceneId::kCustomDeck);
+        },
+        24.0f);
     ui::AddSizedButton(
         parent,
         pending_delete_id_ == deck_id ? "确认删除？" : "删除卡组",

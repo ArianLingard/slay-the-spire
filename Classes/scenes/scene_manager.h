@@ -34,7 +34,7 @@ enum class SceneId {
   kEnemyDecks,       // The preset enemy lineups.
   kCardGallery,      // Every card, read-only.
   kDecks,            // The preset and custom decks.
-  kCustomDeck,       // Build a custom deck from the gallery.
+  kCustomDeck,       // Build or edit a custom deck from the gallery.
   kSettings,
   kMultiplayer,
 };

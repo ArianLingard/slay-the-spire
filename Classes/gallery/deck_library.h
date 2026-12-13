@@ -36,6 +36,11 @@ class DeckLibrary {
   // name is empty or the deck has no cards.
   bool AddDeck(std::string name, std::vector<std::string> card_ids);
 
+  // Replaces the name and cards of the custom deck with `id`, keeping its id
+  // and description. Returns false, changing nothing, when no such deck
+  // exists, the name is empty or the deck has no cards.
+  bool UpdateDeck(int id, std::string name, std::vector<std::string> card_ids);
+
   // Removes the custom deck with `id`. Returns false when no such deck
   // exists. Ids are not reused, so other decks keep their ids.
   bool RemoveDeck(int id);
