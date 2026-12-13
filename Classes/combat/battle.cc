@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <utility>
@@ -158,15 +159,37 @@ void Battle::BeginPlayerTurn() {
   }
 }
 
-void Battle::RemoveDeadEnemies() {
-  auto first_dead = std::stable_partition(
-      enemies_.begin(), enemies_.end(),
-      [](const std::unique_ptr<Enemy>& enemy) { return enemy->IsAlive(); });
-  for (auto it = first_dead; it != enemies_.end(); ++it) {
-    log_.Add((*it)->name() + " 被击败");
-    ++enemies_defeated_;
+std::vector<std::unique_ptr<Enemy>> Battle::SpawnReplacements(
+    const Enemy& dead) {
+  std::vector<std::unique_ptr<Enemy>> spawned;
+  for (const EnemySpec& spec : dead.on_death()) {
+    std::unique_ptr<Enemy> enemy = MakeEnemy(spec, spawn_seed_++);
+    if (enemy == nullptr) {
+      continue;
+    }
+    log_.Add(enemy->name() + " 从 " + dead.name() + " 的残骸中分裂出来");
+    enemy->ChooseNextIntent(hero_);
+    spawned.push_back(std::move(enemy));
   }
-  enemies_.erase(first_dead, enemies_.end());
+  return spawned;
+}
+
+void Battle::RemoveDeadEnemies() {
+  // Survivors keep their order; whatever a dead enemy splits into takes its
+  // place in the line.
+  std::vector<std::unique_ptr<Enemy>> kept;
+  for (std::unique_ptr<Enemy>& enemy : enemies_) {
+    if (enemy->IsAlive()) {
+      kept.push_back(std::move(enemy));
+      continue;
+    }
+    log_.Add(enemy->name() + " 被击败");
+    ++enemies_defeated_;
+    for (std::unique_ptr<Enemy>& spawned : SpawnReplacements(*enemy)) {
+      kept.push_back(std::move(spawned));
+    }
+  }
+  enemies_ = std::move(kept);
 }
 
 PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
@@ -263,6 +286,10 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
   } else {
     victims.push_back(enemies_[target.enemy_index].get());
   }
+  std::vector<int> dodges_before;
+  for (const auto& enemy : enemies_) {
+    dodges_before.push_back(enemy->dodges());
+  }
   deck_.PlayCard(hand_index, hero_, victims, log_, play_context_);
   if (card_kind == CardKind::kAttack) {
     ++play_context_.attacks_played_this_turn;
@@ -272,6 +299,13 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
   ++play_context_.cards_played_this_turn;
   ++cards_played_;
   last_message_ = "使用了「" + card_name + "」";
+  // A flying enemy that dodged is named in the message line.
+  for (std::size_t i = 0; i < enemies_.size(); ++i) {
+    if (enemies_[i]->dodges() > dodges_before[i]) {
+      last_message_ = enemies_[i]->name() + " 闪避了「" + card_name + "」！";
+      break;
+    }
+  }
   RemoveDeadEnemies();
   if (!hero_.IsAlive()) {
     phase_ = BattlePhase::kDefeat;
@@ -352,7 +386,15 @@ void Battle::RunEnemyPhase() {
       // Poison or burn can kill an enemy before it finishes its turn.
       log_.Add(enemies_[i]->name() + " 被击败");
       ++enemies_defeated_;
+      std::vector<std::unique_ptr<Enemy>> spawned =
+          SpawnReplacements(*enemies_[i]);
       enemies_.erase(enemies_.begin() + static_cast<std::ptrdiff_t>(i));
+      // The newcomers take its place but only act from the next turn on.
+      const std::size_t count = spawned.size();
+      enemies_.insert(enemies_.begin() + static_cast<std::ptrdiff_t>(i),
+                      std::make_move_iterator(spawned.begin()),
+                      std::make_move_iterator(spawned.end()));
+      i += count;
     } else {
       ++i;
     }

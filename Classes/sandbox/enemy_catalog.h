@@ -23,7 +23,7 @@ struct EnemyEntry {
 // picks from it. Read-only.
 class EnemyCatalog {
  public:
-  // The built-in catalog: slime, small slime and shellback.
+  // The built-in catalog: every enemy a level can use.
   static const EnemyCatalog& Default();
 
   const std::vector<EnemyEntry>& entries() const { return entries_; }

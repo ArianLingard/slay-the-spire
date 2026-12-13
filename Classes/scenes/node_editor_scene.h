@@ -15,7 +15,7 @@ namespace sts::scenes {
 //   battle kinds - a list of enemies from the enemy gallery, which can be
 //                  added, replaced and deleted;
 //   chest        - a chest template;
-//   rest         - nothing;
+//   shop         - nothing;
 //   event        - a description (typed).
 // Every change is saved at once. The non-battle kinds are placeholders: a run
 // passes through them.
@@ -38,9 +38,6 @@ class NodeEditorScene : public RebuildableScene {
   // Shows the list of catalog enemies. `replace_index` is the position of
   // the enemy to replace, or -1 to add a new one.
   void ShowEnemyPicker(int replace_index);
-  // Shows the preset enemy lineups; choosing one replaces every enemy of the
-  // level.
-  void ShowDeckPicker();
 
   int map_id_ = -1;
   int node_id_ = -1;

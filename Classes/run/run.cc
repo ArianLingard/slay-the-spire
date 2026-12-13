@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -39,7 +40,7 @@ std::vector<std::unique_ptr<combat::Card>> BuildStarterCards(
 // the same enemy appears more than once, the copies get a suffix so the log
 // and the screen can tell them apart.
 std::vector<std::unique_ptr<combat::Enemy>> BuildEnemies(
-    const sandbox::NodeDef& node) {
+    const sandbox::NodeDef& node, std::mt19937& rng) {
   const sandbox::EnemyCatalog& catalog = sandbox::EnemyCatalog::Default();
   std::vector<combat::EnemySpec> specs;
   for (const std::string& id : node.enemy_ids) {
@@ -66,7 +67,7 @@ std::vector<std::unique_ptr<combat::Enemy>> BuildEnemies(
           });
       spec.name += kSuffixes[static_cast<std::size_t>(before) % kSuffixCount];
     }
-    enemies.push_back(combat::MakeEnemy(spec));
+    enemies.push_back(combat::MakeEnemy(spec, rng()));
   }
   return enemies;
 }
@@ -195,7 +196,7 @@ combat::Battle* Run::EnterLevel(int id) {
   if (!sandbox::IsBattleType(node.type)) {
     return nullptr;
   }
-  std::vector<std::unique_ptr<combat::Enemy>> enemies = BuildEnemies(node);
+  std::vector<std::unique_ptr<combat::Enemy>> enemies = BuildEnemies(node, rng_);
   if (enemies.empty()) {
     return nullptr;
   }
