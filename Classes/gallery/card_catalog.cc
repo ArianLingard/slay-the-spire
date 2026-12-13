@@ -35,7 +35,7 @@ std::vector<CardEntry> BuildEntries() {
        4},
       {"poisoned_blade", CardKind::kAttack, "毒刃", 1, "2伤 中毒",
        "2伤 中毒（被打击的对象下一回合无法行动，且自动扣 2 血）", 2},
-      {"first_aid", CardKind::kSkill, "急救", 1, "回4血",
+      {"first_aid", CardKind::kRecovery, "急救", 1, "回4血",
        "回4血（恢复 4 点生命）"},
       {"heavy_blade", CardKind::kAttack, "重击", 2, "8伤 眩晕",
        "8伤 眩晕（被打击对象下一回合若被打击，每次多扣 2 血）", 8},
@@ -49,7 +49,7 @@ std::vector<CardEntry> BuildEntries() {
        "12伤 自伤4（造成 12 点伤害，自身失去 4 点生命）", 12},
       {"iron_wall", CardKind::kSkill, "铜墙铁壁", 3, "20防 固守",
        "20防 固守（获得 20 点格挡；下一回合无法行动）", 0, 1, 20},
-      {"regroup", CardKind::kSkill, "重整旗鼓", 3, "清除负面状态",
+      {"regroup", CardKind::kRecovery, "重整旗鼓", 3, "清除负面状态",
        "清除负面状态（取消自身所有负面状态）"},
       {"focus", CardKind::kAttack, "全神贯注", 3, "9伤 专注",
        "9伤 专注（造成 9 点伤害；接下来 2 回合伤害 +3）", 9},
@@ -57,11 +57,11 @@ std::vector<CardEntry> BuildEntries() {
        "5防 心流（获得 5 点格挡；若此回合不再行动，则下一回合 100% "
        "闪避第一次攻击）",
        0, 1, 5},
-      {"rattan_armor", CardKind::kSkill, "藤甲", 2, "10防 荆棘",
+      {"rattan_armor", CardKind::kEquipment, "藤甲", 2, "10防 荆棘",
        "10防 荆棘（获得 10 点格挡；被击打时对攻击者造成 2 点伤害；遇到火属性"
        "攻击时脱落）",
        0, 1, 10},
-      {"adrenaline", CardKind::kSkill, "肾上腺素", 0, "回满能量",
+      {"adrenaline", CardKind::kRecovery, "肾上腺素", 0, "回满能量",
        "回满能量（能量恢复到上限；使用后消耗）"},
   };
   // Effects that do not fit the numeric columns above are attached by id,

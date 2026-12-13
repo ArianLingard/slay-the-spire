@@ -224,7 +224,7 @@ std::unique_ptr<Enemy> MakeEnemy(const EnemySpec& spec);
 卡牌对外暴露「费用、名称、效果描述」，对内由子类实现「打出去以后发生什么」。
 
 ```cpp
-enum class CardKind { kAttack, kSkill };
+enum class CardKind { kAttack, kSkill, kRecovery, kEquipment };
 enum class TargetSide { kHero, kEnemy };      // 攻击牌指向敌人，技能牌指向英雄
 // 影响几个单位。kAllEnemies 仍要玩家点一个敌人，但效果落在所有存活敌人上；
 // kTargetAndBehind 打被选中的敌人和它身后的下一个存活敌人。
@@ -292,7 +292,9 @@ class Card {
 4. 对每个存活目标施加易伤、中毒、灼烧、冰冻、眩晕。
 5. 心流（出牌数记为已出牌数 + 1）、重抽全部手牌、抽牌（含条件加成）、随机弃牌。
 
-`MakeCard` 的选择：没有任何额外效果的单段、单体攻击牌造 `AttackCard`，只有护盾的技能牌造 `DefendCard`，其余都造 `EffectCard`。`EffectCard::Description()` 在 `spec.description` 为空时按字段自动拼出文字。
+`kRecovery`（恢复牌，绿色）和 `kEquipment`（装备牌，灰色）在规则上都按技能牌算，只是颜色不同；装备牌在 `EffectCard` 里强制消耗，只能用一次。
+
+`MakeCard` 的选择：没有任何额外效果的单段、单体攻击牌造 `AttackCard`，只有护盾的 `kSkill` 造 `DefendCard`，其余都造 `EffectCard`。`EffectCard::Description()` 在 `spec.description` 为空时按字段自动拼出文字。
 
 设计要求：
 
@@ -657,20 +659,20 @@ class CardCatalog {
 | --- | --- | --- |
 | 0 | 疾走（`quick_step`） | 重抽 1 张牌 |
 | 0 | 狂袭（`frenzy`） | 重抽所有手牌 |
-| 0 | 肾上腺素（`adrenaline`，消耗） | 回满能量 |
+| 0 | 肾上腺素（`adrenaline`，恢复牌，消耗） | 回满能量 |
 | 1 | 打击、防御 | 6伤、5防 |
 | 1 | 冰霜（`frost`） | 4伤 冰冻 |
 | 1 | 火花（`spark`，火属性） | 4伤 灼烧 |
 | 1 | 毒刃（`poisoned_blade`） | 2伤 中毒 |
-| 1 | 急救（`first_aid`） | 回4血 |
+| 1 | 急救（`first_aid`，恢复牌） | 回4血 |
 | 2 | 重击（`heavy_blade`） | 8伤 眩晕 |
 | 2 | 劈砍（`cleave`，目标及其身后） | 6伤×2 |
 | 2 | 盾击（`shield_bash`） | 8防 4伤 |
 | 2 | 雷击（`lightning`，所有敌人） | 4伤×n |
 | 2 | 七伤拳（`seven_wounds`） | 12伤 自伤4 |
-| 2 | 藤甲（`rattan_armor`，消耗） | 10防 荆棘 |
+| 2 | 藤甲（`rattan_armor`，装备牌） | 10防 荆棘 |
 | 3 | 铜墙铁壁（`iron_wall`） | 20防 固守 |
-| 3 | 重整旗鼓（`regroup`） | 清除负面状态 |
+| 3 | 重整旗鼓（`regroup`，恢复牌） | 清除负面状态 |
 | 3 | 全神贯注（`focus`） | 9伤 专注 |
 | 3 | 自在极意（`ultra_instinct`） | 5防 心流 |
 
@@ -857,8 +859,8 @@ class DeckLibrary {                             // 玩家自建的卡组
 - **敌人图册** `scenes/enemy_gallery_scene`：左侧列出图册里的敌人，被选中的用「【】」标出；右侧显示名称、满血的血条（直接复用 `HpBar`）、生命值上限和「行动模式」文字（`DescribeAction`）。右上角「敌人卡组」进入 `scenes/enemy_deck_scene`：左边是 7 套预设阵容，右边是选中阵容的成员，只读。
 - **选英雄** `scenes/character_select_scene`：放在 `HorizontalScrollArea` 里，并排 4 个 260×400 的英雄卡片和最右侧虚线加号的「自定义英雄」模块。卡片显示栏位、名称、生命、能量、定位、预设卡组名称与构成（如「打击×4 防御×4 …」）、张数；点击记下英雄（`SetSelectedHero`）并进入选地图。
 - **自定义英雄** `scenes/custom_hero_scene`：名称和定位用 `TextInput`，生命（20–200，步长 10）和能量（1–5）用「－」「＋」调整，下方 `ScrollArea` 列出所有预设与自定义卡组供选一套。自定义卡组行有「删除」，要点两次确认，预设卡组不能删。名称为空或没选卡组时在页面上红字提示；确认后 `SetSelectedHero` 并进入选地图。自定义英雄只存在于本次会话，不写文件。
-- **卡牌图册** `scenes/card_gallery_scene`：每行 7 张，用 `CardView` 画出图鉴里的 19 张牌（卡面短描述）；点一张弹出放大预览，显示 `detail` 完整说明；右侧「卡组」图标进入卡组页。
-- **卡组页** `scenes/deck_scene`：`ScrollArea` 里列出 4 套预设卡组和玩家的自定义卡组，点一套看全部卡牌；自定义卡组的详情页有「删除」，要点两次确认；列表末尾虚线的「新建自定义卡组」进入编辑页。
+- **卡牌图册** `scenes/card_gallery_scene`：每行 7 张，用 `CardView` 画出图鉴里的 19 张牌（卡面短描述；攻击红、技能蓝、恢复绿、装备灰）；点一张弹出放大预览，显示 `detail` 完整说明；右侧「卡组」图标进入卡组页。
+- **卡组页** `scenes/deck_scene`：`ScrollArea` 里列出 4 套预设卡组和玩家的自定义卡组，点一套看全部卡牌，详情页里点一张牌（再点取消）会在卡牌网格左侧显示它的完整注释（`CardEntry::detail`，与卡面文字相同的牌显示「没有特殊注释」）；自定义卡组的详情页有「删除」，要点两次确认；列表末尾虚线的「新建自定义卡组」进入编辑页。
 - **自定义卡组编辑** `scenes/custom_deck_scene`：名称输入框加全部图鉴卡牌，点卡牌加一张，卡上有「−」减一张，总数最多 20；「保存」调用 `DeckLibrary::AddDeck` 并由 `SaveDecks()` 写文件，名称为空或没有牌时红字提示。
 - **选地图** `scenes/map_select_scene`：列出沙盒里的地图，每页 5 个；`PlayProblem()` 不为空的地图变暗并在旁边显示原因；点击可玩的地图 → `StartNewRun(栏位, 地图)` → 关卡地图。
 - **地图沙盒** `scenes/sandbox_scene`：地图列表（每页 5 个）；点名字进入地图页面；「删除」要点两次（第二次按钮变为「确认删除？」）；「新增地图」建一张新地图，里面有一个第 1 层关卡，建好即可游玩。

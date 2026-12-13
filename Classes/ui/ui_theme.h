@@ -82,6 +82,12 @@ inline cocos2d::Color4B AttackCardColor() {
 inline cocos2d::Color4B SkillCardColor() {
   return cocos2d::Color4B(40, 66, 98, 255);
 }
+inline cocos2d::Color4B RecoveryCardColor() {
+  return cocos2d::Color4B(40, 94, 58, 255);
+}
+inline cocos2d::Color4B EquipmentCardColor() {
+  return cocos2d::Color4B(84, 86, 92, 255);
+}
 inline cocos2d::Color4B WarningColor() {
   return cocos2d::Color4B(240, 110, 100, 255);
 }
