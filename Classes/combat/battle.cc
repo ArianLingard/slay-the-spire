@@ -86,6 +86,12 @@ void Battle::BeginPlayerTurn() {
     phase_ = BattlePhase::kPlayerTurn;
     ++turn_;
     play_context_ = CardPlayContext();
+    // Snapshot before start-of-turn effects, including after a skipped turn.
+    if (turn_ > 1) {
+      play_context_.previous_hp_loss =
+          hero_.total_hp_lost() - loss_at_turn_start_;
+    }
+    loss_at_turn_start_ = hero_.total_hp_lost();
     if (bonus_strength_ > 0 && turn_ == bonus_strength_turns_ + 1) {
       hero_.RemoveStrength(bonus_strength_);
       bonus_strength_ = 0;

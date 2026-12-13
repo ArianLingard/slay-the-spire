@@ -18,9 +18,9 @@ namespace sts::scenes {
 
 namespace {
 
-constexpr std::size_t kColumns = 8;
-constexpr float kFirstColumnX = 80.0f;
-constexpr float kColumnStep = 122.0f;
+constexpr std::size_t kColumns = 9;
+constexpr float kFirstColumnX = 70.0f;
+constexpr float kColumnStep = 114.0f;
 constexpr float kFirstRowY = 480.0f;
 constexpr float kRowStep = 190.0f;
 
@@ -149,6 +149,7 @@ void CardGalleryScene::Rebuild() {
           RequestRebuild();
         });
     if (view != nullptr) {
+      view->setScale(0.92f);
       view->setPosition(x, y);
       content_->addChild(view);
     }

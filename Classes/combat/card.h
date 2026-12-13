@@ -51,7 +51,11 @@ struct CardPlayContext {
   int attacks_played_this_turn = 0;
   int skills_played_this_turn = 0;
   int cards_played_this_turn = 0;
+  int previous_hp_loss = 0;
+  int hand_size_before_play = 0;
 };
+
+enum class CardScaling { kNone, kHandSize, kLowHp, kPreviousLoss };
 
 // A condition that gates a card's bonus effect. kNone means the bonus fields
 // are ignored and only the base effect applies.
@@ -113,6 +117,7 @@ struct CardSpec {
   // Energy gained when played, and invincibility until the next turn.
   int energy_gain = 0;
   bool invincible = false;
+  CardScaling scaling = CardScaling::kNone;
 };
 
 // Abstract card. A deck stores cards through this interface and calls Play()

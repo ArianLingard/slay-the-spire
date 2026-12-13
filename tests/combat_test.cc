@@ -2138,7 +2138,76 @@ void TestCatalogCarriesNewStatuses() {
   CHECK(bell != nullptr);
   CHECK(bell->kind == CardKind::kEquipment);
   CHECK(bell->cost == 3 && bell->invincible && bell->exhaust);
-  CHECK(catalog.entries().size() == 22);
+  CHECK(catalog.entries().size() == 26);
+}
+
+Cards CopiesFromCatalog(const std::string& id) {
+  Cards cards;
+  const auto* entry = sts::gallery::CardCatalog::Default().Find(id);
+  CHECK(entry != nullptr);
+  if (entry != nullptr) {
+    for (int i = 0; i < 10; ++i) {
+      cards.push_back(MakeCard(sts::gallery::ToCardSpec(*entry)));
+    }
+  }
+  return cards;
+}
+
+void TestHandAndHealthScaling() {
+  Fixture f(CopiesFromCatalog("impact"), Slimes(2, 50, 0));
+  f.battle.Start();
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(1)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[1]->hp() == 40);
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(1)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[1]->hp() == 32);
+  CHECK(f.battle.enemies()[0]->hp() == 50);
+  CHECK(f.hero.energy() == 1);
+  Fixture low(CopiesFromCatalog("last_stand"), Slimes(1, 50, 0));
+  low.battle.Start();
+  low.hero.TakeDamage(63);
+  for (int hp : {17, 16, 15}) {
+    CHECK(low.hero.hp() == hp);
+    const int before = low.battle.enemies()[0]->hp();
+    CHECK(low.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+    CHECK(low.battle.enemies()[0]->hp() == before - (hp < 16 ? 12 : 6));
+    low.hero.TakeDamage(1);
+  }
+}
+
+void TestPreviousLossCards() {
+  Fixture f(CopiesFromCatalog("revenge"), Slimes(2, 50, 5));
+  f.hero.TakeDamage(2);  // Before battle.
+  f.battle.Start();
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 50);
+  CHECK(f.hero.energy() == 1);
+  f.hero.TakeDamage(4);
+  f.hero.Heal(3);
+  f.hero.GainBlock(6);
+  f.hero.AddBurn(1);
+  f.battle.EndPlayerTurn();
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(1)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[1]->hp() == 42);  // 4 + (10 - 6).
+  f.hero.GainBlock(10);
+  f.battle.EndPlayerTurn();
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 49);  // Only the burn tick.
+  Fixture pact(CopiesFromCatalog("blood_pact"), Slimes(1, 50, 5));
+  pact.battle.Start();
+  pact.hero.TakeDamage(10);
+  CHECK(pact.battle.TryPlayCard(0, Target::OnHero()) == PlayResult::kOk);
+  CHECK(pact.hero.hp() == 70);
+  pact.battle.EndPlayerTurn();
+  pact.hero.TakeDamage(3);
+  CHECK(pact.battle.TryPlayCard(0, Target::OnEnemy(0)) ==
+        PlayResult::kInvalidTarget);
+  CHECK(pact.battle.TryPlayCard(0, Target::OnHero()) == PlayResult::kOk);
+  CHECK(pact.hero.hp() == 77);
+  CHECK(pact.hero.energy() == 1);
+  pact.battle.EndPlayerTurn();
+  pact.hero.Heal(6);
+  CHECK(pact.battle.TryPlayCard(0, Target::OnHero()) == PlayResult::kOk);
+  CHECK(pact.hero.hp() == 80);
 }
 
 void TestGoldenBellIgnoresDamageUntilTheNextTurn() {
@@ -2934,6 +3003,8 @@ int main() {
       {"strength potion lasts five turns", TestStrengthPotionLastsFiveTurns},
       {"shop sells adrenaline and golden bell",
        TestShopSellsAdrenalineAndGoldenBell},
+      {"hand and health scaling", TestHandAndHealthScaling},
+      {"previous loss cards", TestPreviousLossCards},
       {"golden bell ignores damage until the next turn",
        TestGoldenBellIgnoresDamageUntilTheNextTurn},
       {"blood feast hits, heals and gives energy",
