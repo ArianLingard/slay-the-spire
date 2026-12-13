@@ -21,7 +21,7 @@ std::vector<CardEntry> BuildEntries() {
   std::vector<CardEntry> entries = {
       {"quick_step", CardKind::kSkill, "疾走", 0, "重抽 1 张牌",
        "重抽 1 张牌（选择一张手牌弃掉，再抽 1 张）"},
-      {"frenzy", CardKind::kSkill, "狂袭", 0, "重抽所有手牌",
+      {"frenzy", CardKind::kSkill, "狂袭", 1, "重抽所有手牌",
        "重抽所有手牌（弃掉当前手牌，再抽同样张数）"},
       {"strike", CardKind::kAttack, "打击", 1, "6伤",
        "6伤（造成 6 点伤害）", 6},
@@ -63,6 +63,15 @@ std::vector<CardEntry> BuildEntries() {
        0, 1, 10},
       {"adrenaline", CardKind::kRecovery, "肾上腺素", 0, "回满能量",
        "回满能量（能量恢复到上限；使用后消耗）"},
+      {"hunting_net", CardKind::kAttack, "猎网", 2, "6伤 眩晕",
+       "6伤 眩晕（造成 6 点伤害，被打击对象下一回合若被打击，每次多扣 2 血；"
+       "飞行怪无法闪避这次攻击）",
+       6},
+      {"blood_feast", CardKind::kRecovery, "茹毛饮血", 2, "4伤 回4血 回1能量",
+       "4伤 回4血 回1能量（造成 4 点伤害，恢复 4 点生命，获得 1 点能量）",
+       4},
+      {"golden_bell", CardKind::kEquipment, "金钟罩", 3, "无敌",
+       "无敌（下一回合内无视所有伤害；装备牌，使用后消耗）"},
   };
   // Effects that do not fit the numeric columns above are attached by id,
   // which keeps the table readable.
@@ -101,6 +110,15 @@ std::vector<CardEntry> BuildEntries() {
       entry.exhaust = true;
     } else if (entry.id == "adrenaline") {
       entry.refill_energy = true;
+      entry.exhaust = true;
+    } else if (entry.id == "hunting_net") {
+      entry.stun = 1;
+      entry.ignores_flying_dodge = true;
+    } else if (entry.id == "blood_feast") {
+      entry.heal = 4;
+      entry.energy_gain = 1;
+    } else if (entry.id == "golden_bell") {
+      entry.invincible = true;
       entry.exhaust = true;
     }
   }
@@ -166,6 +184,8 @@ combat::CardSpec ToCardSpec(const CardEntry& entry) {
   spec.exhaust = entry.exhaust;
   spec.fire = entry.fire;
   spec.ignores_flying_dodge = entry.ignores_flying_dodge;
+  spec.energy_gain = entry.energy_gain;
+  spec.invincible = entry.invincible;
   return spec;
 }
 

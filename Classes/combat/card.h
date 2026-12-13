@@ -110,6 +110,9 @@ struct CardSpec {
   bool fire = false;
   // The attack cannot be dodged by flying enemies.
   bool ignores_flying_dodge = false;
+  // Energy gained when played, and invincibility until the next turn.
+  int energy_gain = 0;
+  bool invincible = false;
 };
 
 // Abstract card. A deck stores cards through this interface and calls Play()

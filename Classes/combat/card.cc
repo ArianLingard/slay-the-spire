@@ -166,8 +166,9 @@ std::string DefendCard::Description() const {
 
 EffectCard::EffectCard(const CardSpec& spec)
     : Card(spec.name, spec.cost, spec.kind,
-           spec.kind == CardKind::kAttack ? TargetSide::kEnemy
-                                          : TargetSide::kHero,
+           spec.kind == CardKind::kAttack || spec.damage > 0
+               ? TargetSide::kEnemy
+               : TargetSide::kHero,
            spec.scope, spec.description,
            spec.exhaust || spec.kind == CardKind::kEquipment,
            spec.redraw_choice, spec.fire),
@@ -330,6 +331,15 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
     hero.RefillEnergy();
     log.Add(hero.name() + " 能量回满至 " + std::to_string(hero.energy()));
   }
+  if (spec_.energy_gain > 0) {
+    hero.GainEnergy(spec_.energy_gain);
+    log.Add(hero.name() + " 获得 " + std::to_string(spec_.energy_gain) +
+            " 点能量（当前 " + std::to_string(hero.energy()) + "）");
+  }
+  if (spec_.invincible) {
+    hero.EnableInvincible();
+    log.Add(hero.name() + " 进入无敌：下一回合内无视所有伤害");
+  }
   for (Combatant* target : targets) {
     if (target == nullptr || !target->IsAlive() ||
         std::find(dodgers.begin(), dodgers.end(), target) != dodgers.end()) {
@@ -468,6 +478,12 @@ std::string EffectCard::Description() const {
   if (spec_.refill_energy) {
     append("能量回满");
   }
+  if (spec_.energy_gain > 0) {
+    append("回 " + std::to_string(spec_.energy_gain) + " 点能量");
+  }
+  if (spec_.invincible) {
+    append("无敌");
+  }
   if (spec_.refresh_hand) {
     append("重抽所有手牌");
   }
@@ -513,7 +529,8 @@ std::unique_ptr<Card> MakeCard(const CardSpec& spec) {
       spec.fortify != 0 || spec.focus != 0 || spec.flow || spec.heal != 0 ||
       spec.self_damage != 0 || spec.thorn_armor != 0 || spec.purify ||
       spec.refill_energy || spec.refresh_hand || spec.redraw_choice ||
-      spec.exhaust || spec.fire || spec.ignores_flying_dodge;
+      spec.exhaust || spec.fire || spec.ignores_flying_dodge ||
+      spec.energy_gain != 0 || spec.invincible;
   const bool plain_attack =
       spec.kind == CardKind::kAttack && std::max(1, spec.hits) == 1 &&
       spec.scope == TargetScope::kSingle && spec.block == 0 &&

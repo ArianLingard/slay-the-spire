@@ -1314,6 +1314,8 @@ void TestShopNeedsARestPointAndGold() {
   CHECK(sts::run::ShopPrice(sts::run::ShopItem::kStrengthPotion) == 8);
   CHECK(sts::run::ShopPrice(sts::run::ShopItem::kMagicPotion) == 8);
   CHECK(sts::run::ShopPrice(sts::run::ShopItem::kRattanArmor) == 6);
+  CHECK(sts::run::ShopPrice(sts::run::ShopItem::kAdrenaline) == 4);
+  CHECK(sts::run::ShopPrice(sts::run::ShopItem::kGoldenBell) == 10);
   CHECK(run->LeaveShop());
   CHECK(run->shop_level() == -1);
   CHECK(run->cleared_levels().size() == 2);
@@ -1369,6 +1371,23 @@ void TestShopItemsWork() {
   CHECK(run->hero().strength() == strength_before + 1);
 }
 
+void TestShopSellsAdrenalineAndGoldenBell() {
+  int shop = 0;
+  auto run = RunAtShop(7, &shop);
+  CHECK(run->EnterShop(shop));
+  const int cards = run->deck().total_cards();
+  CHECK(!run->Buy(sts::run::ShopItem::kGoldenBell).ok);  // Too poor.
+  run->AddGold(20);
+  const int gold = run->gold();
+  CHECK(run->Buy(sts::run::ShopItem::kAdrenaline).ok);
+  CHECK(run->Buy(sts::run::ShopItem::kGoldenBell).ok);
+  CHECK(run->gold() == gold - 14);
+  CHECK(run->deck().total_cards() == cards + 2);
+  const auto names = run->deck().AllCardNames();
+  CHECK(std::find(names.begin(), names.end(), "肾上腺素") != names.end());
+  CHECK(std::find(names.begin(), names.end(), "金钟罩") != names.end());
+}
+
 void TestStrengthPotionLastsFiveTurns() {
   Enemies enemies;
   enemies.push_back(std::make_unique<Slime>(500, 1));
@@ -1389,9 +1408,9 @@ void TestStrengthPotionLastsFiveTurns() {
 // ---- Heroes and preset decks ----------------------------------------
 
 void TestHeroRoster() {
-  const char* const names[] = {"战士", "护卫", "刺客", "法师"};
-  const int max_hp[] = {80, 90, 60, 65};
-  CHECK(sts::run::kHeroSlotCount == 4);
+  const char* const names[] = {"战士", "护卫", "刺客", "法师", "猎人"};
+  const int max_hp[] = {80, 90, 60, 65, 70};
+  CHECK(sts::run::kHeroSlotCount == 5);
   for (int slot = 0; slot < sts::run::kHeroSlotCount; ++slot) {
     const sts::run::HeroTemplate hero = HeroForSlot(slot);
     CHECK(hero.name == names[slot]);
@@ -1407,7 +1426,7 @@ void TestHeroRoster() {
 
 void TestPresetDecksMatchHeroes() {
   const auto& decks = sts::gallery::PresetDecks();
-  CHECK(decks.size() == 4);
+  CHECK(decks.size() == 5);
   for (std::size_t i = 0; i < decks.size(); ++i) {
     CHECK(decks[i].id == static_cast<int>(i) + 1);
     CHECK(decks[i].name == HeroForSlot(static_cast<int>(i)).name);
@@ -1440,6 +1459,12 @@ void TestDeckRecipes() {
   CHECK(CountName(DeckRecipeForSlot(3), "冰霜") == 1);
   CHECK(CountName(DeckRecipeForSlot(3), "火花") == 1);
   CHECK(CountName(DeckRecipeForSlot(3), "雷击") == 1);
+
+  CHECK(DeckRecipeForSlot(4).size() == 10);
+  CHECK(CountName(DeckRecipeForSlot(4), "打击") == 4);
+  CHECK(CountName(DeckRecipeForSlot(4), "防御") == 4);
+  CHECK(CountName(DeckRecipeForSlot(4), "猎网") == 1);
+  CHECK(CountName(DeckRecipeForSlot(4), "茹毛饮血") == 1);
 }
 
 void TestDeckLibraryRemovesCustomDecks() {
@@ -2046,6 +2071,7 @@ void TestCatalogCarriesNewStatuses() {
   const auto* frenzy = catalog.Find("frenzy");
   CHECK(frenzy != nullptr);
   CHECK(frenzy->refresh_hand);
+  CHECK(frenzy->cost == 1);
 
   const auto* regroup = catalog.Find("regroup");
   CHECK(regroup != nullptr);
@@ -2055,6 +2081,97 @@ void TestCatalogCarriesNewStatuses() {
   CHECK(adrenaline != nullptr);
   CHECK(adrenaline->refill_energy);
   CHECK(adrenaline->exhaust);
+
+  const auto* net = catalog.Find("hunting_net");
+  CHECK(net != nullptr);
+  CHECK(net->kind == CardKind::kAttack);
+  CHECK(net->cost == 2 && net->damage == 6 && net->stun == 1);
+  CHECK(net->ignores_flying_dodge);
+
+  const auto* feast = catalog.Find("blood_feast");
+  CHECK(feast != nullptr);
+  CHECK(feast->kind == CardKind::kRecovery);
+  CHECK(feast->cost == 2 && feast->damage == 4);
+  CHECK(feast->heal == 4 && feast->energy_gain == 1);
+
+  const auto* bell = catalog.Find("golden_bell");
+  CHECK(bell != nullptr);
+  CHECK(bell->kind == CardKind::kEquipment);
+  CHECK(bell->cost == 3 && bell->invincible && bell->exhaust);
+  CHECK(catalog.entries().size() == 22);
+}
+
+void TestGoldenBellIgnoresDamageUntilTheNextTurn() {
+  const auto* bell = sts::gallery::CardCatalog::Default().Find("golden_bell");
+  Cards cards;
+  for (int i = 0; i < 10; ++i) {
+    cards.push_back(MakeCard(sts::gallery::ToCardSpec(*bell)));
+  }
+  Fixture f(std::move(cards), Slimes(1, 50, 20));
+  f.battle.Start();
+  CHECK(f.battle.TryPlayCard(0, Target::OnHero()) == PlayResult::kOk);
+  CHECK(f.hero.invincible());
+  CHECK(f.deck.exhaust_pile_size() == 1);  // Equipment is used once.
+  f.hero.AddPoison(1);
+  f.battle.EndPlayerTurn();
+  // The 20 damage attack and the poison tick at the next turn did nothing.
+  CHECK(f.hero.hp() == 80);
+  CHECK(f.hero.poison() == 0);
+  CHECK(!f.hero.invincible());  // It ended when the new turn began.
+  f.battle.EndPlayerTurn();
+  CHECK(f.hero.hp() == 60);  // Now the attack lands.
+}
+
+void TestBloodFeastHitsHealsAndGivesEnergy() {
+  const auto* feast =
+      sts::gallery::CardCatalog::Default().Find("blood_feast");
+  Cards cards;
+  for (int i = 0; i < 10; ++i) {
+    cards.push_back(MakeCard(sts::gallery::ToCardSpec(*feast)));
+  }
+  Fixture f(std::move(cards), Slimes(1, 50, 0));
+  f.battle.Start();
+  f.hero.TakeDamage(10);
+  CHECK(f.battle.TryPlayCard(0, Target::OnHero()) ==
+        PlayResult::kInvalidTarget);  // It hits an enemy.
+  CHECK(f.hero.energy() == 3);
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 46);
+  CHECK(f.hero.hp() == 74);
+  CHECK(f.hero.energy() == 2);  // 3 - 2 + 1.
+}
+
+void TestHuntingNetCannotBeDodgedByFlyers() {
+  const auto& catalog = sts::sandbox::EnemyCatalog::Default();
+  const auto* net = sts::gallery::CardCatalog::Default().Find("hunting_net");
+  for (std::uint32_t seed = 1; seed < 40; ++seed) {
+    Cards cards;
+    for (int i = 0; i < 10; ++i) {
+      cards.push_back(MakeCard(sts::gallery::ToCardSpec(*net)));
+    }
+    Enemies enemies;
+    enemies.push_back(sts::combat::MakeEnemy(catalog.Find("bat")->spec, seed));
+    Fixture f(std::move(cards), std::move(enemies));
+    f.battle.Start();
+    CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+    CHECK(f.battle.enemies()[0]->hp() == 9);  // 15 - 6, never dodged.
+    CHECK(f.battle.enemies()[0]->stun() == 1);
+  }
+}
+
+void TestInvincibleSkipsPoisonAndBurnDamage() {
+  Hero hero("测试", 30, 3);
+  hero.AddPoison(2);
+  hero.AddBurn(2);
+  hero.EnableInvincible();
+  CHECK(hero.TickPoison() == 0);
+  CHECK(hero.TickBurn() == 0);
+  CHECK(hero.hp() == 30);
+  CHECK(hero.poison() == 1 && hero.burn() == 1);  // The stacks still tick.
+  const sts::combat::DamageResult result = hero.TakeDamage(10);
+  CHECK(result.invincible && hero.hp() == 30);
+  hero.OnTurnStart();
+  CHECK(!hero.invincible());
 }
 
 void TestConditionalCardDescription() {
@@ -2774,6 +2891,16 @@ int main() {
       {"shop needs a rest point and gold", TestShopNeedsARestPointAndGold},
       {"shop items work", TestShopItemsWork},
       {"strength potion lasts five turns", TestStrengthPotionLastsFiveTurns},
+      {"shop sells adrenaline and golden bell",
+       TestShopSellsAdrenalineAndGoldenBell},
+      {"golden bell ignores damage until the next turn",
+       TestGoldenBellIgnoresDamageUntilTheNextTurn},
+      {"blood feast hits, heals and gives energy",
+       TestBloodFeastHitsHealsAndGivesEnergy},
+      {"hunting net cannot be dodged by flyers",
+       TestHuntingNetCannotBeDodgedByFlyers},
+      {"invincible skips poison and burn damage",
+       TestInvincibleSkipsPoisonAndBurnDamage},
       {"enemy placement follows the level type",
        TestEnemyPlacementFollowsTheLevelType},
       {"log order", TestLogOrder},

@@ -58,6 +58,9 @@ struct CardEntry {
   bool exhaust = false;
   bool fire = false;
   bool ignores_flying_dodge = false;
+  // Energy gained when played, and invincibility until the next turn.
+  int energy_gain = 0;
+  bool invincible = false;
 };
 
 // Converts a catalog entry to the plain data the combat layer needs.

@@ -44,6 +44,9 @@ DamageResult AttackHero(Combatant& attacker, int damage, Hero& hero,
   if (result.armor_burned) {
     line += "；藤甲被火焰烧毁";
   }
+  if (result.invincible) {
+    line += "；无敌，伤害无效";
+  }
   line += "）";
   log.Add(line);
   return result;

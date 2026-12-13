@@ -27,11 +27,13 @@ const ShopRow kRows[] = {
     {run::ShopItem::kStrengthPotion, "下一场战斗的前 5 回合，所有伤害 +1"},
     {run::ShopItem::kMagicPotion, "牌组加入一张冰霜、火花或雷击（随机）"},
     {run::ShopItem::kRattanArmor, "牌组加入一张藤甲"},
+    {run::ShopItem::kAdrenaline, "牌组加入一张肾上腺素（回满能量）"},
+    {run::ShopItem::kGoldenBell, "牌组加入一张金钟罩（下一回合无敌）"},
 };
 
 constexpr float kRowX = 640.0f;
-constexpr float kFirstRowY = 465.0f;
-constexpr float kRowStep = 78.0f;
+constexpr float kFirstRowY = 505.0f;
+constexpr float kRowStep = 62.0f;
 
 }  // namespace
 
@@ -95,7 +97,7 @@ void ShopScene::Rebuild() {
                               " 金币";
     const run::ShopItem item = row.item;
     ui::AddSizedButton(
-        content_, label, cocos2d::Size(360.0f, 62.0f),
+        content_, label, cocos2d::Size(360.0f, 52.0f),
         cocos2d::Vec2(kRowX - 330.0f, y),
         [this, item]() {
           const std::shared_ptr<run::Run> current = CurrentRun();
@@ -115,7 +117,7 @@ void ShopScene::Rebuild() {
   if (!message_.empty()) {
     ui::AddLabel(content_, message_, ui::kBodyFontSize,
                  message_ok_ ? ui::TitleColor() : ui::WarningColor(),
-                 cocos2d::Vec2(center_x, 160.0f));
+                 cocos2d::Vec2(center_x, 135.0f));
   }
   ui::AddSizedButton(content_, "离开商店", cocos2d::Size(260.0f, 56.0f),
                      cocos2d::Vec2(center_x, 70.0f),

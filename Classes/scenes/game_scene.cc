@@ -93,6 +93,12 @@ std::string StatusText(const combat::Combatant& unit) {
     }
     text += "心流";
   }
+  if (unit.invincible()) {
+    if (!text.empty()) {
+      text += "    ";
+    }
+    text += "无敌";
+  }
   if (unit.dodge_next_attack()) {
     if (!text.empty()) {
       text += "    ";

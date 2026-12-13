@@ -29,6 +29,9 @@ class Hero final : public Combatant {
 
   void RefillEnergy() { energy_ = base_energy_; }
 
+  // Adds energy beyond the base amount (negative values count as 0).
+  void GainEnergy(int amount) { energy_ += amount > 0 ? amount : 0; }
+
   // Clears block and turn-only effects, marks the action phase, then refills
   // energy.
   void OnTurnStart() override;

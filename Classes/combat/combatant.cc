@@ -55,6 +55,11 @@ void Combatant::ResolveDamage(int amount, Combatant* attacker, bool fire,
     damage = std::max(0, damage - damage_reduction_);
     damage_reduction_ = 0;
   }
+  if (invincible_) {
+    // All damage is ignored; thorns below still answer the attacker.
+    damage = 0;
+    result->invincible = true;
+  }
   result->damage = damage;
 
   int available_block = block_;
@@ -211,7 +216,7 @@ int Combatant::TickPoison() {
   if (poison_ <= 0) {
     return 0;
   }
-  const int lost = std::min(2, hp_);
+  const int lost = invincible_ ? 0 : std::min(2, hp_);
   hp_ -= lost;
   --poison_;
   return lost;
@@ -221,7 +226,7 @@ int Combatant::TickBurn() {
   if (burn_ <= 0) {
     return 0;
   }
-  const int lost = std::min(1, hp_);
+  const int lost = invincible_ ? 0 : std::min(1, hp_);
   hp_ -= lost;
   --burn_;
   return lost;
@@ -324,6 +329,7 @@ void Combatant::ClearTurnEffects() {
   damage_reduction_ = 0;
   evasion_ = 0;
   weak_retaliation_ = 0;
+  invincible_ = false;
 }
 
 void Combatant::ClearNegativeStatuses() {

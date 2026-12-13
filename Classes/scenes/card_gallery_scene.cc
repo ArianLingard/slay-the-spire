@@ -18,9 +18,9 @@ namespace sts::scenes {
 
 namespace {
 
-constexpr std::size_t kColumns = 7;
-constexpr float kFirstColumnX = 159.0f;
-constexpr float kColumnStep = 130.0f;
+constexpr std::size_t kColumns = 8;
+constexpr float kFirstColumnX = 80.0f;
+constexpr float kColumnStep = 122.0f;
 constexpr float kFirstRowY = 480.0f;
 constexpr float kRowStep = 190.0f;
 

@@ -33,6 +33,8 @@ enum class ShopItem {
   kStrengthPotion,
   kMagicPotion,
   kRattanArmor,
+  kAdrenaline,
+  kGoldenBell,
 };
 
 // The price in gold and the Chinese name of `item`.
