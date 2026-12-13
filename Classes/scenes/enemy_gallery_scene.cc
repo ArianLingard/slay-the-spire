@@ -40,6 +40,9 @@ bool EnemyGalleryScene::Init() {
   }
   ui::AddBackground(this);
   ui::AddHeading(this, "敌人图册");
+  ui::AddSizedButton(this, "敌人卡组", cocos2d::Size(200.0f, 48.0f),
+                     cocos2d::Vec2(1130.0f, 665.0f),
+                     []() { GoTo(SceneId::kEnemyDecks); }, 24.0f);
   ui::AddLeftLabel(this, "点击左侧的敌人，查看基本信息", ui::kSmallFontSize,
                    ui::MutedTextColor(), cocos2d::Vec2(120.0f, 610.0f));
   ui::AddSizedButton(this, "返回主菜单", cocos2d::Size(240.0f, 56.0f),

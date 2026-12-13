@@ -38,6 +38,9 @@ class NodeEditorScene : public RebuildableScene {
   // Shows the list of catalog enemies. `replace_index` is the position of
   // the enemy to replace, or -1 to add a new one.
   void ShowEnemyPicker(int replace_index);
+  // Shows the preset enemy lineups; choosing one replaces every enemy of the
+  // level.
+  void ShowDeckPicker();
 
   int map_id_ = -1;
   int node_id_ = -1;

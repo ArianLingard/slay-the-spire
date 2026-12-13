@@ -6,9 +6,11 @@
 #include <cstddef>
 #include <new>
 #include <string>
+#include <vector>
 
 #include "cocos2d.h"
 #include "sandbox/enemy_catalog.h"
+#include "sandbox/enemy_deck.h"
 #include "scenes/scene_manager.h"
 #include "scenes/session.h"
 #include "ui/scene_widgets.h"
@@ -151,6 +153,9 @@ void NodeEditorScene::Rebuild() {
 void NodeEditorScene::BuildBattlePanel(sandbox::NodeDef* level) {
   ui::AddLeftLabel(content_, "敌人（来自敌人图册，最多 4 个）", 26.0f,
                    ui::TitleColor(), cocos2d::Vec2(kLabelX, kPanelTop));
+  ui::AddSizedButton(content_, "套用敌人卡组", cocos2d::Size(240.0f, 44.0f),
+                     cocos2d::Vec2(1040.0f, kPanelTop),
+                     [this]() { ShowDeckPicker(); }, 22.0f);
   for (std::size_t i = 0; i < level->enemy_ids.size(); ++i) {
     const float y = kPanelTop - 60.0f - kEnemyRowStepY * static_cast<float>(i);
     const int index = static_cast<int>(i);
@@ -275,6 +280,50 @@ void NodeEditorScene::ShowEnemyPicker(int replace_index) {
           RequestRebuild();  // Rebuilding also closes the picker.
         },
         26.0f);
+  }
+  ui::AddSizedButton(overlay, "取消", cocos2d::Size(200.0f, 52.0f),
+                     cocos2d::Vec2(640.0f, 120.0f),
+                     [this]() { RequestRebuild(); }, 24.0f);
+  addChild(overlay, 20);
+  picker_ = overlay;
+}
+
+void NodeEditorScene::ShowDeckPicker() {
+  if (picker_ != nullptr) {
+    return;
+  }
+  auto* overlay = cocos2d::LayerColor::create(cocos2d::Color4B(0, 0, 0, 215));
+  // Swallow every touch the buttons below the overlay would otherwise get.
+  auto* swallow = cocos2d::EventListenerTouchOneByOne::create();
+  swallow->setSwallowTouches(true);
+  swallow->onTouchBegan = [](cocos2d::Touch*, cocos2d::Event*) {
+    return true;
+  };
+  overlay->getEventDispatcher()->addEventListenerWithSceneGraphPriority(
+      swallow, overlay);
+
+  ui::AddLabel(overlay, "套用敌人卡组：整组替换当前敌人", 36.0f,
+               ui::TitleColor(), cocos2d::Vec2(640.0f, 600.0f));
+  const auto& decks = sandbox::EnemyDeckCatalog::Default().entries();
+  for (std::size_t i = 0; i < decks.size(); ++i) {
+    const std::vector<std::string> ids = decks[i].enemy_ids;
+    ui::AddSizedButton(
+        overlay,
+        decks[i].name + "  " + sandbox::DescribeEnemyDeck(decks[i]),
+        cocos2d::Size(760.0f, 62.0f),
+        cocos2d::Vec2(640.0f, 500.0f - 76.0f * static_cast<float>(i)),
+        [this, ids]() {
+          sandbox::NodeDef* edited = node();
+          if (edited != nullptr) {
+            edited->enemy_ids = ids;
+            if (edited->enemy_ids.size() > kMaxEnemies) {
+              edited->enemy_ids.resize(kMaxEnemies);
+            }
+            SaveMaps();
+          }
+          RequestRebuild();  // Rebuilding also closes the picker.
+        },
+        24.0f);
   }
   ui::AddSizedButton(overlay, "取消", cocos2d::Size(200.0f, 52.0f),
                      cocos2d::Vec2(640.0f, 120.0f),

@@ -33,6 +33,7 @@ set(GAME_SOURCE
     Classes/run/hero_roster.cc
     Classes/run/run.cc
     Classes/sandbox/enemy_catalog.cc
+    Classes/sandbox/enemy_deck.cc
     Classes/sandbox/map_def.cc
     Classes/sandbox/map_library.cc
     Classes/ui/card_view.cc
@@ -46,6 +47,7 @@ set(GAME_SOURCE
     Classes/scenes/card_gallery_scene.cc
     Classes/scenes/custom_deck_scene.cc
     Classes/scenes/deck_scene.cc
+    Classes/scenes/enemy_deck_scene.cc
     Classes/scenes/enemy_gallery_scene.cc
     Classes/scenes/map_editor_scene.cc
     Classes/scenes/map_layout.cc
