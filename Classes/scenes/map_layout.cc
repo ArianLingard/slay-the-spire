@@ -82,6 +82,18 @@ MapLayout LayoutMap(const sandbox::MapDef& map, const cocos2d::Size& node_size,
     }
     ++column;
   }
+  // Apply saved positions after the legacy ordering pass. Both scenes use
+  // the same row units even though their node sizes differ.
+  for (auto& placement : layout.placements) {
+    const auto* node = map.Find(placement.id);
+    if (node && node->layout_y >= 0) {
+      placement.center.y = row_pitch * node->layout_y / 100.0f;
+      layout.header_y = std::max(layout.header_y, placement.center.y +
+                                 (row_pitch + kHeaderHeight) / 2);
+    }
+  }
+  layout.size.height = layout.header_y + kHeaderHeight / 2;
+  layout.start_center.y = (layout.header_y - kHeaderHeight / 2) / 2;
   return layout;
 }
 

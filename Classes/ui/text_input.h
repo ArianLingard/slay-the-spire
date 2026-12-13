@@ -33,6 +33,7 @@ class TextInput : public cocos2d::Node, private cocos2d::TextFieldDelegate {
   TextInput& operator=(const TextInput&) = delete;
 
   const std::string& text() const;
+  bool editing() const { return editing_; }
 
  private:
   TextInput() = default;
