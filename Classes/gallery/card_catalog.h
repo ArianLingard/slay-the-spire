@@ -16,7 +16,7 @@ namespace sts::gallery {
 // full effect shown in the enlarged preview.
 struct CardEntry {
   std::string id;
-  combat::CardKind kind = combat::CardKind::kAttack;
+  combat::CardKind kind = combat::CardKind::kActive;
   std::string name;
   int cost = 1;
   std::string description;
@@ -55,12 +55,12 @@ struct CardEntry {
   bool refill_energy = false;
   bool refresh_hand = false;
   bool redraw_choice = false;
-  bool exhaust = false;
   bool fire = false;
   bool ignores_flying_dodge = false;
   // Energy gained when played, and invincibility until the next turn.
   int energy_gain = 0;
   bool invincible = false;
+  combat::CardScaling scaling = combat::CardScaling::kNone;
 };
 
 // Converts a catalog entry to the plain data the combat layer needs.

@@ -13,6 +13,7 @@
 #include "combat/battle.h"
 #include "gallery/card_catalog.h"
 #include "run/run.h"
+#include "scenes/level_map_scene.h"
 #include "scenes/scene_manager.h"
 #include "ui/card_view.h"
 #include "ui/hp_bar.h"
@@ -204,6 +205,13 @@ void GameScene::BuildHud() {
       []() { GoTo(SceneId::kMainMenu); });
   menu_button->setPosition(1170.0f, 685.0f);
   addChild(menu_button, 5);
+  ui::AddSizedButton(this, "地图 MAP", cocos2d::Size(180.0f, 44.0f),
+                     cocos2d::Vec2(1170.0f, 625.0f), [this]() {
+                       if (battle_->IsOver() || result_overlay_) return;
+                       if (auto* map = LevelMapScene::Create()) {
+                         cocos2d::Director::getInstance()->pushScene(map);
+                       }
+                     }, 22.0f);
 }
 
 void GameScene::RequestRefresh() {
@@ -241,7 +249,7 @@ void GameScene::Refresh() {
   }
   if (battle_->attack_locked() &&
       battle_->phase() == combat::BattlePhase::kPlayerTurn) {
-    hero_status += "\n无法使用攻击牌";
+    hero_status += "\n无法使用主动牌";
   }
   hero_status_label_->setString(hero_status);
   RefreshEnemies(selected);
@@ -360,7 +368,7 @@ void GameScene::RefreshHand() {
     const combat::Card& card = *hand[i];
     const bool selected = selected_index_.has_value() && *selected_index_ == i;
     const bool locked = battle_->attack_locked() &&
-                        card.kind() == combat::CardKind::kAttack;
+                        card.kind() == combat::CardKind::kActive;
     auto* view = ui::CardView::Create(
         card, battle_->hero().CanAfford(card.cost()) && !locked, selected,
         [this, i]() { OnCardClicked(i); });
@@ -402,6 +410,7 @@ void GameScene::ShowResultOverlay() {
   if (settlement == nullptr) {
     return;
   }
+  SaveProgress();
   const float center_x = ui::kDesignWidth / 2.0f;
   auto* overlay = cocos2d::LayerColor::create(cocos2d::Color4B(0, 0, 0, 190));
 
@@ -465,14 +474,17 @@ void GameScene::BuildRewards() {
     return;
   }
   const float center_x = ui::kDesignWidth / 2.0f;
-  ui::AddLabel(reward_layer_,
-               "选择一张加入牌组（最多一张，进入下一关前有效）", 22.0f,
-               ui::MutedTextColor(), cocos2d::Vec2(center_x, 440.0f));
   const gallery::CardCatalog& catalog = gallery::CardCatalog::Default();
   bool any_taken = false;
   for (const run::RewardCard& reward : rewards) {
     any_taken = any_taken || reward.taken;
   }
+  ui::AddLabel(reward_layer_, any_taken ? "已领取奖励" :
+               "点击预选，再确认加入牌组。直接进入下一关将放弃未确认的奖励。",
+               22.0f, ui::MutedTextColor(), cocos2d::Vec2(center_x, 440.0f));
+  const auto refresh = [this]() {
+    scheduleOnce([this](float) { BuildRewards(); }, 0.0f, kRewardKey);
+  };
   const float first_x =
       center_x - 170.0f * static_cast<float>(rewards.size() - 1) / 2.0f;
   for (std::size_t i = 0; i < rewards.size(); ++i) {
@@ -482,21 +494,32 @@ void GameScene::BuildRewards() {
     }
     const float x = first_x + 170.0f * static_cast<float>(i);
     const bool taken = rewards[i].taken;
+    const bool pending = !any_taken && pending_reward_ == static_cast<int>(i);
     auto* view = ui::CardView::Create(
         entry->name, entry->cost, entry->kind, entry->description,
-        !any_taken, false, [this, i]() {
-          if (run_->TakeRewardCard(i)) {
-            // The click comes from the card being replaced; rebuild later.
-            scheduleOnce([this](float) { BuildRewards(); }, 0.0f,
-                         kRewardKey);
-          }
+        !any_taken, pending, [this, i, any_taken, refresh]() {
+          if (any_taken) return;
+          pending_reward_ = static_cast<int>(i);
+          refresh();
         });
+    if (pending) {
+      ui::AddSizedButton(reward_layer_, "确认加入", cocos2d::Size(180, 50),
+                         cocos2d::Vec2(1010, 320), [this, i, refresh]() {
+                           if (pending_reward_ == static_cast<int>(i) &&
+                               run_->TakeRewardCard(i)) {
+                             SaveProgress();
+                             pending_reward_ = -1;
+                             refresh();
+                           }
+                         }, 24);
+    }
     if (view != nullptr) {
       view->setPosition(x, 320.0f);
       reward_layer_->addChild(view);
     }
     ui::AddLabel(reward_layer_,
-                 taken ? "已加入牌组" : (any_taken ? "未选" : "点击加入"),
+                 taken ? "已加入牌组" : any_taken ? "未选" :
+                         pending ? "待确认" : "点击预选",
                  ui::kSmallFontSize,
                  any_taken ? ui::MutedTextColor() : ui::TextColor(),
                  cocos2d::Vec2(x, 212.0f));

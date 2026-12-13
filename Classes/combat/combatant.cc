@@ -70,8 +70,7 @@ void Combatant::ResolveDamage(int amount, Combatant* attacker, bool fire,
   result->blocked = std::min(available_block, damage);
   block_ = std::max(0, block_ - result->blocked);
   damage -= result->blocked;
-  result->hp_lost = std::min(hp_, damage);
-  hp_ -= result->hp_lost;
+  result->hp_lost = LoseHp(damage);
 
   if (attacker == nullptr || !attacker->IsAlive()) {
     return;
@@ -212,12 +211,18 @@ bool Combatant::ResolveFlow(int cards_played_this_turn) {
   return true;
 }
 
+int Combatant::LoseHp(int amount) {
+  const int lost = invincible_ ? 0 : std::min(amount, hp_);
+  hp_ -= lost;
+  total_hp_lost_ += lost;
+  return lost;
+}
+
 int Combatant::TickPoison() {
   if (poison_ <= 0) {
     return 0;
   }
-  const int lost = invincible_ ? 0 : std::min(2, hp_);
-  hp_ -= lost;
+  const int lost = LoseHp(2);
   --poison_;
   return lost;
 }
@@ -226,8 +231,7 @@ int Combatant::TickBurn() {
   if (burn_ <= 0) {
     return 0;
   }
-  const int lost = invincible_ ? 0 : std::min(1, hp_);
-  hp_ -= lost;
+  const int lost = LoseHp(1);
   --burn_;
   return lost;
 }

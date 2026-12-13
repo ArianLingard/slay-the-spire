@@ -15,10 +15,9 @@ namespace sts::scenes {
 //   battle kinds - a list of enemies from the enemy gallery, which can be
 //                  added, replaced and deleted;
 //   chest        - a chest template;
-//   shop         - nothing;
+//   shop         - the items sold at this node;
 //   event        - a description (typed).
-// Every change is saved at once. The non-battle kinds are placeholders: a run
-// passes through them.
+// Every change is saved at once.
 class NodeEditorScene : public RebuildableScene {
  public:
   // Returns an autoreleased scene, or nullptr when the level being edited
@@ -34,6 +33,7 @@ class NodeEditorScene : public RebuildableScene {
   sandbox::NodeDef* node();  // nullptr if it was deleted.
   void BuildBattlePanel(sandbox::NodeDef* node);
   void BuildChestPanel(sandbox::NodeDef* node);
+  void BuildShopPanel(const sandbox::NodeDef& level);
   void BuildEventPanel(sandbox::NodeDef* node);
   // Shows the list of catalog enemies. `replace_index` is the position of
   // the enemy to replace, or -1 to add a new one.

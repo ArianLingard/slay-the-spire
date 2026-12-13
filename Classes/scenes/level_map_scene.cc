@@ -113,15 +113,19 @@ bool LevelMapScene::Init() {
   }
 
   const bool choosing = run->state() == run::RunState::kChoosingLevel;
+  const bool preview = run->state() == run::RunState::kInBattle;
   for (const NodePlacement& placement : layout.placements) {
     const sandbox::NodeDef* node = map.Find(placement.id);
     if (node == nullptr) {
       continue;
     }
     const int id = node->id;
+    const bool here = preview && id == run->current_level();
     const bool cleared = Contains(run->cleared_levels(), id);
     const bool available =
         choosing && Contains(run->available_levels(), id);
+    const bool marked = available && (id == run->resume_level() ||
+        (run->resume_level() < 0 && run->available_levels().size() == 1));
     auto* button = ui::AddSizedButton(
         canvas, ui::Shorten(node->title, 8), node_size, placement.center,
         [id]() {
@@ -129,6 +133,7 @@ bool LevelMapScene::Init() {
           if (current == nullptr) {
             return;
           }
+          SaveProgress(id);
           if (current->EnterLevel(id) != nullptr) {
             GoTo(SceneId::kGame);
           } else if (current->EnterShop(id)) {
@@ -145,13 +150,35 @@ bool LevelMapScene::Init() {
     // Only the level's name and kind; the enemies stay a surprise.
     ui::AddLabel(canvas,
                  std::string(sandbox::LevelTypeName(node->type)) +
-                     (cleared ? "（已通过）" : ""),
-                 18.0f, available ? ui::TextColor() : ui::MutedTextColor(),
+                     (here ? "（当前战斗）" : marked ? "（当前关卡）" :
+                      cleared ? "（已通过）" : available && run->resume_level() < 0
+                          ? "（可进入）" : ""),
+                 18.0f, (here || marked) ? ui::TitleColor() :
+                     (available ? ui::TextColor() : ui::MutedTextColor()),
                  placement.center - cocos2d::Vec2(0.0f, 44.0f));
   }
 
+  if (preview) {
+    const auto* level = map.Find(run->current_level());
+    if (level != nullptr) {
+      ui::AddLabel(this, "当前战斗：" + ui::Shorten(level->title, 16),
+                   ui::kBodyFontSize, ui::TitleColor(),
+                   cocos2d::Vec2(center_x, 125.0f));
+    }
+    ui::AddSizedButton(this, "返回对局", cocos2d::Size(240, 52),
+                       cocos2d::Vec2(center_x, 60), []() {
+                         cocos2d::Director::getInstance()->popScene();
+                       }, 24);
+    return true;
+  }
   if (choosing) {
-    ui::AddLabel(this, "请选择一个可进入的关卡", ui::kBodyFontSize,
+    const auto* pending = map.Find(run->resume_level());
+    const auto* next = map.Find(run->available_levels().front());
+    const std::string hint = pending
+        ? "当前关卡：第 " + std::to_string(pending->layer) + " 层 · " +
+              ui::Shorten(pending->title, 16)
+        : "第 " + std::to_string(next->layer) + " 层 · 请选择可进入的关卡";
+    ui::AddLabel(this, hint, ui::kBodyFontSize,
                  ui::TitleColor(), cocos2d::Vec2(center_x, 125.0f));
   } else if (run->state() == run::RunState::kWon) {
     ui::AddLabel(this, "通关！", ui::kHeadingFontSize, ui::TitleColor(),
@@ -164,9 +191,14 @@ bool LevelMapScene::Init() {
                        },
                        24.0f);
   }
-  ui::AddSizedButton(this, "返回地图选择", cocos2d::Size(240.0f, 52.0f),
+  // Only entering a battle updates current_level; shops alone do not count.
+  const bool after_battle = Contains(run->cleared_levels(), run->current_level());
+  ui::AddSizedButton(this, after_battle ? "返回主菜单" : "返回地图选择",
+                     cocos2d::Size(240.0f, 52.0f),
                      cocos2d::Vec2(center_x, 60.0f),
-                     []() { GoTo(SceneId::kMapSelect); }, 24.0f);
+                     [after_battle]() {
+                       GoTo(after_battle ? SceneId::kMainMenu : SceneId::kMapSelect);
+                     }, 24.0f);
   return true;
 }
 

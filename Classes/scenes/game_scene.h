@@ -78,6 +78,7 @@ class GameScene : public cocos2d::Scene {
   ui::MenuButton* end_turn_button_ = nullptr;
   cocos2d::Node* result_overlay_ = nullptr;
   cocos2d::Node* reward_layer_ = nullptr;  // Child of the overlay.
+  int pending_reward_ = -1;  // Preview only; Run changes on confirmation.
 
   // The hand card that is selected but not yet played.
   std::optional<std::size_t> selected_index_;
