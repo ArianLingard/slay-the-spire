@@ -350,7 +350,7 @@ void MapEditorScene::Rebuild() {
       if (reverse && exists) {
         color = cocos2d::Color4F(1.0f, 0.55f, 0.12f, 1.0f);
       } else {
-        color = cocos2d::Color4F(!reverse && !exists && target->layer > source->layer
+        color = cocos2d::Color4F(!reverse && !exists && target->layer == source->layer + 1
                                      ? ui::HpGoodColor() : ui::WarningColor());
       }
       end = to->center - side;
@@ -551,6 +551,9 @@ void MapEditorScene::Connect(int from, int to) {
       break;
     case sandbox::EdgeResult::kDuplicate:
       SetStatus("这条连接已经存在", true);
+      break;
+    case sandbox::EdgeResult::kSkippedLayer:
+      SetStatus("不能跳层，只能连接到下一层的关卡", true);
       break;
   }
   RequestRebuild();
