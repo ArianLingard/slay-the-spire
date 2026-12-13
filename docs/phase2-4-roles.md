@@ -2,7 +2,7 @@
 
 > 分支：`roles-part`
 >
-> 状态：2.4 功能已实现并提交；2.6 补齐了力量、敏捷、虚弱、脆弱、再生、荆棘与全体攻击。本机已用 MSVC 实际编译并运行测试，620 项检查通过。
+> 状态：2.4 功能已实现并提交；2.6 补齐了力量、敏捷、虚弱、脆弱、再生、荆棘与全体攻击。本机已用 MSVC 实际编译并运行测试，634 项检查通过。
 >
 > 读者：项目维护者、策划与程序，不是玩家向说明。
 >
@@ -273,7 +273,7 @@ HeroForSlot(slot)
 
 ## 测试与验证
 
-`tests/combat_test.cc` 在 2.4 新增 19 个用例，当时测试总数达到 65 个；2.6 又新增 13 个，当前运行结果为 620 项检查、0 失败。2.4 用例覆盖：
+`tests/combat_test.cc` 在 2.4 新增 19 个用例，当时测试总数达到 65 个；2.6 又新增 13 个，当前运行结果为 634 项检查、0 失败。2.4 用例覆盖：
 
 - 五名英雄的模板、生命、能量与 `deck_id`。
 - 预设卡组与英雄一一对应，五套卡组均为 10 张。
@@ -291,7 +291,7 @@ HeroForSlot(slot)
 已完成的验证：
 
 - `git diff --check` 无空白错误。
-- 使用 MSVC（Visual Studio 18 Community）通过 `build-tests/build_msvc.bat` 实际编译 `tests/combat_test.cc`，`combat_test.exe` 运行结果为 620 项检查、0 失败（2.6 时点）。
+- 使用 MSVC（Visual Studio 18 Community）通过 `build-tests/build_msvc.bat` 实际编译 `tests/combat_test.cc`，`combat_test.exe` 运行结果为 634 项检查、0 失败。
 - 测试覆盖伤害与护盾管线的结算顺序、减伤与闪避、荆棘反伤与反伤致死、再生与虚弱/脆弱的减层时机、弱化反击、劈砍的全体攻击，以及图鉴新增字段的传递。
 
 尚未完成的验证：
@@ -330,7 +330,7 @@ HeroForSlot(slot)
 
 建议的下一步：
 
-1. 在 Linux 环境补跑 `scripts/run_tests.sh`（Windows 侧已用 MSVC 编译，620 项检查通过）。
+1. 在 Linux 环境补跑 `scripts/run_tests.sh`（Windows 侧已用 MSVC 编译，634 项检查通过）。
 2. 实现休息点、宝箱、特殊事件的结算，补齐地图上的非战斗节点。
 3. 将自定义卡组接入 `Run`，让沙盒中的卡组配置可以真正用于一局游戏。
 4. 给敌人增加施加状态的能力，验证易伤/中毒在敌方侧的表现。

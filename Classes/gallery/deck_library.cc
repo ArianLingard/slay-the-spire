@@ -126,6 +126,17 @@ bool DeckLibrary::AddDeck(std::string name, std::vector<std::string> card_ids) {
   return true;
 }
 
+bool DeckLibrary::RemoveDeck(int id) {
+  const auto it = std::find_if(
+      custom_decks_.begin(), custom_decks_.end(),
+      [id](const DeckEntry& deck) { return deck.id == id; });
+  if (it == custom_decks_.end()) {
+    return false;
+  }
+  custom_decks_.erase(it);
+  return true;
+}
+
 std::string DeckLibrary::Serialize() const {
   std::string out = std::string(kHeader) + "\n";
   for (const DeckEntry& deck : custom_decks_) {

@@ -1,6 +1,6 @@
 # 第二阶段 2.5 代码说明：横向英雄选择与自定义英雄
 
-> 状态：功能已实现。本机已用 MSVC 实际编译并运行测试，当前 620 项检查、0 失败。
+> 状态：功能已实现。本机已用 MSVC 实际编译并运行测试，当前 634 项检查、0 失败。
 
 2.5 把「选择英雄」从五个固定按钮改成横向滚动的英雄卡片列表，并允许玩家在游戏内创建英雄：自定义名称、定位、最大生命、初始能量，再从预设卡组和自定义卡组中任选一套。选完英雄后进入选择地图。
 
@@ -40,8 +40,9 @@
 - 定位 / 能力：单行输入框，最多 24 个字符，留空时使用「自定义英雄」。
 - 最大生命：20–200，按 10 递增；初始值 80。
 - 初始能量：1–5，按 1 递增；初始值 3。
-- 初始卡组：纵向滚动列表，内容为 `PresetDecks()` 加 `Decks().custom_decks()`；每行显示名称、张数、说明，点击切换选中项，选中行使用高亮底色并显示「已选择」。
-- 选择变化时不重建场景，因此输入框内容、滚动位置和加减结果都不会丢失。
+- 初始卡组：纵向滚动列表，内容为 `PresetDecks()` 加 `Decks().custom_decks()`；每行显示名称、张数、说明，点击切换选中项，选中行使用高亮底色并显示「已选择」。自定义卡组行右侧有「删除」按钮：第一次点击变为「确认删除？」，第二次点击才真正删除；预设卡组没有删除按钮。
+- 删除会调用 `DeckLibrary::RemoveDeck(id)` 并立即 `SaveDecks()` 写回 `deck_library.txt`；如果删的是当前选中项，自动回退到第一套预设卡组，其余行的选中下标相应前移。
+- 选择变化只刷新行底色与「已选择」标记；删除后只重建卡组列表，不重建整个场景，因此输入框内容、生命/能量加减结果和页面状态都不会丢失。
 - 点击「下一步：选择地图」时校验名称与卡组，构造 `HeroTemplate`：
 
 ```cpp
@@ -85,7 +86,9 @@ CharacterSelectScene / CustomHeroScene
 | 会话 | `Classes/scenes/session.h/.cc` | 保存完整 `SelectedHero`，槽位接口同步更新 |
 | 场景管理 | `Classes/scenes/scene_manager.h/.cc` | `kCustomHero`、`CustomHeroScene`、模板版 `StartNewRun` |
 | 选英雄 | `Classes/scenes/character_select_scene.h/.cc` | 横向卡片、卡组构成、虚线加号模块 |
-| 自定义英雄 | `Classes/scenes/custom_hero_scene.h/.cc` | 名称、定位、生命、能量、卡组选择 |
+| 自定义英雄 | `Classes/scenes/custom_hero_scene.h/.cc` | 名称、定位、生命、能量、卡组选择；自定义卡组删除 |
+| 卡组库 | `Classes/gallery/deck_library.h/.cc` | `RemoveDeck(id)`，删除后 id 不回收 |
+| 按钮 | `Classes/ui/menu_button.h/.cc` | `SetText`，用于「删除 / 确认删除？」切换 |
 | 选择地图 | `Classes/scenes/map_select_scene.cc` | 使用 `SelectedHero()` 开局 |
 | 重新开始 | `Classes/scenes/game_scene.cc`、`level_map_scene.cc` | 使用 `hero_template()` 重开，自定义英雄不丢失 |
 | 构建 | `CMakeLists.txt` | 加入两个新源文件 |
@@ -96,13 +99,15 @@ CharacterSelectScene / CustomHeroScene
 - 新增用例：
   - `DeckRecipeForHero` 使用自定义 `card_ids`、未知 id 回退到战士卡组、空列表使用预设卡组。
   - `Run(seed, HeroTemplate, map)` 使用自定义名称、120 生命、4 能量与 3 张卡组，槽位为 -1；预设英雄仍保留槽位。
+  - `DeckLibrary::RemoveDeck` 删除指定自定义卡组、拒绝重复删除，并在保存/读取后保留剩余 id 与下一个 id。
 - 验证：
   - 使用 MSVC（Visual Studio 18 Community）通过 `build-tests/build_msvc.bat` 实际编译 `tests/combat_test.cc`。
-  - `combat_test.exe` 运行结果：620 项检查、0 失败（含 2.5 的自定义英雄用例）。
+  - `combat_test.exe` 运行结果：634 项检查、0 失败（含 2.5 的自定义英雄与卡组删除用例）。
   - `git diff --check` 无空白错误。
 
 ## 已知边界
 
 - 自定义英雄只保存在当前进程的 session 中，退出游戏后不保留；卡组本身仍由卡组图鉴持久化。
 - 英雄没有头像、初始遗物与解锁条件。
+- 自定义卡组删除后立即写盘，没有撤销；预设卡组不可删除。
 - 自定义卡组列表在进入页面时读取一次；页面打开期间在别处新增的卡组不会实时出现。

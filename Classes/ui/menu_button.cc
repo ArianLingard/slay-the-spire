@@ -106,6 +106,12 @@ void MenuButton::SetEnabled(bool enabled) {
   Redraw();
 }
 
+void MenuButton::SetText(const std::string& text) {
+  if (label_ != nullptr) {
+    label_->setString(text);
+  }
+}
+
 void MenuButton::SetState(State state) {
   if (state_ == state) {
     return;

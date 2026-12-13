@@ -954,6 +954,31 @@ void TestDeckRecipes() {
   CHECK(CountName(DeckRecipeForSlot(4), "疾走") == 1);
 }
 
+void TestDeckLibraryRemovesCustomDecks() {
+  sts::gallery::DeckLibrary library;
+  CHECK(library.AddDeck("甲", {"strike"}));
+  CHECK(library.AddDeck("乙", {"defend", "defend"}));
+  CHECK(library.custom_decks().size() == 2);
+  const int first_id = library.custom_decks()[0].id;
+  const int second_id = library.custom_decks()[1].id;
+
+  CHECK(library.RemoveDeck(first_id));
+  CHECK(library.custom_decks().size() == 1);
+  CHECK(library.custom_decks()[0].name == "乙");
+  CHECK(library.custom_decks()[0].id == second_id);
+  CHECK(!library.RemoveDeck(first_id));
+
+  // Remaining ids survive a save/load round trip, and new decks continue
+  // after the largest id instead of reusing the deleted one.
+  sts::gallery::DeckLibrary parsed;
+  CHECK(sts::gallery::DeckLibrary::Parse(library.Serialize(), &parsed));
+  CHECK(parsed.custom_decks().size() == 1);
+  CHECK(parsed.custom_decks()[0].name == "乙");
+  CHECK(parsed.custom_decks()[0].id == second_id);
+  CHECK(parsed.AddDeck("丙", {"strike"}));
+  CHECK(parsed.custom_decks().back().id == second_id + 1);
+}
+
 void TestCardCatalogCarriesNumbers() {
   const auto* entry = sts::gallery::CardCatalog::Default().Find("heavy_blade");
   CHECK(entry != nullptr);
@@ -1802,6 +1827,8 @@ int main() {
       {"hero roster", TestHeroRoster},
       {"preset decks match heroes", TestPresetDecksMatchHeroes},
       {"deck recipes", TestDeckRecipes},
+      {"deck library removes custom decks",
+       TestDeckLibraryRemovesCustomDecks},
       {"card catalog carries numbers", TestCardCatalogCarriesNumbers},
       {"make card chooses the right class", TestMakeCardChoosesTheRightClass},
       {"run builds the selected hero", TestRunBuildsTheSelectedHero},

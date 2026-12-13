@@ -40,6 +40,10 @@ constexpr float kRowWidth = 1000.0f;
 constexpr float kRowHeight = 64.0f;
 constexpr float kRowStep = 76.0f;
 constexpr float kTopGap = 12.0f;
+// Leave room for the delete button of custom decks on the right of a row.
+constexpr float kRowTextRight = 850.0f;
+constexpr float kDeleteButtonWidth = 120.0f;
+constexpr float kDeleteButtonHeight = 34.0f;
 
 std::string Trim(const std::string& text) {
   const std::size_t begin = text.find_first_not_of(" \t\r\n");
@@ -130,31 +134,15 @@ bool CustomHeroScene::Init() {
     deck_hint->setAnchorPoint(cocos2d::Vec2(1.0f, 0.5f));
   }
 
-  decks_.clear();
-  for (const gallery::DeckEntry& deck : gallery::PresetDecks()) {
-    decks_.push_back(deck);
-  }
-  for (const gallery::DeckEntry& deck : Decks().custom_decks()) {
-    decks_.push_back(deck);
-  }
   selected_deck_ = 0;
-
-  const float content_height =
-      kTopGap * 2.0f + kRowHeight +
-      (decks_.empty() ? 0.0f
-                      : (static_cast<float>(decks_.size()) - 1.0f) * kRowStep);
-  ui::ScrollArea* area =
+  pending_delete_row_ = -1;
+  deck_area_ =
       ui::ScrollArea::Create(cocos2d::Size(kScrollWidth, kScrollHeight));
-  if (area != nullptr) {
-    area->setPosition(kScrollX, kScrollY);
-    addChild(area);
-    area->SetContentHeight(content_height);
-    for (std::size_t i = 0; i < decks_.size(); ++i) {
-      const float y = content_height - kTopGap - kRowHeight / 2.0f -
-                      static_cast<float>(i) * kRowStep;
-      AddDeckRow(area->content(), i, y);
-    }
+  if (deck_area_ != nullptr) {
+    deck_area_->setPosition(kScrollX, kScrollY);
+    addChild(deck_area_);
   }
+  RebuildDeckRows();
 
   summary_ = ui::AddLeftLabel(this, " ", 22.0f, ui::TextColor(),
                               cocos2d::Vec2(120.0f, 128.0f));
@@ -167,6 +155,43 @@ bool CustomHeroScene::Init() {
   RefreshDeckRows();
   UpdateSummary();
   return true;
+}
+
+void CustomHeroScene::RebuildDeckRows() {
+  decks_.clear();
+  deck_is_custom_.clear();
+  for (const gallery::DeckEntry& deck : gallery::PresetDecks()) {
+    decks_.push_back(deck);
+    deck_is_custom_.push_back(false);
+  }
+  for (const gallery::DeckEntry& deck : Decks().custom_decks()) {
+    decks_.push_back(deck);
+    deck_is_custom_.push_back(true);
+  }
+  if (selected_deck_ < 0 ||
+      selected_deck_ >= static_cast<int>(decks_.size())) {
+    selected_deck_ = 0;
+  }
+
+  deck_backgrounds_.clear();
+  deck_marks_.clear();
+  delete_buttons_.clear();
+  if (deck_area_ == nullptr) {
+    return;
+  }
+  deck_area_->content()->removeAllChildren();
+
+  const float content_height =
+      kTopGap * 2.0f + kRowHeight +
+      (decks_.empty() ? 0.0f
+                      : (static_cast<float>(decks_.size()) - 1.0f) * kRowStep);
+  deck_area_->SetContentHeight(content_height);
+  for (std::size_t i = 0; i < decks_.size(); ++i) {
+    const float y = content_height - kTopGap - kRowHeight / 2.0f -
+                    static_cast<float>(i) * kRowStep;
+    AddDeckRow(deck_area_->content(), i, y);
+  }
+  RefreshDeckRows();
 }
 
 void CustomHeroScene::AddDeckRow(cocos2d::Node* content, std::size_t index,
@@ -193,7 +218,7 @@ void CustomHeroScene::AddDeckRow(cocos2d::Node* content, std::size_t index,
       ui::AddLabel(row,
                    "共 " + std::to_string(deck.card_ids.size()) + " 张", 20.0f,
                    ui::MutedTextColor(),
-                   cocos2d::Vec2(kRowWidth - 18.0f, 42.0f));
+                   cocos2d::Vec2(kRowTextRight, 42.0f));
   if (count != nullptr) {
     count->setAnchorPoint(cocos2d::Vec2(1.0f, 0.5f));
   }
@@ -201,18 +226,55 @@ void CustomHeroScene::AddDeckRow(cocos2d::Node* content, std::size_t index,
                    ui::MutedTextColor(), cocos2d::Vec2(18.0f, 18.0f));
   cocos2d::Label* mark =
       ui::AddLabel(row, "已选择", 18.0f, ui::EnergyColor(),
-                   cocos2d::Vec2(kRowWidth - 18.0f, 18.0f));
+                   cocos2d::Vec2(kRowTextRight, 18.0f));
   if (mark != nullptr) {
     mark->setAnchorPoint(cocos2d::Vec2(1.0f, 0.5f));
     mark->setVisible(false);
   }
   deck_marks_.push_back(mark);
 
-  auto contains = [row](const cocos2d::Vec2& world_point) {
+  const bool custom =
+      index < deck_is_custom_.size() && deck_is_custom_[index];
+  if (custom) {
+    const std::string deck_name = deck.name;
+    ui::MenuButton* remove = ui::AddSizedButton(
+        row,
+        pending_delete_row_ == static_cast<int>(index) ? "确认删除？" : "删除",
+        cocos2d::Size(kDeleteButtonWidth, kDeleteButtonHeight),
+        cocos2d::Vec2(kRowWidth - 18.0f - kDeleteButtonWidth / 2.0f, 32.0f),
+        [this, index, deck_name]() {
+          if (pending_delete_row_ == static_cast<int>(index)) {
+            DeleteDeck(static_cast<int>(index));
+          } else {
+            pending_delete_row_ = static_cast<int>(index);
+            RefreshDeleteButtons();
+            SetMessage("再次点击「确认删除？」按钮删除卡组「" + deck_name + "」",
+                       true);
+          }
+        },
+        18.0f);
+    delete_buttons_.push_back(remove);
+  } else {
+    delete_buttons_.push_back(nullptr);
+  }
+
+  auto contains = [row, custom](const cocos2d::Vec2& world_point) {
     const cocos2d::Vec2 local = row->convertToNodeSpace(world_point);
     const cocos2d::Rect bounds(0.0f, 0.0f, kRowWidth, kRowHeight);
-    return row->isVisible() && bounds.containsPoint(local) &&
-           !ui::ScrollArea::IsClippedOut(row, world_point);
+    if (!row->isVisible() || !bounds.containsPoint(local) ||
+        ui::ScrollArea::IsClippedOut(row, world_point)) {
+      return false;
+    }
+    if (custom) {
+      const cocos2d::Rect remove_bounds(
+          kRowWidth - 18.0f - kDeleteButtonWidth,
+          (kRowHeight - kDeleteButtonHeight) / 2.0f, kDeleteButtonWidth,
+          kDeleteButtonHeight);
+      if (remove_bounds.containsPoint(local)) {
+        return false;
+      }
+    }
+    return true;
   };
   auto* touch = cocos2d::EventListenerTouchOneByOne::create();
   touch->setSwallowTouches(true);
@@ -222,17 +284,53 @@ void CustomHeroScene::AddDeckRow(cocos2d::Node* content, std::size_t index,
   touch->onTouchEnded = [this, index, contains](cocos2d::Touch* t,
                                               cocos2d::Event*) {
     if (contains(t->getLocation())) {
+      pending_delete_row_ = -1;
+      RefreshDeleteButtons();
       selected_deck_ = static_cast<int>(index);
       RefreshDeckRows();
       UpdateSummary();
-      if (error_ != nullptr) {
-        error_->setString("");
-      }
+      SetMessage("", false);
     }
   };
   cocos2d::Director::getInstance()
       ->getEventDispatcher()
       ->addEventListenerWithSceneGraphPriority(touch, row);
+}
+
+void CustomHeroScene::DeleteDeck(int index) {
+  if (index < 0 || index >= static_cast<int>(decks_.size()) ||
+      index >= static_cast<int>(deck_is_custom_.size()) ||
+      !deck_is_custom_[index]) {
+    return;
+  }
+  const std::string name = decks_[index].name;
+  const int id = decks_[index].id;
+  if (!Decks().RemoveDeck(id)) {
+    pending_delete_row_ = -1;
+    RefreshDeleteButtons();
+    SetMessage("删除失败：这个卡组已经不存在", true);
+    return;
+  }
+  SaveDecks();
+
+  if (selected_deck_ == index) {
+    selected_deck_ = 0;
+  } else if (selected_deck_ > index) {
+    --selected_deck_;
+  }
+  pending_delete_row_ = -1;
+  RebuildDeckRows();
+  UpdateSummary();
+  SetMessage("已删除卡组「" + name + "」", false);
+}
+
+void CustomHeroScene::RefreshDeleteButtons() {
+  for (std::size_t i = 0; i < delete_buttons_.size(); ++i) {
+    if (delete_buttons_[i] != nullptr) {
+      delete_buttons_[i]->SetText(
+          pending_delete_row_ == static_cast<int>(i) ? "确认删除？" : "删除");
+    }
+  }
 }
 
 void CustomHeroScene::RefreshDeckRows() {
@@ -271,6 +369,14 @@ void CustomHeroScene::UpdateSummary() {
                       std::to_string(deck.card_ids.size()) + " 张）");
 }
 
+void CustomHeroScene::SetMessage(const std::string& text, bool warning) {
+  if (error_ == nullptr) {
+    return;
+  }
+  error_->setTextColor(warning ? ui::WarningColor() : ui::MutedTextColor());
+  error_->setString(text);
+}
+
 void CustomHeroScene::ChangeHp(int delta) {
   hp_ = std::clamp(hp_ + delta, kMinHp, kMaxHp);
   if (hp_value_ != nullptr) {
@@ -286,19 +392,19 @@ void CustomHeroScene::ChangeEnergy(int delta) {
 }
 
 void CustomHeroScene::Confirm() {
+  if (pending_delete_row_ >= 0) {
+    pending_delete_row_ = -1;
+    RefreshDeleteButtons();
+  }
   const std::string name =
       name_input_ != nullptr ? Trim(name_input_->text()) : "";
   if (name.empty()) {
-    if (error_ != nullptr) {
-      error_->setString("请先填写英雄名称");
-    }
+    SetMessage("请先填写英雄名称", true);
     return;
   }
   if (selected_deck_ < 0 ||
       selected_deck_ >= static_cast<int>(decks_.size())) {
-    if (error_ != nullptr) {
-      error_->setString("请选择一个初始卡组");
-    }
+    SetMessage("请选择一个初始卡组", true);
     return;
   }
 

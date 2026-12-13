@@ -36,6 +36,10 @@ class DeckLibrary {
   // name is empty or the deck has no cards.
   bool AddDeck(std::string name, std::vector<std::string> card_ids);
 
+  // Removes the custom deck with `id`. Returns false when no such deck
+  // exists. Ids are not reused, so other decks keep their ids.
+  bool RemoveDeck(int id);
+
   std::string Serialize() const;
   // Replaces `*out` with the decks in `text`. Returns false, leaving `*out`
   // untouched, when the text is not a valid library.
