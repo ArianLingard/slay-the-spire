@@ -88,9 +88,10 @@ void ShopScene::Rebuild() {
                ui::kSmallFontSize, ui::MutedTextColor(),
                cocos2d::Vec2(center_x, 555.0f));
 
-  for (std::size_t i = 0; i < sizeof(kRows) / sizeof(kRows[0]); ++i) {
-    const ShopRow& row = kRows[i];
-    const float y = kFirstRowY - kRowStep * static_cast<float>(i);
+  int shown = 0;
+  for (const ShopRow& row : kRows) {
+    if (!run->ShopOffers(row.item)) continue;
+    const float y = kFirstRowY - kRowStep * shown++;
     const std::string label = std::string(run::ShopItemName(row.item)) +
                               "    " +
                               std::to_string(run::ShopPrice(row.item)) +
@@ -114,6 +115,10 @@ void ShopScene::Rebuild() {
                      ui::TextColor(), cocos2d::Vec2(kRowX - 120.0f, y));
   }
 
+  if (shown == 0) {
+    ui::AddLabel(content_, "本店暂无商品", ui::kBodyFontSize,
+                 ui::MutedTextColor(), cocos2d::Vec2(center_x, 360.0f));
+  }
   if (!message_.empty()) {
     ui::AddLabel(content_, message_, ui::kBodyFontSize,
                  message_ok_ ? ui::TitleColor() : ui::WarningColor(),

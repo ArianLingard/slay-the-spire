@@ -304,10 +304,21 @@ bool Run::EnterShop(int id) {
   return true;
 }
 
+bool Run::ShopOffers(ShopItem item) const {
+  const auto* shop = map_.Find(shop_level_);
+  const auto index = static_cast<std::size_t>(item);
+  return shop && shop->type == sandbox::LevelType::kShop &&
+         index < shop->shop_stock.size() && shop->shop_stock[index];
+}
+
 PurchaseResult Run::Buy(ShopItem item) {
   PurchaseResult result;
   if (shop_level_ < 0) {
     result.message = "只有在商店才能购买";
+    return result;
+  }
+  if (!ShopOffers(item)) {
+    result.message = "本店未上架该商品";
     return result;
   }
   const int price = ShopPrice(item);
