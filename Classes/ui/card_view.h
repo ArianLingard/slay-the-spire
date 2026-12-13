@@ -5,6 +5,7 @@
 #define STS_UI_CARD_VIEW_H_
 
 #include <functional>
+#include <string>
 
 #include "cocos2d.h"
 #include "combat/card.h"
@@ -22,13 +23,21 @@ class CardView : public cocos2d::Node {
   static CardView* Create(const combat::Card& card, bool affordable,
                           bool selected, std::function<void()> on_click);
 
+  // The same picture built from plain values, for cards that are not part of
+  // a battle (the gallery and deck pages). `on_click` may be empty.
+  static CardView* Create(const std::string& name, int cost,
+                          combat::CardKind kind,
+                          const std::string& description, bool affordable,
+                          bool selected, std::function<void()> on_click);
+
   CardView(const CardView&) = delete;
   CardView& operator=(const CardView&) = delete;
 
  private:
   CardView() = default;
 
-  bool Init(const combat::Card& card, bool affordable, bool selected,
+  bool Init(const std::string& name, int cost, combat::CardKind kind,
+            const std::string& description, bool affordable, bool selected,
             std::function<void()> on_click);
   bool ContainsWorldPoint(const cocos2d::Vec2& world_point) const;
 

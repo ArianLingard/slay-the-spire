@@ -33,8 +33,8 @@ bool MainMenuScene::Init() {
   ui::AddLabel(this, "Spire Echoes", ui::kBodyFontSize, ui::MutedTextColor(),
                cocos2d::Vec2(center_x, 515.0f));
 
-  constexpr float kFirstY = 430.0f;
-  constexpr float kStepY = 70.0f;
+  constexpr float kFirstY = 455.0f;
+  constexpr float kStepY = 62.0f;
   ui::AddButton(this, "开始单机游戏", cocos2d::Vec2(center_x, kFirstY),
                 []() { GoTo(SceneId::kCharacterSelect); });
   ui::AddButton(this, "地图沙盒", cocos2d::Vec2(center_x, kFirstY - kStepY),
@@ -42,14 +42,17 @@ bool MainMenuScene::Init() {
   ui::AddButton(this, "敌人图册",
                 cocos2d::Vec2(center_x, kFirstY - 2 * kStepY),
                 []() { GoTo(SceneId::kEnemyGallery); });
-  ui::AddButton(this, "双人联机",
+  ui::AddButton(this, "卡组图册",
                 cocos2d::Vec2(center_x, kFirstY - 3 * kStepY),
+                []() { GoTo(SceneId::kCardGallery); });
+  ui::AddButton(this, "双人联机",
+                cocos2d::Vec2(center_x, kFirstY - 4 * kStepY),
                 []() { GoTo(SceneId::kMultiplayer); });
   ui::AddButton(this, "游戏设置",
-                cocos2d::Vec2(center_x, kFirstY - 4 * kStepY),
+                cocos2d::Vec2(center_x, kFirstY - 5 * kStepY),
                 []() { GoTo(SceneId::kSettings); });
   ui::AddButton(this, "退出游戏",
-                cocos2d::Vec2(center_x, kFirstY - 5 * kStepY),
+                cocos2d::Vec2(center_x, kFirstY - 6 * kStepY),
                 []() { QuitGame(); });
   return true;
 }

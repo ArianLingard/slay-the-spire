@@ -156,7 +156,7 @@ bool LevelMapScene::Init() {
     ui::AddSizedButton(this, "重新开始", cocos2d::Size(220.0f, 52.0f),
                        cocos2d::Vec2(950.0f, 60.0f),
                        [run]() {
-                         StartNewRun(run->hero_slot(), run->map());
+                         StartNewRun(run->hero_template(), run->map());
                          GoTo(SceneId::kLevelMap);
                        },
                        24.0f);

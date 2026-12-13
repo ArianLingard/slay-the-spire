@@ -8,20 +8,46 @@
 
 namespace sts::combat {
 
-// Result of one TakeDamage() call.
+// Result of one damage call.
 struct DamageResult {
+  int damage = 0;   // Damage after modifiers, before block.
   int blocked = 0;  // Damage absorbed by block.
   int hp_lost = 0;  // Damage that reduced hit points.
+  // Retaliation caused by the victim's thorns, resolved against the attacker.
+  int thorns = 0;           // Retaliation damage before the attacker's block.
+  int thorns_blocked = 0;   // Retaliation absorbed by the attacker's block.
+  int thorns_hp_lost = 0;   // Retaliation that reduced the attacker's hp.
+  int weak_applied = 0;     // Weak stacks applied to the attacker.
+  bool dodged = false;      // The attack was fully avoided by flow.
+  bool armor_burned = false;  // A fire attack removed the target's rattan armor.
 };
 
-// Abstract base of everything that fights: it owns hit points and block, and
-// is the only place where damage is resolved, so the hero and enemies always
-// follow the same rules.
+// Abstract base of everything that fights: it owns hit points, block and the
+// battle statuses, and is the only place where damage and block are resolved,
+// so the hero and enemies always follow the same rules.
 //
 // Rules (kept consistent across the game):
-//  - Damage is absorbed by block first; only the remainder reduces hp.
-//  - Block never goes negative, hp stays within [0, max_hp()].
+//  - Attack damage = (base + attacker strength + focus) reduced by attacker
+//    weak, then raised by the target's vulnerable and stun, then reduced by
+//    damage reduction.
+//  - Block = (card block + dexterity) reduced by frail.
+//  - Block is absorbed before hp; the remainder lowers hp, never below 0.
+//  - Evasion doubles block for one incoming attack; a flow dodge instead
+//    avoids the first attack completely.
+//  - Thorns damage the attacker whenever it lands an attack, even when the
+//    attack is fully blocked. Retaliation itself never triggers thorns again.
+//    Rattan armor contributes thorns and is removed by a fire attack.
 //  - Block is cleared at the start of its owner's own turn (OnTurnStart()).
+//  - Vulnerable, weak and frail lose one stack at the end of the owner's
+//    action phase. Stacks applied during that same action phase (for example
+//    weak applied by a retaliation during the owner's own attack) are skipped
+//    so they get to affect the next turn.
+//  - Regeneration heals at the end of the owner's turn, then loses one stack.
+//  - Poison makes its owner lose 2 hp and skip its next action, then loses one
+//    stack. Burn loses 1 hp per stack turn at the start of the owner's turn.
+//  - Freeze and fortify each skip the owner's next action and then expire.
+//  - Stun lasts through the opponent's next turn and adds 2 damage per hit.
+//  - Focus adds 3 damage per attack and lasts two of the owner's turns.
 class Combatant {
  public:
   Combatant(const Combatant&) = delete;
@@ -33,15 +59,132 @@ class Combatant {
   int hp() const { return hp_; }
   int block() const { return block_; }
   bool IsAlive() const { return hp_ > 0; }
+  int strength() const { return strength_; }
+  int dexterity() const { return dexterity_; }
+  int vulnerable() const { return vulnerable_; }
+  int weak() const { return weak_; }
+  int frail() const { return frail_; }
+  int poison() const { return poison_; }
+  int regeneration() const { return regeneration_; }
+  int thorns() const { return thorns_ + turn_thorns_ + thorn_armor_; }
+  int damage_reduction() const { return damage_reduction_; }
+  int evasion() const { return evasion_; }
+  int weak_retaliation() const { return weak_retaliation_; }
+  int burn() const { return burn_; }
+  int freeze() const { return freeze_; }
+  int stun() const { return stun_; }
+  int fortify() const { return fortify_; }
+  int focus() const { return focus_; }
+  bool flow() const { return flow_; }
+  bool dodge_next_attack() const { return dodge_next_attack_; }
+  int thorn_armor() const { return thorn_armor_; }
+  bool HasSkipTurnStatus() const {
+    return poison_ > 0 || freeze_ > 0 || fortify_ > 0;
+  }
 
-  // Applies `amount` damage (negative values count as 0). The block absorbs
-  // as much as it can, and the rest lowers hp down to a minimum of 0.
+  // Applies `amount` damage from a non-attack source (negative values count
+  // as 0). Vulnerable is applied first, then block absorbs as much as it can,
+  // and the rest lowers hp down to a minimum of 0. Strength, weak, thorns and
+  // evasion do not apply to this path.
   DamageResult TakeDamage(int amount);
 
-  // Adds `amount` block (negative values count as 0).
+  // Applies `amount` damage from an attack made by `attacker`. The full
+  // pipeline is: strength, weak, focus, vulnerable, stun and damage reduction
+  // of the target, evasion or a flow dodge, block, hp, then thorns and weak
+  // retaliation against the attacker. A fire attack removes rattan armor.
+  DamageResult TakeAttackDamage(int amount, Combatant& attacker,
+                                bool fire = false);
+
+  // Adds block after dexterity, then applies frail (negative values count as
+  // 0).
   void GainBlock(int amount);
 
+  // Restores hp up to max hp and returns the amount actually healed.
+  int Heal(int amount);
+
   void ClearBlock() { block_ = 0; }
+
+  // Adds status stacks. Negative values count as 0.
+  void AddStrength(int stacks);
+  void AddDexterity(int stacks);
+  void AddVulnerable(int turns);
+  void AddWeak(int turns);
+  void AddFrail(int turns);
+  // Poison turns: each turn loses 2 hp and skips the action.
+  void AddPoison(int turns);
+  void AddRegeneration(int stacks);
+  // Permanent thorns, kept for the whole battle.
+  void AddThorns(int stacks);
+  // Thorns that expire at the start of the owner's next turn.
+  void AddTurnThorns(int stacks);
+  // Rattan armor thorns, removed by the next fire attack.
+  void AddThornArmor(int stacks);
+  // Reduces the next incoming attack by `points`, then expires.
+  void AddDamageReduction(int points);
+  // Doubles block for the next incoming attack that has block to double.
+  void EnableEvasion();
+  // Applies `stacks` weak to every attacker until the owner's next turn.
+  void AddWeakRetaliation(int stacks);
+  // Burn turns: 1 hp loss at the start of each of the owner's turns.
+  void AddBurn(int turns);
+  // Freeze: skip the owner's next action.
+  void AddFreeze(int turns);
+  // Fortify: skip the owner's next action (used by iron wall cards).
+  void AddFortify(int turns);
+  // Stun: the next opponent turn deals +2 damage per hit.
+  void AddStun(int turns);
+  // Focus: +3 damage per hit for two of the owner's turns.
+  void AddFocus(int turns);
+  // Flow: if no more cards are played this turn, dodge the next attack.
+  void EnableFlow(int cards_played_this_turn);
+  // Called at the end of the turn; returns true when the dodge was granted.
+  bool ResolveFlow(int cards_played_this_turn);
+  void EnableDodgeNextAttack() { dodge_next_attack_ = true; }
+
+  // Loses 2 hp and removes one poison turn.
+  int TickPoison();
+  // Loses 1 hp and removes one burn turn.
+  int TickBurn();
+  // Freeze/fortify skip the next action. Returns true when one was consumed.
+  bool ConsumeSkipTurn();
+  // Stun ticks at the end of the opponent's turn. A stun applied during that
+  // turn is skipped once so it covers the following turn.
+  void TickStunEndOfOpponentTurn();
+  // Focus loses one turn after the owner's action phase.
+  void TickFocus();
+
+  // Removes one turn of vulnerable after the owner's action phase.
+  void TickVulnerable();
+  // Removes one turn of weak after the owner's action phase.
+  void TickWeak();
+  // Removes one turn of frail after the owner's action phase.
+  void TickFrail();
+  // Ticks vulnerable, weak and frail together, at the end of an enemy turn.
+  void TickTurnStatuses();
+
+  // Heals the current regeneration stacks (capped by max hp), then removes
+  // one stack. Returns the hp actually healed.
+  int TickRegeneration();
+
+  // Marks the start of the owner's action phase. Statuses applied after this
+  // point do not lose a stack at the end of the same phase; the counters are
+  // reset again on the next BeginAction().
+  void BeginAction();
+
+  // Marks the start of the phase in which the owner is attacked (the enemy
+  // phase for the hero). Vulnerable applied from now on does not lose a stack
+  // at the end of this phase, while vulnerable applied during the owner's own
+  // earlier action still ticks normally.
+  void BeginDefensePhase();
+
+  // Drops effects that only last until the owner's next turn.
+  void ClearTurnEffects();
+
+  // Drops all negative statuses, as done by regroup cards.
+  void ClearNegativeStatuses();
+
+  // Drops all status stacks, e.g. when a battle ends.
+  void ClearStatuses();
 
   // Called when this combatant's turn begins.
   virtual void OnTurnStart() = 0;
@@ -51,10 +194,40 @@ class Combatant {
   Combatant(std::string name, int max_hp);
 
  private:
+  void ResolveDamage(int amount, Combatant* attacker, bool fire,
+                     DamageResult* result);
+
   std::string name_;
   int max_hp_;
   int hp_;
   int block_ = 0;
+  int strength_ = 0;
+  int dexterity_ = 0;
+  int vulnerable_ = 0;
+  int weak_ = 0;
+  int frail_ = 0;
+  int poison_ = 0;
+  int regeneration_ = 0;
+  int thorns_ = 0;
+  int turn_thorns_ = 0;
+  int thorn_armor_ = 0;
+  int damage_reduction_ = 0;
+  int evasion_ = 0;
+  int weak_retaliation_ = 0;
+  int burn_ = 0;
+  int freeze_ = 0;
+  int stun_ = 0;
+  int fortify_ = 0;
+  int focus_ = 0;
+  bool flow_ = false;
+  int flow_at_cards_ = 0;
+  bool dodge_next_attack_ = false;
+  bool in_action_ = false;
+  int vulnerable_added_in_action_ = 0;
+  int weak_added_in_action_ = 0;
+  int frail_added_in_action_ = 0;
+  int focus_added_in_action_ = 0;
+  int stun_fresh_ = 0;
 };
 
 }  // namespace sts::combat

@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include "gallery/card_catalog.h"
+#include "gallery/deck_library.h"
 #include "sandbox/enemy_catalog.h"
 
 namespace sts::run {
@@ -19,11 +21,16 @@ namespace {
 
 using combat::CardKind;
 using combat::CardSpec;
+using combat::TargetScope;
 
-std::vector<std::unique_ptr<combat::Card>> BuildStarterCards() {
+std::vector<std::unique_ptr<combat::Card>> BuildStarterCards(
+    const HeroTemplate& hero) {
   std::vector<std::unique_ptr<combat::Card>> cards;
-  for (const CardSpec& spec : DefaultDeckRecipe()) {
-    cards.push_back(combat::MakeCard(spec));
+  for (const CardSpec& spec : DeckRecipeForHero(hero)) {
+    std::unique_ptr<combat::Card> card = combat::MakeCard(spec);
+    if (card != nullptr) {
+      cards.push_back(std::move(card));
+    }
   }
   return cards;
 }
@@ -66,24 +73,88 @@ std::vector<std::unique_ptr<combat::Enemy>> BuildEnemies(
 
 }  // namespace
 
-std::vector<CardSpec> DefaultDeckRecipe() {
+std::vector<CardSpec> DeckRecipeForHero(const HeroTemplate& hero) {
+  const gallery::CardCatalog& catalog = gallery::CardCatalog::Default();
+  const std::vector<std::string>* card_ids = &hero.card_ids;
+  if (hero.card_ids.empty()) {
+    for (const gallery::DeckEntry& deck : gallery::PresetDecks()) {
+      if (deck.id == hero.deck_id) {
+        card_ids = &deck.card_ids;
+        break;
+      }
+    }
+  }
+
   std::vector<CardSpec> recipe;
-  for (int i = 0; i < 5; ++i) {
-    recipe.push_back(CardSpec{CardKind::kAttack, "打击", 1, 6});
+  for (const std::string& id : *card_ids) {
+    const gallery::CardEntry* entry = catalog.Find(id);
+    if (entry != nullptr) {
+      recipe.push_back(gallery::ToCardSpec(*entry));
+    }
+  }
+  if (!recipe.empty()) {
+    return recipe;
+  }
+
+  // Fallback for a missing preset deck: the plain warrior deck.
+  for (int i = 0; i < 4; ++i) {
+    CardSpec strike;
+    strike.kind = CardKind::kAttack;
+    strike.name = "打击";
+    strike.cost = 1;
+    strike.damage = 6;
+    recipe.push_back(strike);
   }
   for (int i = 0; i < 4; ++i) {
-    recipe.push_back(CardSpec{CardKind::kSkill, "防御", 1, 5});
+    CardSpec defend;
+    defend.kind = CardKind::kSkill;
+    defend.name = "防御";
+    defend.cost = 1;
+    defend.block = 5;
+    recipe.push_back(defend);
   }
-  recipe.push_back(CardSpec{CardKind::kAttack, "重击", 2, 14});
+  CardSpec cleave;
+  cleave.kind = CardKind::kAttack;
+  cleave.name = "劈砍";
+  cleave.cost = 2;
+  cleave.damage = 6;
+  cleave.scope = TargetScope::kTargetAndBehind;
+  recipe.push_back(cleave);
+  CardSpec heavy;
+  heavy.kind = CardKind::kAttack;
+  heavy.name = "重击";
+  heavy.cost = 2;
+  heavy.damage = 8;
+  heavy.stun = 1;
+  recipe.push_back(heavy);
   return recipe;
 }
 
+std::vector<CardSpec> DeckRecipeForSlot(int hero_slot) {
+  return DeckRecipeForHero(HeroForSlot(hero_slot));
+}
+
 Run::Run(std::uint32_t seed, int hero_slot, sandbox::MapDef map)
-    : hero_slot_(hero_slot),
-      hero_(HeroForSlot(hero_slot).name, HeroForSlot(hero_slot).max_hp,
-            HeroForSlot(hero_slot).base_energy),
-      deck_(BuildStarterCards(), seed),
+    : Run(seed, HeroForSlot(hero_slot), std::move(map)) {
+  hero_slot_ = hero_slot;
+}
+
+Run::Run(std::uint32_t seed, HeroTemplate hero, sandbox::MapDef map)
+    : hero_template_(std::move(hero)),
+      hero_(hero_template_.name, hero_template_.max_hp,
+            hero_template_.base_energy),
+      deck_(BuildStarterCards(hero_template_), seed),
       map_(std::move(map)) {
+  // A preset template keeps its slot, so restarting a run still reports the
+  // hero it came from. A custom hero carries its own cards and has no slot.
+  if (hero_template_.card_ids.empty()) {
+    for (int slot = 0; slot < kHeroSlotCount; ++slot) {
+      if (HeroForSlot(slot).name == hero_template_.name) {
+        hero_slot_ = slot;
+        break;
+      }
+    }
+  }
   if (map_.PlayProblem().empty()) {
     available_ = map_.FirstLayer();
   }
@@ -148,8 +219,9 @@ const Settlement* Run::Settle() {
   settlement_.hero_hp = hero_.hp();
   settlement_.hero_max_hp = hero_.max_hp();
 
-  // Hp carries over; block and energy belong to a single battle.
+  // Hp carries over; block, energy and statuses belong to a single battle.
   hero_.ClearBlock();
+  hero_.ClearStatuses();
   hero_.RefillEnergy();
 
   available_.clear();

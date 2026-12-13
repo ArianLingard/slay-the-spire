@@ -31,6 +31,9 @@ class MenuButton : public cocos2d::Node {
   void SetEnabled(bool enabled);
   bool enabled() const { return enabled_; }
 
+  // Replaces the label text; the button size does not change.
+  void SetText(const std::string& text);
+
  private:
   enum class State { kNormal, kHover, kPressed };
 

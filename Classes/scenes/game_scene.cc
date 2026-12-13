@@ -52,6 +52,46 @@ std::string IntentText(const combat::Intent& intent) {
   return "意图：未知";
 }
 
+// "力量 2    易伤 2    中毒 3" for the battle units that have statuses.
+std::string StatusText(const combat::Combatant& unit) {
+  const struct {
+    const char* name;
+    int stacks;
+  } marks[] = {
+      {"力量", unit.strength()},     {"敏捷", unit.dexterity()},
+      {"易伤", unit.vulnerable()},   {"虚弱", unit.weak()},
+      {"脆弱", unit.frail()},        {"中毒", unit.poison()},
+      {"灼烧", unit.burn()},         {"冰冻", unit.freeze()},
+      {"眩晕", unit.stun()},         {"固守", unit.fortify()},
+      {"专注", unit.focus()},        {"再生", unit.regeneration()},
+      {"荆棘", unit.thorns()},
+  };
+  std::string text;
+  for (const auto& mark : marks) {
+    if (mark.stacks <= 0) {
+      continue;
+    }
+    if (!text.empty()) {
+      text += "    ";
+    }
+    text += mark.name;
+    text += " " + std::to_string(mark.stacks);
+  }
+  if (unit.flow()) {
+    if (!text.empty()) {
+      text += "    ";
+    }
+    text += "心流";
+  }
+  if (unit.dodge_next_attack()) {
+    if (!text.empty()) {
+      text += "    ";
+    }
+    text += "闪避";
+  }
+  return text;
+}
+
 }  // namespace
 
 GameScene* GameScene::Create() {
@@ -109,6 +149,8 @@ void GameScene::BuildHud() {
   hero_status_label_ = ui::AddLabel(
       this, "", ui::kBodyFontSize, ui::EnergyColor(),
       cocos2d::Vec2(kHeroPanelX, kPanelStatusY));
+  hero_status_label_->setLineBreakWithoutSpace(true);
+  hero_status_label_->setMaxLineWidth(320.0f);
 
   enemy_layer_ = cocos2d::Node::create();
   addChild(enemy_layer_);
@@ -166,6 +208,7 @@ void GameScene::Refresh() {
 
   if (selected_index_.has_value() &&
       (battle_->phase() != combat::BattlePhase::kPlayerTurn ||
+       battle_->awaiting_redraw() ||
        battle_->deck().CardAt(*selected_index_) == nullptr)) {
     selected_index_.reset();
   }
@@ -174,8 +217,13 @@ void GameScene::Refresh() {
                                   : nullptr;
 
   hero_hp_bar_->SetValue(hero.hp(), hero.max_hp(), hero.block());
-  hero_status_label_->setString("能量 " + std::to_string(hero.energy()) + "/" +
-                                std::to_string(hero.base_energy()));
+  std::string hero_status = "能量 " + std::to_string(hero.energy()) + "/" +
+                            std::to_string(hero.base_energy());
+  const std::string hero_marks = StatusText(hero);
+  if (!hero_marks.empty()) {
+    hero_status += "    " + hero_marks;
+  }
+  hero_status_label_->setString(hero_status);
   RefreshEnemies(selected);
 
   std::string log_text;
@@ -199,6 +247,9 @@ void GameScene::Refresh() {
   if (!local_warning_.empty()) {
     message = local_warning_;
     warning = true;
+  } else if (battle_->awaiting_redraw()) {
+    message = "请点击一张手牌重抽（弃掉该牌并抽一张）";
+    warning = false;
   } else if (selected != nullptr && !last_play_failed_) {
     message = "已选择「" + selected->name() + "」：请点击" +
               (selected->target() == combat::TargetSide::kEnemy
@@ -210,10 +261,12 @@ void GameScene::Refresh() {
   message_label_->setString(message);
   pile_label_->setString(
       "抽牌堆 " + std::to_string(battle_->deck().draw_pile_size()) +
-      "    弃牌堆 " + std::to_string(battle_->deck().discard_pile_size()));
+      "    弃牌堆 " + std::to_string(battle_->deck().discard_pile_size()) +
+      "    消耗堆 " + std::to_string(battle_->deck().exhaust_pile_size()));
 
-  end_turn_button_->SetEnabled(battle_->phase() ==
-                               combat::BattlePhase::kPlayerTurn);
+  end_turn_button_->SetEnabled(
+      battle_->phase() == combat::BattlePhase::kPlayerTurn &&
+      !battle_->awaiting_redraw());
   RefreshHand();
   if (battle_->IsOver()) {
     ShowResultOverlay();
@@ -262,9 +315,19 @@ void GameScene::RefreshEnemies(const combat::Card* selected) {
       bar->SetValue(enemy.hp(), enemy.max_hp(), enemy.block());
       panel->addChild(bar);
     }
-    ui::AddLabel(panel, battle_->IsOver() ? "" : IntentText(enemy.intent()),
-                 24.0f, ui::WarningColor(),
-                 cocos2d::Vec2(0.0f, kPanelStatusY - kPanelBarY));
+    std::string enemy_status = IntentText(enemy.intent());
+    const std::string enemy_marks = StatusText(enemy);
+    if (!enemy_marks.empty()) {
+      enemy_status += "\n" + enemy_marks;
+    }
+    cocos2d::Label* intent_label =
+        ui::AddLabel(panel, battle_->IsOver() ? "" : enemy_status, 22.0f,
+                     ui::WarningColor(),
+                     cocos2d::Vec2(0.0f, kPanelStatusY - kPanelBarY));
+    if (intent_label != nullptr) {
+      intent_label->setLineBreakWithoutSpace(true);
+      intent_label->setMaxLineWidth(kEnemyZoneWidth);
+    }
   }
 }
 
@@ -330,7 +393,7 @@ void GameScene::ShowResultOverlay() {
     // The lambda keeps the run alive while it starts the next one.
     ui::AddButton(overlay, "重新开始", cocos2d::Vec2(center_x, button_y),
                   [run = run_]() {
-                    StartNewRun(run->hero_slot(), run->map());
+                    StartNewRun(run->hero_template(), run->map());
                     GoTo(SceneId::kLevelMap);
                   });
     button_y -= 80.0f;
@@ -347,6 +410,13 @@ void GameScene::OnCardClicked(std::size_t hand_index) {
   if (battle_->phase() != combat::BattlePhase::kPlayerTurn) {
     return;
   }
+  if (battle_->awaiting_redraw()) {
+    if (battle_->ChooseRedraw(hand_index)) {
+      selected_index_.reset();
+    }
+    RequestRefresh();
+    return;
+  }
   if (selected_index_.has_value() && *selected_index_ == hand_index) {
     selected_index_.reset();
   } else {
@@ -361,6 +431,11 @@ void GameScene::OnTargetClicked(combat::Target target) {
   if (battle_->IsOver()) {
     return;
   }
+  if (battle_->awaiting_redraw()) {
+    local_warning_ = "请先点击一张手牌重抽";
+    RequestRefresh();
+    return;
+  }
   if (!selected_index_.has_value()) {
     local_warning_ = "请先选择一张手牌，再点击目标";
     RequestRefresh();
@@ -373,13 +448,16 @@ void GameScene::OnTargetClicked(combat::Target target) {
     case combat::PlayResult::kNotPlayerTurn:
     case combat::PlayResult::kBattleEnded:
     case combat::PlayResult::kInvalidHandIndex:
+    case combat::PlayResult::kAwaitingRedraw:
       selected_index_.reset();
       break;
     case combat::PlayResult::kInvalidTarget:
     case combat::PlayResult::kNotEnoughEnergy:
       break;  // The card stays selected so the player can retry.
   }
-  last_play_failed_ = result != combat::PlayResult::kOk;
+  last_play_failed_ =
+      result != combat::PlayResult::kOk &&
+      result != combat::PlayResult::kAwaitingRedraw;
 }
 
 void GameScene::OnEndTurnClicked() {

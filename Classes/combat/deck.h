@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <random>
+#include <string>
 #include <vector>
 
 #include "combat/battle_log.h"
@@ -43,25 +44,49 @@ class Deck {
   // holds kMaxHandSize cards, drawing stops. Returns the number drawn.
   int Draw(int count);
 
-  // Plays the hand card at `index`. Returns false and changes nothing when
-  // `index` is invalid or the hero cannot afford the cost. Otherwise spends
-  // the energy, applies the effect, moves the card to the discard pile and
-  // returns true.
-  bool PlayCard(std::size_t index, Hero& hero, Combatant& target,
-                BattleLog& log);
+  // Plays the hand card at `index` on `targets`. Returns false and changes
+  // nothing when `index` is invalid or the hero cannot afford the cost.
+  // Otherwise spends the energy, applies the effect, moves the card to the
+  // discard pile and returns true. `targets` holds one enemy for a single
+  // target card, every living enemy for an all-enemies card, or the hero for
+  // a self-target card. `context` describes earlier plays this turn; callers
+  // outside Battle may omit it, in which case no condition counts as
+  // satisfied.
+  bool PlayCard(std::size_t index, Hero& hero,
+                const std::vector<Combatant*>& targets, BattleLog& log,
+                const CardPlayContext& context = CardPlayContext());
 
   // Moves the whole hand to the discard pile, keeping its order.
   void DiscardHand();
+
+  // Moves up to `count` random hand cards to the discard pile and returns
+  // their names, in discard order.
+  std::vector<std::string> DiscardRandom(int count);
+
+  // Removes the hand card at `index` and returns it. The caller (Battle) has
+  // already checked the index and paid its cost. Returns nullptr otherwise.
+  std::unique_ptr<Card> TakeCard(std::size_t index);
+
+  // Files an already played card into the discard pile, or into the exhaust
+  // pile when the card exhausts.
+  void Discard(std::unique_ptr<Card> card);
+
+  // Discards the hand card at `index`, then draws one card. Returns the name
+  // of the drawn card, or an empty string when nothing was drawn.
+  std::string RedrawCard(std::size_t index);
 
   const std::vector<std::unique_ptr<Card>>& hand() const { return hand_; }
   int draw_pile_size() const { return static_cast<int>(draw_pile_.size()); }
   int discard_pile_size() const {
     return static_cast<int>(discard_pile_.size());
   }
+  int exhaust_pile_size() const {
+    return static_cast<int>(exhaust_pile_.size());
+  }
   int hand_size() const { return static_cast<int>(hand_.size()); }
   int total_cards() const {
     return static_cast<int>(draw_pile_.size() + hand_.size() +
-                            discard_pile_.size());
+                            discard_pile_.size() + exhaust_pile_.size());
   }
 
   // Returns the hand card at `index`, or nullptr when out of range.
@@ -74,6 +99,7 @@ class Deck {
   std::vector<std::unique_ptr<Card>> draw_pile_;
   std::vector<std::unique_ptr<Card>> hand_;
   std::vector<std::unique_ptr<Card>> discard_pile_;
+  std::vector<std::unique_ptr<Card>> exhaust_pile_;
   std::mt19937 rng_;
 };
 

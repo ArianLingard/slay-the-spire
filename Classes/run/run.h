@@ -48,6 +48,9 @@ class Run {
   // `seed` drives all shuffling of the run. `map` should be playable (see
   // MapDef::PlayProblem()); on an unplayable map no level is available.
   Run(std::uint32_t seed, int hero_slot, sandbox::MapDef map);
+  // Builds the hero from `hero` itself, so a custom hero (with its own name,
+  // hp, energy and card list) plays exactly like a preset one.
+  Run(std::uint32_t seed, HeroTemplate hero, sandbox::MapDef map);
 
   Run(const Run&) = delete;
   Run& operator=(const Run&) = delete;
@@ -56,6 +59,8 @@ class Run {
   const combat::Hero& hero() const { return hero_; }
   const combat::Deck& deck() const { return deck_; }
   const sandbox::MapDef& map() const { return map_; }
+  // The template the hero was built from. A custom hero has slot -1.
+  const HeroTemplate& hero_template() const { return hero_template_; }
   int hero_slot() const { return hero_slot_; }
 
   // Levels the player may enter now. Empty unless state() is kChoosingLevel.
@@ -91,7 +96,8 @@ class Run {
   // Marks `id` as cleared and moves to the next state.
   void CompleteLevel(int id);
 
-  int hero_slot_;
+  int hero_slot_ = -1;
+  HeroTemplate hero_template_;
   combat::Hero hero_;
   combat::Deck deck_;
   sandbox::MapDef map_;
@@ -104,8 +110,13 @@ class Run {
   Settlement settlement_;
 };
 
-// The hero's starting cards: 5 strikes, 4 defends and 1 heavy strike.
-std::vector<combat::CardSpec> DefaultDeckRecipe();
+// The starting cards of `hero`: its own `card_ids` when set, otherwise the
+// cards of its preset deck. Falls back to a plain warrior deck when neither
+// source has any usable card.
+std::vector<combat::CardSpec> DeckRecipeForHero(const HeroTemplate& hero);
+
+// The starting cards of the hero in `hero_slot` (see DeckRecipeForHero).
+std::vector<combat::CardSpec> DeckRecipeForSlot(int hero_slot);
 
 }  // namespace sts::run
 
