@@ -154,6 +154,7 @@ EffectCard::EffectCard(const CardSpec& spec)
            spec.exhaust || spec.kind == CardKind::kEquipment,
            spec.redraw_choice, spec.fire),
       spec_(spec) {
+  set_note(spec.note);
   // Equipment can only be used once per battle.
   if (spec_.kind == CardKind::kEquipment) {
     spec_.exhaust = true;
@@ -492,7 +493,8 @@ std::unique_ptr<Card> MakeCard(const CardSpec& spec) {
       spec.scope == TargetScope::kSingle && spec.block == 0 &&
       spec.vulnerable == 0 && spec.poison == 0 && spec.draw == 0 &&
       spec.discard == 0 && !has_condition && !has_reactive &&
-      !has_new_effect && spec.description.empty();
+      !has_new_effect && spec.description.empty() &&
+      spec.note.empty();
   if (plain_attack) {
     return std::make_unique<AttackCard>(spec.name, spec.cost, spec.damage);
   }
@@ -501,7 +503,7 @@ std::unique_ptr<Card> MakeCard(const CardSpec& spec) {
       std::max(1, spec.hits) == 1 && spec.vulnerable == 0 &&
       spec.poison == 0 && spec.draw == 0 && spec.discard == 0 &&
       !has_condition && !has_reactive && !has_new_effect &&
-      spec.description.empty();
+      spec.description.empty() && spec.note.empty();
   if (plain_skill) {
     return std::make_unique<DefendCard>(spec.name, spec.cost, spec.block);
   }

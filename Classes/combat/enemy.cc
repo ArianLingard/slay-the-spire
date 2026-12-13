@@ -15,8 +15,8 @@ namespace sts::combat {
 
 namespace {
 
-void AttackHero(Combatant& attacker, int damage, Hero& hero,
-                BattleLog& log) {
+DamageResult AttackHero(Combatant& attacker, int damage, Hero& hero,
+                        BattleLog& log) {
   const DamageResult result = hero.TakeAttackDamage(damage, attacker);
   std::string line = attacker.name() + " 攻击 " + hero.name() + "，伤害 " +
                      std::to_string(result.damage) + "（护盾吸收 " +
@@ -33,6 +33,7 @@ void AttackHero(Combatant& attacker, int damage, Hero& hero,
   }
   line += "）";
   log.Add(line);
+  return result;
 }
 
 }  // namespace
@@ -133,8 +134,10 @@ void Slime::ExecuteIntent(Hero& hero, BattleLog& log) {
     log.Add(name() + " 没有行动");
     return;
   }
-  AttackHero(*this, planned.value, hero, log);
-  if (poison_on_hit_ > 0 && hero.IsAlive() && !hero.poison_immune()) {
+  const DamageResult result =
+      AttackHero(*this, planned.value, hero, log);
+  // A poisonous hit that the block fully absorbed does not poison.
+  if (poison_on_hit_ > 0 && hero.IsAlive() && result.hp_lost > 0) {
     hero.AddPoison(poison_on_hit_);
     log.Add(hero.name() + " 中毒了（" + std::to_string(hero.poison()) +
             " 层）");

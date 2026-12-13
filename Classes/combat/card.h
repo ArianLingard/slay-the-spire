@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "combat/battle_log.h"
@@ -69,6 +70,8 @@ struct CardSpec {
   std::string name;
   // Short card-face text such as "4伤 冰冻". Empty means generated text.
   std::string description;
+  // The full effect text shown when the card is selected. May be empty.
+  std::string note;
   int cost = 1;
   int damage = 0;  // Damage per hit.
   int hits = 1;    // Number of hits; at least 1.
@@ -124,6 +127,9 @@ class Card {
   bool exhaust() const { return exhaust_; }
   bool requires_card_choice() const { return requires_card_choice_; }
   bool fire() const { return fire_; }
+  // The full effect text of the card; empty when there is nothing to add to
+  // the card face.
+  const std::string& note() const { return note_; }
 
   // Applies the card's effect and logs it. `targets` holds the combatants the
   // battle resolved from the player's choice: one enemy for a single-target
@@ -142,6 +148,8 @@ class Card {
        TargetScope scope, std::string description = "", bool exhaust = false,
        bool requires_card_choice = false, bool fire = false);
 
+  void set_note(std::string note) { note_ = std::move(note); }
+
  private:
   std::string name_;
   int cost_;
@@ -149,6 +157,7 @@ class Card {
   TargetSide target_;
   TargetScope scope_;
   std::string description_;
+  std::string note_;
   bool exhaust_;
   bool requires_card_choice_;
   bool fire_;

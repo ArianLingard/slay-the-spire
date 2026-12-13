@@ -149,6 +149,7 @@ combat::CardSpec ToCardSpec(const CardEntry& entry) {
   spec.evasion = entry.evasion;
   spec.weak_retaliation = entry.weak_retaliation;
   spec.description = entry.description;
+  spec.note = entry.detail;
   spec.burn = entry.burn;
   spec.freeze = entry.freeze;
   spec.stun = entry.stun;
