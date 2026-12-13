@@ -76,10 +76,10 @@ void EnemyGalleryScene::Rebuild() {
   }
 
   const combat::EnemySpec& spec = entries[selected_].spec;
-  ui::AddLabel(content_, spec.name, 44.0f, ui::TitleColor(),
-               cocos2d::Vec2(kDetailX, 520.0f));
-  ui::AddLabel(content_, combat::TagLine(spec), 24.0f,
-               ui::MutedTextColor(), cocos2d::Vec2(kDetailX, 484.0f));
+  ui::AddLabel(content_, spec.name, 38.0f, ui::TitleColor(),
+               cocos2d::Vec2(kDetailX, 548.0f));
+  ui::AddLabel(content_, combat::TagLine(spec), 22.0f,
+               ui::MutedTextColor(), cocos2d::Vec2(kDetailX, 496.0f));
   auto* bar = ui::HpBar::Create(cocos2d::Size(400.0f, 26.0f));
   if (bar != nullptr) {
     bar->SetValue(spec.max_hp, spec.max_hp, 0);
@@ -89,14 +89,27 @@ void EnemyGalleryScene::Rebuild() {
   ui::AddLabel(content_, "生命值上限：" + std::to_string(spec.max_hp),
                ui::kBodyFontSize, ui::TextColor(),
                cocos2d::Vec2(kDetailX, 400.0f));
-  ui::AddLabel(content_, "行动模式", 30.0f, ui::TitleColor(),
-               cocos2d::Vec2(kDetailX, 335.0f));
+  ui::AddLabel(content_, "行动模式", 28.0f, ui::TitleColor(),
+               cocos2d::Vec2(kDetailX, 348.0f));
+  constexpr float kPatternTop = 314.0f;
+  constexpr float kPatternHeight = kPatternTop - 104.0f;
   auto* pattern = ui::AddLabel(content_, sandbox::DescribeAction(spec),
-                               ui::kBodyFontSize, ui::TextColor(),
-                               cocos2d::Vec2(kDetailX, 265.0f));
+                               24.0f, ui::TextColor(),
+                               cocos2d::Vec2(kDetailX, kPatternTop));
   if (pattern != nullptr) {
-    pattern->setMaxLineWidth(520.0f);
+    pattern->setAnchorPoint(cocos2d::Vec2(0.5f, 1.0f));
+    pattern->setMaxLineWidth(620.0f);
     pattern->setAlignment(cocos2d::TextHAlignment::CENTER);
+    // Reflow before scaling so longer descriptions retain crisp glyphs.
+    for (float size = 22.0f;
+         size >= 18.0f && pattern->getContentSize().height > kPatternHeight;
+         size -= 2.0f) {
+      pattern->setTTFConfig(cocos2d::TTFConfig(ui::kFontPath, size));
+    }
+    const float height = pattern->getContentSize().height;
+    if (height > kPatternHeight) {
+      pattern->setScale(kPatternHeight / height);
+    }
   }
 }
 
