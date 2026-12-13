@@ -35,6 +35,13 @@ class Deck {
   Deck(const Deck&) = delete;
   Deck& operator=(const Deck&) = delete;
 
+  // Adds `card` to the deck for good (a reward or a purchase). Call it
+  // between battles; the card joins the draw pile.
+  void AddCard(std::unique_ptr<Card> card);
+
+  // The names of every card, wherever it is, in no particular order.
+  std::vector<std::string> AllCardNames() const;
+
   // Collects all cards into the draw pile and shuffles it. Call at the start
   // of a battle.
   void Reset();

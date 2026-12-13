@@ -64,6 +64,7 @@ set(GAME_SOURCE
     Classes/scenes/game_scene.cc
     Classes/scenes/level_map_scene.cc
     Classes/scenes/settings_scene.cc
+    Classes/scenes/shop_scene.cc
     Classes/scenes/multiplayer_scene.cc
     proj.linux/main.cc
     compat/finite_math_compat.c)

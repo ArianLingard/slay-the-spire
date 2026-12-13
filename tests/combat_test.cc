@@ -1062,6 +1062,142 @@ void TestNonBattleLevelsArePassedThrough() {
   CHECK(run.cleared_levels().size() == 3);
 }
 
+// A battle level, a rest point and a last battle, with a settled first win.
+std::unique_ptr<Run> RunAtRestPoint(std::uint32_t seed, int* rest_id) {
+  MapDef map = SingleLevelMap();
+  map.FindMutable(0)->enemy_ids = {"small_slime", "slime"};
+  *rest_id = map.AddNode("休息", 2);
+  map.FindMutable(*rest_id)->type = LevelType::kRest;
+  const int last = map.AddNode("终点", 3);
+  map.FindMutable(last)->enemy_ids = {"small_slime"};
+  map.AddEdge(0, *rest_id);
+  map.AddEdge(*rest_id, last);
+  auto run = std::make_unique<Run>(seed, 0, map);
+  run->EnterLevel(0)->Start();
+  AutoPlay(run->battle());
+  run->Settle();
+  return run;
+}
+
+void TestVictoryPaysGoldByEnemyTag() {
+  int rest = 0;
+  auto run = RunAtRestPoint(7, &rest);
+  const auto* settlement = run->Settle();
+  CHECK(settlement->won);
+  CHECK(settlement->gold_earned == 3);  // 杂鱼怪 1 + 普通怪 2.
+  CHECK(settlement->gold_total == 3);
+  CHECK(run->gold() == 3);
+}
+
+void TestRewardCardsAreNewAndTakenOnce() {
+  int rest = 0;
+  auto run = RunAtRestPoint(7, &rest);
+  CHECK(run->reward_cards().size() == 3);
+  const auto names = run->deck().AllCardNames();
+  for (const auto& reward : run->reward_cards()) {
+    const auto* entry =
+        sts::gallery::CardCatalog::Default().Find(reward.card_id);
+    CHECK(entry != nullptr);
+    CHECK(std::find(names.begin(), names.end(), entry->name) == names.end());
+  }
+  CHECK(run->reward_cards()[0].card_id != run->reward_cards()[1].card_id);
+  const int before = run->deck().total_cards();
+  CHECK(run->TakeRewardCard(0));
+  CHECK(!run->TakeRewardCard(0));  // Only once.
+  CHECK(!run->TakeRewardCard(3));
+  CHECK(run->TakeRewardCard(2));  // Any of the three, in any order.
+  CHECK(run->deck().total_cards() == before + 2);
+  // Entering the next level closes the offer.
+  CHECK(run->EnterRest(rest));
+  CHECK(run->reward_cards().empty());
+}
+
+void TestShopNeedsARestPointAndGold() {
+  int rest = 0;
+  auto run = RunAtRestPoint(7, &rest);
+  CHECK(!run->Buy(sts::run::ShopItem::kHealPotion).ok);  // Not at a rest.
+  CHECK(!run->EnterRest(0));  // A battle level is no rest point.
+  CHECK(run->EnterRest(rest));
+  CHECK(run->resting_level() == rest);
+  const auto poor = run->Buy(sts::run::ShopItem::kRattanArmor);
+  CHECK(!poor.ok);  // 3 gold, the armor costs 6.
+  CHECK(run->gold() == 3);
+  CHECK(sts::run::ShopPrice(sts::run::ShopItem::kHealPotion) == 4);
+  CHECK(sts::run::ShopPrice(sts::run::ShopItem::kStrengthPotion) == 8);
+  CHECK(sts::run::ShopPrice(sts::run::ShopItem::kMagicPotion) == 8);
+  CHECK(sts::run::ShopPrice(sts::run::ShopItem::kRattanArmor) == 6);
+  CHECK(run->LeaveRest());
+  CHECK(run->resting_level() == -1);
+  CHECK(run->cleared_levels().size() == 2);
+}
+
+void TestShopItemsWork() {
+  int rest = 0;
+  auto run = RunAtRestPoint(7, &rest);
+  CHECK(run->EnterRest(rest));
+  run->AddGold(40);
+  const int gold = run->gold();
+
+  // Heal potion: refused at full hp, otherwise heals 10% of the maximum.
+  const int hp = run->hero().hp();
+  const int max_hp = run->hero().max_hp();
+  const auto heal = run->Buy(sts::run::ShopItem::kHealPotion);
+  if (hp >= max_hp) {
+    CHECK(!heal.ok);
+    CHECK(run->gold() == gold);
+  } else {
+    CHECK(heal.ok);
+    CHECK(run->gold() == gold - 4);
+    CHECK(run->hero().hp() == std::min(max_hp, hp + max_hp / 10));
+  }
+  const int gold2 = run->gold();
+
+  // Rattan armor: one more card, 6 gold.
+  const int cards = run->deck().total_cards();
+  CHECK(run->Buy(sts::run::ShopItem::kRattanArmor).ok);
+  CHECK(run->gold() == gold2 - 6);
+  CHECK(run->deck().total_cards() == cards + 1);
+
+  // Magic potion: one of the three spell cards, and the message names it.
+  const auto magic = run->Buy(sts::run::ShopItem::kMagicPotion);
+  CHECK(magic.ok);
+  CHECK(run->gold() == gold2 - 14);
+  CHECK(run->deck().total_cards() == cards + 2);
+  CHECK(magic.message.find("冰霜") != std::string::npos ||
+        magic.message.find("火花") != std::string::npos ||
+        magic.message.find("雷击") != std::string::npos);
+
+  // Strength potion: waits for the next battle, one at a time.
+  CHECK(run->Buy(sts::run::ShopItem::kStrengthPotion).ok);
+  CHECK(run->strength_potion_pending());
+  CHECK(!run->Buy(sts::run::ShopItem::kStrengthPotion).ok);
+  CHECK(run->gold() == gold2 - 22);
+  CHECK(run->LeaveRest());
+  const int strength_before = run->hero().strength();
+  auto* battle = run->EnterLevel(2);
+  CHECK(battle != nullptr);
+  CHECK(!run->strength_potion_pending());
+  battle->Start();
+  CHECK(run->hero().strength() == strength_before + 1);
+}
+
+void TestStrengthPotionLastsFiveTurns() {
+  Enemies enemies;
+  enemies.push_back(std::make_unique<Slime>(500, 1));
+  Fixture f(Repeat(10, 1, 1), std::move(enemies));
+  f.battle.GrantStrength(1, 5);
+  f.battle.Start();
+  CHECK(f.hero.strength() == 1);
+  for (int i = 0; i < 4; ++i) {
+    f.battle.EndPlayerTurn();
+  }
+  CHECK(f.battle.turn() == 5);
+  CHECK(f.hero.strength() == 1);  // Turn 5 still has the bonus.
+  f.battle.EndPlayerTurn();
+  CHECK(f.battle.turn() == 6);
+  CHECK(f.hero.strength() == 0);
+}
+
 // ---- Heroes and preset decks ----------------------------------------
 
 void TestHeroRoster() {
@@ -2427,6 +2563,12 @@ int main() {
       {"slime king heavy attack stuns the hero",
        TestSlimeKingHeavyAttackStunsTheHero},
       {"enemy tags and gold", TestEnemyTagsAndGold},
+      {"victory pays gold by enemy tag", TestVictoryPaysGoldByEnemyTag},
+      {"reward cards are new and taken once",
+       TestRewardCardsAreNewAndTakenOnce},
+      {"shop needs a rest point and gold", TestShopNeedsARestPointAndGold},
+      {"shop items work", TestShopItemsWork},
+      {"strength potion lasts five turns", TestStrengthPotionLastsFiveTurns},
       {"log order", TestLogOrder},
       {"legacy shortcut", TestLegacyShortcut},
       {"edge rules", TestEdgeRules},

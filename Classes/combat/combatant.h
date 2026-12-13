@@ -106,6 +106,8 @@ class Combatant {
 
   // Adds status stacks. Negative values count as 0.
   void AddStrength(int stacks);
+  // Removes up to `stacks` strength, never going below 0.
+  void RemoveStrength(int stacks);
   void AddDexterity(int stacks);
   void AddVulnerable(int turns);
   void AddWeak(int turns);

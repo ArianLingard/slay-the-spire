@@ -11,6 +11,7 @@
 
 #include "cocos2d.h"
 #include "combat/battle.h"
+#include "gallery/card_catalog.h"
 #include "run/run.h"
 #include "scenes/scene_manager.h"
 #include "ui/card_view.h"
@@ -24,6 +25,7 @@ namespace sts::scenes {
 namespace {
 
 constexpr char kRefreshKey[] = "game_scene_refresh";
+constexpr char kRewardKey[] = "game_scene_rewards";
 constexpr float kHeroPanelX = 210.0f;
 constexpr float kHeroZoneWidth = 330.0f;
 constexpr float kHeroBarWidth = 280.0f;
@@ -368,7 +370,7 @@ void GameScene::ShowResultOverlay() {
   }
   ui::AddLabel(overlay, title, ui::kTitleFontSize,
                settlement->won ? ui::TitleColor() : ui::WarningColor(),
-               cocos2d::Vec2(center_x, 560.0f));
+               cocos2d::Vec2(center_x, 650.0f));
 
   const combat::BattleSummary& summary = settlement->summary;
   auto* stats = ui::AddLabel(
@@ -379,12 +381,24 @@ void GameScene::ShowResultOverlay() {
           std::to_string(settlement->hero_hp) + "/" +
           std::to_string(settlement->hero_max_hp) + "（本关损失 " +
           std::to_string(summary.hero_hp_lost) + "）",
-      ui::kBodyFontSize, ui::TextColor(), cocos2d::Vec2(center_x, 440.0f));
+      ui::kBodyFontSize, ui::TextColor(), cocos2d::Vec2(center_x, 565.0f));
   if (stats != nullptr) {
     stats->setAlignment(cocos2d::TextHAlignment::CENTER);
   }
+  if (settlement->won) {
+    ui::AddLabel(overlay,
+                 "获得金币 +" + std::to_string(settlement->gold_earned) +
+                     "（共 " + std::to_string(settlement->gold_total) + "）",
+                 ui::kBodyFontSize, ui::TitleColor(),
+                 cocos2d::Vec2(center_x, 495.0f));
+  }
 
-  float button_y = 330.0f;
+  reward_layer_ = cocos2d::Node::create();
+  overlay->addChild(reward_layer_);
+  result_overlay_ = overlay;
+  BuildRewards();
+
+  float button_y = 150.0f;
   if (settlement->won && !settlement->run_finished) {
     ui::AddButton(overlay, "选择下一关", cocos2d::Vec2(center_x, button_y),
                   []() { GoTo(SceneId::kLevelMap); });
@@ -401,7 +415,46 @@ void GameScene::ShowResultOverlay() {
   ui::AddButton(overlay, "返回主菜单", cocos2d::Vec2(center_x, button_y),
                 []() { GoTo(SceneId::kMainMenu); });
   addChild(overlay, 10);
-  result_overlay_ = overlay;
+}
+
+void GameScene::BuildRewards() {
+  reward_layer_->removeAllChildren();
+  const std::vector<run::RewardCard>& rewards = run_->reward_cards();
+  if (rewards.empty()) {
+    return;
+  }
+  const float center_x = ui::kDesignWidth / 2.0f;
+  ui::AddLabel(reward_layer_,
+               "选择要加入牌组的牌（可任意选取，进入下一关前有效）", 22.0f,
+               ui::MutedTextColor(), cocos2d::Vec2(center_x, 440.0f));
+  const gallery::CardCatalog& catalog = gallery::CardCatalog::Default();
+  const float first_x =
+      center_x - 170.0f * static_cast<float>(rewards.size() - 1) / 2.0f;
+  for (std::size_t i = 0; i < rewards.size(); ++i) {
+    const gallery::CardEntry* entry = catalog.Find(rewards[i].card_id);
+    if (entry == nullptr) {
+      continue;
+    }
+    const float x = first_x + 170.0f * static_cast<float>(i);
+    const bool taken = rewards[i].taken;
+    auto* view = ui::CardView::Create(
+        entry->name, entry->cost, entry->kind, entry->description, !taken,
+        false, [this, i]() {
+          if (run_->TakeRewardCard(i)) {
+            // The click comes from the card being replaced; rebuild later.
+            scheduleOnce([this](float) { BuildRewards(); }, 0.0f,
+                         kRewardKey);
+          }
+        });
+    if (view != nullptr) {
+      view->setPosition(x, 320.0f);
+      reward_layer_->addChild(view);
+    }
+    ui::AddLabel(reward_layer_, taken ? "已加入牌组" : "点击加入",
+                 ui::kSmallFontSize,
+                 taken ? ui::MutedTextColor() : ui::TextColor(),
+                 cocos2d::Vec2(x, 212.0f));
+  }
 }
 
 void GameScene::OnCardClicked(std::size_t hand_index) {

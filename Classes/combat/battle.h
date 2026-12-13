@@ -68,6 +68,10 @@ class Battle {
   // begins the first player turn. Does nothing unless the phase is kSetup.
   void Start();
 
+  // Gives the hero `amount` extra strength (damage per hit) for the first
+  // `turns` turns of this battle. Call before Start().
+  void GrantStrength(int amount, int turns);
+
   // Tries to play the hand card at `hand_index` on `target`. The side must
   // match the card (attack -> enemy, defend -> hero). See PlayResult for why
   // a play can be refused; last_message() describes the outcome either way.
@@ -123,6 +127,8 @@ class Battle {
   BattleLog log_;
   BattlePhase phase_ = BattlePhase::kSetup;
   int turn_ = 0;
+  int bonus_strength_ = 0;
+  int bonus_strength_turns_ = 0;
   int cards_played_ = 0;
   CardPlayContext play_context_;
   int enemies_defeated_ = 0;

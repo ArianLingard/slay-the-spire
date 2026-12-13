@@ -52,6 +52,14 @@ BattleSummary Battle::summary() const {
   return summary;
 }
 
+void Battle::GrantStrength(int amount, int turns) {
+  if (phase_ != BattlePhase::kSetup) {
+    return;
+  }
+  bonus_strength_ = std::max(0, amount);
+  bonus_strength_turns_ = std::max(0, turns);
+}
+
 void Battle::Start() {
   if (phase_ != BattlePhase::kSetup) {
     return;
@@ -59,6 +67,11 @@ void Battle::Start() {
   hero_hp_at_start_ = hero_.hp();
   log_.Add("战斗开始：" + hero_.name() + " 对阵 " + EnemyNames(enemies_));
   deck_.Reset();
+  if (bonus_strength_ > 0 && bonus_strength_turns_ > 0) {
+    hero_.AddStrength(bonus_strength_);
+    log_.Add(hero_.name() + " 的伤害 +" + std::to_string(bonus_strength_) +
+             "，持续 " + std::to_string(bonus_strength_turns_) + " 回合");
+  }
   for (auto& enemy : enemies_) {
     enemy->ChooseNextIntent(hero_);
   }
@@ -72,6 +85,11 @@ void Battle::BeginPlayerTurn() {
     phase_ = BattlePhase::kPlayerTurn;
     ++turn_;
     play_context_ = CardPlayContext();
+    if (bonus_strength_ > 0 && turn_ == bonus_strength_turns_ + 1) {
+      hero_.RemoveStrength(bonus_strength_);
+      bonus_strength_ = 0;
+      log_.Add(hero_.name() + " 的伤害加成消失了");
+    }
 
     // Poison and burn tick at the start of their owner's turn and ignore
     // block. Poison also makes the hero skip the turn.
