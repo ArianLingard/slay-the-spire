@@ -164,9 +164,9 @@ bool LevelMapScene::Init() {
                        },
                        24.0f);
   }
-  ui::AddSizedButton(this, "返回主菜单", cocos2d::Size(240.0f, 52.0f),
+  ui::AddSizedButton(this, "返回地图选择", cocos2d::Size(240.0f, 52.0f),
                      cocos2d::Vec2(center_x, 60.0f),
-                     []() { GoTo(SceneId::kMainMenu); }, 24.0f);
+                     []() { GoTo(SceneId::kMapSelect); }, 24.0f);
   return true;
 }
 
