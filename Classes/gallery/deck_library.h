@@ -19,7 +19,7 @@ struct DeckEntry {
   std::vector<std::string> card_ids;
 };
 
-// The five built-in decks, one per hero. Read-only.
+// The four built-in decks, one per hero. Read-only.
 const std::vector<DeckEntry>& PresetDecks();
 
 // The custom decks made in the deck editor. They are read from disk on first

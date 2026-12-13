@@ -8,15 +8,13 @@ namespace sts::run {
 HeroTemplate HeroForSlot(int slot) {
   switch (slot) {
     case 1:
-      return HeroTemplate{"守誓者", "护盾 / 荆棘 / 续航", 90, 3, 2};
+      return HeroTemplate{"护卫", "格挡 / 盾击 / 急救", 90, 3, 2};
     case 2:
-      return HeroTemplate{"游侠", "多段 / 抽牌 / 节奏", 70, 3, 3};
+      return HeroTemplate{"刺客", "中毒 / 重抽 / 爆发", 60, 3, 3};
     case 3:
-      return HeroTemplate{"咒术师", "易伤 / 减益 / 爆发", 65, 3, 4};
-    case 4:
-      return HeroTemplate{"影刃", "中毒 / 弃牌 / 持续伤害", 60, 3, 5};
+      return HeroTemplate{"法师", "冰冻 / 灼烧 / 全体攻击", 65, 3, 4};
     default:
-      return HeroTemplate{"铁卫", "力量 / 卖血 / 单段高伤", 80, 3, 1};
+      return HeroTemplate{"战士", "劈砍 / 重击 / 均衡", 80, 3, 1};
   }
 }
 

@@ -21,6 +21,7 @@ namespace {
 
 using combat::CardKind;
 using combat::CardSpec;
+using combat::TargetScope;
 
 std::vector<std::unique_ptr<combat::Card>> BuildStarterCards(
     const HeroTemplate& hero) {
@@ -96,7 +97,7 @@ std::vector<CardSpec> DeckRecipeForHero(const HeroTemplate& hero) {
   }
 
   // Fallback for a missing preset deck: the plain warrior deck.
-  for (int i = 0; i < 5; ++i) {
+  for (int i = 0; i < 4; ++i) {
     CardSpec strike;
     strike.kind = CardKind::kAttack;
     strike.name = "打击";
@@ -112,12 +113,19 @@ std::vector<CardSpec> DeckRecipeForHero(const HeroTemplate& hero) {
     defend.block = 5;
     recipe.push_back(defend);
   }
+  CardSpec cleave;
+  cleave.kind = CardKind::kAttack;
+  cleave.name = "劈砍";
+  cleave.cost = 2;
+  cleave.damage = 6;
+  cleave.scope = TargetScope::kTargetAndBehind;
+  recipe.push_back(cleave);
   CardSpec heavy;
   heavy.kind = CardKind::kAttack;
   heavy.name = "重击";
   heavy.cost = 2;
   heavy.damage = 8;
-  heavy.vulnerable = 2;
+  heavy.stun = 1;
   recipe.push_back(heavy);
   return recipe;
 }

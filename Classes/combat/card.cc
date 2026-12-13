@@ -57,19 +57,35 @@ std::string ConditionText(CardCondition condition) {
   return "";
 }
 
+std::string JoinedNames(const std::vector<std::string>& names) {
+  std::string joined;
+  for (const std::string& name : names) {
+    if (!joined.empty()) {
+      joined += "、";
+    }
+    joined += name;
+  }
+  return joined;
+}
+
 }  // namespace
 
 Card::Card(std::string name, int cost, CardKind kind, TargetSide target,
-           TargetScope scope)
+           TargetScope scope, std::string description, bool exhaust,
+           bool requires_card_choice, bool fire)
     : name_(std::move(name)),
       cost_(std::max(0, cost)),
       kind_(kind),
       target_(target),
-      scope_(scope) {}
+      scope_(scope),
+      description_(std::move(description)),
+      exhaust_(exhaust),
+      requires_card_choice_(requires_card_choice),
+      fire_(fire) {}
 
 AttackCard::AttackCard(std::string name, int cost, int damage)
     : Card(std::move(name), cost, CardKind::kAttack, TargetSide::kEnemy,
-           TargetScope::kSingle),
+           TargetScope::kSingle, std::to_string(std::max(0, damage)) + "伤"),
       damage_(std::max(0, damage)) {}
 
 void AttackCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
@@ -85,7 +101,10 @@ void AttackCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
                      std::to_string(result.damage) + " 点伤害（护盾吸收 " +
                      std::to_string(result.blocked) + "，损失生命 " +
                      std::to_string(result.hp_lost);
-  if (result.thorns > 0) {
+  if (result.dodged) {
+    line = hero.name() + " 使用「" + name() + "」，被 " + target.name() +
+           " 闪避";
+  } else if (result.thorns > 0) {
     line += "；反伤 " + std::to_string(result.thorns) +
             " 点，攻击者护盾吸收 " +
             std::to_string(result.thorns_blocked) + "，损失生命 " +
@@ -94,17 +113,22 @@ void AttackCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
   if (result.weak_applied > 0) {
     line += "；攻击者获得 " + std::to_string(result.weak_applied) + " 层虚弱";
   }
-  line += "）";
+  if (result.armor_burned) {
+    line += "；藤甲被火焰烧毁";
+  }
+  if (!result.dodged) {
+    line += "）";
+  }
   log.Add(line);
 }
 
 std::string AttackCard::Description() const {
-  return "造成 " + std::to_string(damage_) + " 点伤害";
+  return std::to_string(damage_) + "伤";
 }
 
 DefendCard::DefendCard(std::string name, int cost, int block)
     : Card(std::move(name), cost, CardKind::kSkill, TargetSide::kHero,
-           TargetScope::kSingle),
+           TargetScope::kSingle, std::to_string(std::max(0, block)) + "防"),
       block_(std::max(0, block)) {}
 
 void DefendCard::Play(Hero& hero,
@@ -119,34 +143,16 @@ void DefendCard::Play(Hero& hero,
 }
 
 std::string DefendCard::Description() const {
-  return "获得 " + std::to_string(block_) + " 点护盾";
+  return std::to_string(block_) + "防";
 }
 
-EffectCard::EffectCard(std::string name, int cost, CardKind kind, int damage,
-                       int hits, int block, int vulnerable, int poison,
-                       int draw, int discard, CardCondition condition,
-                       int bonus_damage, int bonus_block, int bonus_draw,
-                       TargetScope scope, int turn_thorns,
-                       int damage_reduction, int evasion,
-                       int weak_retaliation)
-    : Card(std::move(name), cost, kind,
-           kind == CardKind::kAttack ? TargetSide::kEnemy : TargetSide::kHero,
-           scope),
-      damage_(std::max(0, damage)),
-      hits_(std::max(1, hits)),
-      block_(std::max(0, block)),
-      vulnerable_(std::max(0, vulnerable)),
-      poison_(std::max(0, poison)),
-      draw_(std::max(0, draw)),
-      discard_(std::max(0, discard)),
-      condition_(condition),
-      bonus_damage_(std::max(0, bonus_damage)),
-      bonus_block_(std::max(0, bonus_block)),
-      bonus_draw_(std::max(0, bonus_draw)),
-      turn_thorns_(std::max(0, turn_thorns)),
-      damage_reduction_(std::max(0, damage_reduction)),
-      evasion_(std::max(0, evasion)),
-      weak_retaliation_(std::max(0, weak_retaliation)) {}
+EffectCard::EffectCard(const CardSpec& spec)
+    : Card(spec.name, spec.cost, spec.kind,
+           spec.kind == CardKind::kAttack ? TargetSide::kEnemy
+                                          : TargetSide::kHero,
+           spec.scope, spec.description, spec.exhaust, spec.redraw_choice,
+           spec.fire),
+      spec_(spec) {}
 
 void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
                       Deck& deck, BattleLog& log,
@@ -155,13 +161,28 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
   // multi-target card applies the same bonus to every target.
   Combatant* primary = targets.empty() ? &hero : targets.front();
   const bool bonus =
-      primary != nullptr && condition_ != CardCondition::kNone &&
-      ConditionMet(condition_, hero, *primary, deck, context);
-  const int bonus_damage = bonus ? bonus_damage_ : 0;
-  const int bonus_block = bonus ? bonus_block_ : 0;
-  const int bonus_draw = bonus ? bonus_draw_ : 0;
+      primary != nullptr && spec_.condition != CardCondition::kNone &&
+      ConditionMet(spec_.condition, hero, *primary, deck, context);
+  const int bonus_damage = bonus ? spec_.bonus_damage : 0;
+  const int bonus_block = bonus ? spec_.bonus_block : 0;
+  const int bonus_draw = bonus ? spec_.bonus_draw : 0;
 
-  if (damage_ > 0 || bonus_damage > 0) {
+  // Block is gained before the damage so a shield bash can absorb the thorns
+  // of the enemy it hits.
+  const int total_block = spec_.block + bonus_block;
+  if (total_block > 0) {
+    const int before = hero.block();
+    hero.GainBlock(total_block);
+    std::string line = hero.name() + " 使用「" + name() + "」，获得 " +
+                       std::to_string(hero.block() - before) + " 点护盾";
+    if (bonus_block > 0) {
+      line += "（条件效果 +" + std::to_string(bonus_block) + "）";
+    }
+    line += "（当前护盾 " + std::to_string(hero.block()) + "）";
+    log.Add(line);
+  }
+
+  if (spec_.damage > 0 || bonus_damage > 0) {
     for (Combatant* target : targets) {
       // Thorns can kill the hero in the middle of a multi-target card.
       if (!hero.IsAlive()) {
@@ -178,9 +199,13 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
       int thorns_hp_lost = 0;
       int weak_applied = 0;
       int hits_done = 0;
-      for (int i = 0; i < hits_ && target->IsAlive(); ++i) {
-        const int hit_damage = damage_ + (i == 0 ? bonus_damage : 0);
-        const DamageResult result = target->TakeAttackDamage(hit_damage, hero);
+      bool dodged = false;
+      bool armor_burned = false;
+      const int hits = std::max(1, spec_.hits);
+      for (int i = 0; i < hits && target->IsAlive(); ++i) {
+        const int hit_damage = spec_.damage + (i == 0 ? bonus_damage : 0);
+        const DamageResult result =
+            target->TakeAttackDamage(hit_damage, hero, spec_.fire);
         total += result.damage;
         blocked += result.blocked;
         hp_lost += result.hp_lost;
@@ -188,16 +213,21 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
         thorns_blocked += result.thorns_blocked;
         thorns_hp_lost += result.thorns_hp_lost;
         weak_applied += result.weak_applied;
+        dodged = dodged || result.dodged;
+        armor_burned = armor_burned || result.armor_burned;
         ++hits_done;
       }
       std::string line = hero.name() + " 使用「" + name() + "」，对 " +
                          target->name() + " 造成 " +
                          std::to_string(total) + " 点伤害";
-      if (hits_ > 1) {
+      if (hits > 1) {
         line += "（" + std::to_string(hits_done) + " 次）";
       }
       line += "（护盾吸收 " + std::to_string(blocked) + "，损失生命 " +
               std::to_string(hp_lost);
+      if (dodged) {
+        line += "，攻击被闪避";
+      }
       if (bonus_damage > 0) {
         line += "，条件效果 +" + std::to_string(bonus_damage);
       }
@@ -209,58 +239,107 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
       if (weak_applied > 0) {
         line += "；攻击者获得 " + std::to_string(weak_applied) + " 层虚弱";
       }
+      if (armor_burned) {
+        line += "；藤甲被火焰烧毁";
+      }
       line += "）";
       log.Add(line);
     }
   }
-  const int total_block = block_ + bonus_block;
-  if (total_block > 0) {
-    const int before = hero.block();
-    hero.GainBlock(total_block);
-    std::string line = hero.name() + " 使用「" + name() + "」，获得 " +
-                       std::to_string(hero.block() - before) + " 点护盾";
-    if (bonus_block > 0) {
-      line += "（条件效果 +" + std::to_string(bonus_block) + "）";
-    }
-    line += "（当前护盾 " + std::to_string(hero.block()) + "）";
-    log.Add(line);
+  if (spec_.heal > 0) {
+    const int healed = hero.Heal(spec_.heal);
+    log.Add(hero.name() + " 回复 " + std::to_string(healed) +
+            " 点生命（当前生命 " + std::to_string(hero.hp()) + "）");
   }
-  if (turn_thorns_ > 0) {
-    hero.AddTurnThorns(turn_thorns_);
-    log.Add(hero.name() + " 获得 " + std::to_string(turn_thorns_) +
+  if (spec_.self_damage > 0) {
+    const int before = hero.hp();
+    hero.TakeDamage(spec_.self_damage);
+    log.Add(hero.name() + " 因「" + name() + "」损失 " +
+            std::to_string(before - hero.hp()) + " 点生命（当前生命 " +
+            std::to_string(hero.hp()) + "）");
+  }
+  if (spec_.turn_thorns > 0) {
+    hero.AddTurnThorns(spec_.turn_thorns);
+    log.Add(hero.name() + " 获得 " + std::to_string(spec_.turn_thorns) +
             " 点荆棘（本回合受攻击时反伤）");
   }
-  if (damage_reduction_ > 0) {
-    hero.AddDamageReduction(damage_reduction_);
-    log.Add(hero.name() + " 本回合下一次受到的伤害减少 " +
-            std::to_string(damage_reduction_) + " 点");
+  if (spec_.thorn_armor > 0) {
+    hero.AddThornArmor(spec_.thorn_armor);
+    log.Add(hero.name() + " 获得藤甲：" + std::to_string(spec_.thorn_armor) +
+            " 点荆棘，遇到火属性攻击时脱落");
   }
-  if (evasion_ > 0) {
+  if (spec_.damage_reduction > 0) {
+    hero.AddDamageReduction(spec_.damage_reduction);
+    log.Add(hero.name() + " 本回合下一次受到的伤害减少 " +
+            std::to_string(spec_.damage_reduction) + " 点");
+  }
+  if (spec_.evasion > 0) {
     hero.EnableEvasion();
     log.Add(hero.name() + " 本回合下一次受到攻击时护盾翻倍");
   }
-  if (weak_retaliation_ > 0) {
-    hero.AddWeakRetaliation(weak_retaliation_);
+  if (spec_.weak_retaliation > 0) {
+    hero.AddWeakRetaliation(spec_.weak_retaliation);
     log.Add(hero.name() + " 本回合受到攻击时，对攻击者施加 " +
-            std::to_string(weak_retaliation_) + " 层虚弱");
+            std::to_string(spec_.weak_retaliation) + " 层虚弱");
+  }
+  if (spec_.focus > 0) {
+    hero.AddFocus(spec_.focus);
+    log.Add(hero.name() + " 获得专注：接下来 2 回合每次攻击 +3 伤害");
+  }
+  if (spec_.fortify > 0) {
+    hero.AddFortify(spec_.fortify);
+    log.Add(hero.name() + " 进入固守，下一回合无法行动");
+  }
+  if (spec_.purify) {
+    hero.ClearNegativeStatuses();
+    log.Add(hero.name() + " 清除了所有负面状态");
+  }
+  if (spec_.refill_energy) {
+    hero.RefillEnergy();
+    log.Add(hero.name() + " 能量回满至 " + std::to_string(hero.energy()));
   }
   for (Combatant* target : targets) {
     if (target == nullptr || !target->IsAlive()) {
       continue;
     }
-    if (vulnerable_ > 0) {
-      target->AddVulnerable(vulnerable_);
-      log.Add(target->name() + " 获得 " + std::to_string(vulnerable_) +
+    if (spec_.vulnerable > 0) {
+      target->AddVulnerable(spec_.vulnerable);
+      log.Add(target->name() + " 获得 " + std::to_string(spec_.vulnerable) +
               " 层易伤（当前 " + std::to_string(target->vulnerable()) +
               " 层）");
     }
-    if (poison_ > 0) {
-      target->AddPoison(poison_);
-      log.Add(target->name() + " 获得 " + std::to_string(poison_) +
-              " 层中毒（当前 " + std::to_string(target->poison()) + " 层）");
+    if (spec_.poison > 0) {
+      target->AddPoison(spec_.poison);
+      log.Add(target->name() + " 中毒 " + std::to_string(spec_.poison) +
+              " 回合（下一回合无法行动并损失 2 点生命）");
+    }
+    if (spec_.burn > 0) {
+      target->AddBurn(spec_.burn);
+      log.Add(target->name() + " 灼烧 " + std::to_string(spec_.burn) +
+              " 回合（每回合损失 1 点生命）");
+    }
+    if (spec_.freeze > 0) {
+      target->AddFreeze(spec_.freeze);
+      log.Add(target->name() + " 被冰冻，下一回合无法行动");
+    }
+    if (spec_.stun > 0) {
+      target->AddStun(spec_.stun);
+      log.Add(target->name() + " 眩晕：下一回合被攻击时每次多受 2 点伤害");
     }
   }
-  const int total_draw = draw_ + bonus_draw;
+  if (spec_.flow) {
+    // The flow card itself counts as the last action taken this turn.
+    hero.EnableFlow(context.cards_played_this_turn + 1);
+    log.Add(hero.name() + " 进入心流：本回合不再出牌则下回合闪避第一次攻击");
+  }
+  if (spec_.refresh_hand) {
+    const int count = deck.hand_size();
+    deck.DiscardHand();
+    const int drawn = deck.Draw(count);
+    log.Add(hero.name() + " 重抽了所有手牌（弃 " + std::to_string(count) +
+            " 张，抽 " + std::to_string(drawn) + " 张）");
+  }
+  const int total_draw = spec_.draw + bonus_draw;
   if (total_draw > 0) {
     const int drawn = deck.Draw(total_draw);
     std::string line =
@@ -270,30 +349,27 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
     }
     log.Add(line);
   }
-  if (discard_ > 0) {
-    const std::vector<std::string> names = deck.DiscardRandom(discard_);
+  if (spec_.discard > 0) {
+    const std::vector<std::string> names = deck.DiscardRandom(spec_.discard);
     if (names.empty()) {
       log.Add(hero.name() + " 没有可弃的牌");
     } else {
-      std::string joined;
-      for (const std::string& card_name : names) {
-        if (!joined.empty()) {
-          joined += "、";
-        }
-        joined += card_name;
-      }
-      log.Add(hero.name() + " 弃掉了「" + joined + "」");
+      log.Add(hero.name() + " 弃掉了「" + JoinedNames(names) + "」");
     }
   }
 }
 
 std::string EffectCard::Description() const {
+  if (!spec_.description.empty()) {
+    return spec_.description;
+  }
   std::string text;
-  if (damage_ > 0) {
-    text = scope() == TargetScope::kAllEnemies ? "对所有敌人造成 " : "造成 ";
-    text += std::to_string(damage_) + " 点伤害";
-    if (hits_ > 1) {
-      text += "，" + std::to_string(hits_) + " 次";
+  if (spec_.damage > 0) {
+    text = spec_.scope == TargetScope::kAllEnemies ? "对所有敌人造成 "
+                                                   : "造成 ";
+    text += std::to_string(spec_.damage) + " 点伤害";
+    if (spec_.hits > 1) {
+      text += "，" + std::to_string(spec_.hits) + " 次";
     }
   }
   auto append = [&text](const std::string& part) {
@@ -302,82 +378,128 @@ std::string EffectCard::Description() const {
     }
     text += part;
   };
-  if (block_ > 0) {
-    append("获得 " + std::to_string(block_) + " 点护盾");
+  if (spec_.block > 0) {
+    append("获得 " + std::to_string(spec_.block) + " 点护盾");
   }
-  if (turn_thorns_ > 0) {
-    append("本回合受攻击时反伤 " + std::to_string(turn_thorns_));
+  if (spec_.heal > 0) {
+    append("回复 " + std::to_string(spec_.heal) + " 点生命");
   }
-  if (damage_reduction_ > 0) {
+  if (spec_.self_damage > 0) {
+    append("自身失去 " + std::to_string(spec_.self_damage) + " 点生命");
+  }
+  if (spec_.turn_thorns > 0) {
+    append("本回合受攻击时反伤 " + std::to_string(spec_.turn_thorns));
+  }
+  if (spec_.thorn_armor > 0) {
+    append("获得藤甲：受击时反伤 " + std::to_string(spec_.thorn_armor) +
+           "，遇火脱落");
+  }
+  if (spec_.damage_reduction > 0) {
     append("本回合下一次受到的伤害减少 " +
-           std::to_string(damage_reduction_));
+           std::to_string(spec_.damage_reduction));
   }
-  if (evasion_ > 0) {
+  if (spec_.evasion > 0) {
     append("本回合下一次受到攻击时护盾翻倍");
   }
-  if (weak_retaliation_ > 0) {
+  if (spec_.weak_retaliation > 0) {
     append("本回合受到攻击时，对攻击者施加 " +
-           std::to_string(weak_retaliation_) + " 层虚弱");
+           std::to_string(spec_.weak_retaliation) + " 层虚弱");
   }
-  if (vulnerable_ > 0) {
-    append("施加 " + std::to_string(vulnerable_) + " 层易伤");
+  if (spec_.vulnerable > 0) {
+    append("施加 " + std::to_string(spec_.vulnerable) + " 层易伤");
   }
-  if (poison_ > 0) {
-    append("施加 " + std::to_string(poison_) + " 层中毒");
+  if (spec_.poison > 0) {
+    append("施加 " + std::to_string(spec_.poison) + " 回合中毒");
   }
-  if (draw_ > 0) {
-    append("抽 " + std::to_string(draw_) + " 张牌");
+  if (spec_.burn > 0) {
+    append("施加 " + std::to_string(spec_.burn) + " 回合灼烧");
   }
-  if (discard_ > 0) {
-    append("随机弃 " + std::to_string(discard_) + " 张牌");
+  if (spec_.freeze > 0) {
+    append("冰冻目标");
   }
-  const std::string condition = ConditionText(condition_);
+  if (spec_.stun > 0) {
+    append("眩晕目标");
+  }
+  if (spec_.focus > 0) {
+    append("获得专注");
+  }
+  if (spec_.fortify > 0) {
+    append("下一回合固守");
+  }
+  if (spec_.flow) {
+    append("心流");
+  }
+  if (spec_.purify) {
+    append("清除自身负面状态");
+  }
+  if (spec_.refill_energy) {
+    append("能量回满");
+  }
+  if (spec_.refresh_hand) {
+    append("重抽所有手牌");
+  }
+  if (spec_.redraw_choice) {
+    append("选择一张手牌重抽");
+  }
+  if (spec_.draw > 0) {
+    append("抽 " + std::to_string(spec_.draw) + " 张牌");
+  }
+  if (spec_.discard > 0) {
+    append("随机弃 " + std::to_string(spec_.discard) + " 张牌");
+  }
+  if (spec_.exhaust) {
+    append("消耗");
+  }
+  const std::string condition = ConditionText(spec_.condition);
   if (!condition.empty()) {
-    if (bonus_damage_ > 0) {
+    if (spec_.bonus_damage > 0) {
       append("若" + condition + "，额外造成 " +
-             std::to_string(bonus_damage_) + " 点伤害");
+             std::to_string(spec_.bonus_damage) + " 点伤害");
     }
-    if (bonus_block_ > 0) {
+    if (spec_.bonus_block > 0) {
       append("若" + condition + "，额外获得 " +
-             std::to_string(bonus_block_) + " 点护盾");
+             std::to_string(spec_.bonus_block) + " 点护盾");
     }
-    if (bonus_draw_ > 0) {
+    if (spec_.bonus_draw > 0) {
       append("若" + condition + "，额外抽 " +
-             std::to_string(bonus_draw_) + " 张牌");
+             std::to_string(spec_.bonus_draw) + " 张牌");
     }
   }
   return text;
 }
 
 std::unique_ptr<Card> MakeCard(const CardSpec& spec) {
-  const int hits = std::max(1, spec.hits);
   const bool has_condition =
       spec.condition != CardCondition::kNone || spec.bonus_damage != 0 ||
       spec.bonus_block != 0 || spec.bonus_draw != 0;
   const bool has_reactive =
       spec.turn_thorns != 0 || spec.damage_reduction != 0 ||
       spec.evasion != 0 || spec.weak_retaliation != 0;
+  const bool has_new_effect =
+      spec.burn != 0 || spec.freeze != 0 || spec.stun != 0 ||
+      spec.fortify != 0 || spec.focus != 0 || spec.flow || spec.heal != 0 ||
+      spec.self_damage != 0 || spec.thorn_armor != 0 || spec.purify ||
+      spec.refill_energy || spec.refresh_hand || spec.redraw_choice ||
+      spec.exhaust || spec.fire;
   const bool plain_attack =
-      spec.kind == CardKind::kAttack && hits == 1 &&
+      spec.kind == CardKind::kAttack && std::max(1, spec.hits) == 1 &&
       spec.scope == TargetScope::kSingle && spec.block == 0 &&
       spec.vulnerable == 0 && spec.poison == 0 && spec.draw == 0 &&
-      spec.discard == 0 && !has_condition && !has_reactive;
+      spec.discard == 0 && !has_condition && !has_reactive &&
+      !has_new_effect && spec.description.empty();
   if (plain_attack) {
     return std::make_unique<AttackCard>(spec.name, spec.cost, spec.damage);
   }
   const bool plain_skill =
-      spec.kind == CardKind::kSkill && spec.damage == 0 && hits == 1 &&
-      spec.vulnerable == 0 && spec.poison == 0 && spec.draw == 0 &&
-      spec.discard == 0 && !has_condition && !has_reactive;
+      spec.kind == CardKind::kSkill && spec.damage == 0 &&
+      std::max(1, spec.hits) == 1 && spec.vulnerable == 0 &&
+      spec.poison == 0 && spec.draw == 0 && spec.discard == 0 &&
+      !has_condition && !has_reactive && !has_new_effect &&
+      spec.description.empty();
   if (plain_skill) {
     return std::make_unique<DefendCard>(spec.name, spec.cost, spec.block);
   }
-  return std::make_unique<EffectCard>(
-      spec.name, spec.cost, spec.kind, spec.damage, hits, spec.block,
-      spec.vulnerable, spec.poison, spec.draw, spec.discard, spec.condition,
-      spec.bonus_damage, spec.bonus_block, spec.bonus_draw, spec.scope,
-      spec.turn_thorns, spec.damage_reduction, spec.evasion,
-      spec.weak_retaliation);
+  return std::make_unique<EffectCard>(spec);
 }
 
 }  // namespace sts::combat

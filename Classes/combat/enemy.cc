@@ -45,6 +45,7 @@ void Enemy::ChooseNextIntent(const Hero& hero) {
 }
 
 void Enemy::TakeTurn(Hero& hero, BattleLog& log) {
+  const bool poisoned = poison() > 0;
   const int poison_damage = TickPoison();
   if (poison_damage > 0) {
     log.Add(name() + " 受到 " + std::to_string(poison_damage) +
@@ -54,8 +55,31 @@ void Enemy::TakeTurn(Hero& hero, BattleLog& log) {
     log.Add(name() + " 被毒倒了");
     return;
   }
+  const int burn_damage = TickBurn();
+  if (burn_damage > 0) {
+    log.Add(name() + " 受到 " + std::to_string(burn_damage) +
+            " 点灼烧伤害（剩余 " + std::to_string(burn()) + " 层）");
+  }
+  if (!IsAlive()) {
+    log.Add(name() + " 被烧倒了");
+    return;
+  }
   OnTurnStart();
-  ExecuteIntent(hero, log);
+  std::string skip_reason;
+  if (poisoned) {
+    skip_reason = "中毒发作";
+  } else {
+    const bool frozen = freeze() > 0;
+    const bool fortified = fortify() > 0;
+    if (ConsumeSkipTurn()) {
+      skip_reason = frozen ? "被冰冻" : (fortified ? "处于固守" : "");
+    }
+  }
+  if (!skip_reason.empty()) {
+    log.Add(name() + " " + skip_reason + "，无法行动");
+  } else {
+    ExecuteIntent(hero, log);
+  }
   const int healed = TickRegeneration();
   if (healed > 0) {
     log.Add(name() + " 再生回复 " + std::to_string(healed) +

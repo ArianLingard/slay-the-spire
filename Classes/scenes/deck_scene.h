@@ -12,7 +12,7 @@
 
 namespace sts::scenes {
 
-// The deck page: a scrollable list of the five preset decks and the player's
+// The deck page: a scrollable list of the four preset decks and the player's
 // custom decks. Clicking a deck shows its cards; the dashed card at the
 // bottom of the list opens the deck editor.
 class DeckScene : public RebuildableScene {

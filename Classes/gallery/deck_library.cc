@@ -94,21 +94,18 @@ void AddLine(std::string* out, const char* key, const std::string& value) {
 const std::vector<DeckEntry>& PresetDecks() {
   // Allocated once and never freed, so no static destructor runs.
   static const auto* decks = new std::vector<DeckEntry>({
-      {1, "铁卫", "高生命，稳扎稳打的基础卡组。",
-       {"strike", "strike", "strike", "strike", "strike", "defend",
-        "defend", "defend", "defend", "heavy_blade"}},
-      {2, "守誓者", "以格挡和反击拖垮对手。",
+      {1, "战士", "均衡的近战英雄，用劈砍和重击压制敌人。",
        {"strike", "strike", "strike", "strike", "defend", "defend",
-        "defend", "defend", "defend", "shield_bash"}},
-      {3, "游侠", "攻守灵活，靠连射压制敌人。",
-       {"strike", "strike", "strike", "strike", "strike", "defend",
-        "defend", "defend", "defend", "twin_shot"}},
-      {4, "咒术师", "用能量换取高额爆发。",
+        "defend", "defend", "cleave", "heavy_blade"}},
+      {2, "护卫", "以格挡、盾击和急救稳住战线。",
        {"strike", "strike", "strike", "strike", "defend", "defend",
-        "defend", "defend", "spark", "spark"}},
-      {5, "影刃", "以毒和速度解决战斗。",
+        "defend", "defend", "shield_bash", "first_aid"}},
+      {3, "刺客", "用毒刃和疾走快速解决战斗。",
        {"strike", "strike", "strike", "strike", "strike", "defend",
         "defend", "defend", "poisoned_blade", "quick_step"}},
+      {4, "法师", "以冰冻、灼烧和雷击控制全场。",
+       {"strike", "strike", "strike", "defend", "defend", "defend",
+        "defend", "frost", "spark", "lightning"}},
   });
   return *decks;
 }

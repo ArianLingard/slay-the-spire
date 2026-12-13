@@ -16,27 +16,40 @@ Combatant::Combatant(std::string name, int max_hp)
 
 DamageResult Combatant::TakeDamage(int amount) {
   DamageResult result;
-  ResolveDamage(amount, nullptr, &result);
+  ResolveDamage(amount, nullptr, false, &result);
   return result;
 }
 
-DamageResult Combatant::TakeAttackDamage(int amount, Combatant& attacker) {
+DamageResult Combatant::TakeAttackDamage(int amount, Combatant& attacker,
+                                         bool fire) {
   DamageResult result;
-  ResolveDamage(amount, &attacker, &result);
+  ResolveDamage(amount, &attacker, fire, &result);
   return result;
 }
 
-void Combatant::ResolveDamage(int amount, Combatant* attacker,
+void Combatant::ResolveDamage(int amount, Combatant* attacker, bool fire,
                               DamageResult* result) {
+  if (attacker != nullptr && dodge_next_attack_) {
+    dodge_next_attack_ = false;
+    result->dodged = true;
+    return;
+  }
+
   int damage = std::max(0, amount);
   if (attacker != nullptr) {
     damage += attacker->strength_;
+    if (attacker->focus_ > 0) {
+      damage += 3;
+    }
     if (attacker->weak_ > 0) {
       damage = damage * 3 / 4;
     }
   }
   if (vulnerable_ > 0) {
     damage = damage * 3 / 2;
+  }
+  if (stun_ > 0) {
+    damage += 2;
   }
   if (damage_reduction_ > 0) {
     damage = std::max(0, damage - damage_reduction_);
@@ -58,7 +71,11 @@ void Combatant::ResolveDamage(int amount, Combatant* attacker,
   if (attacker == nullptr || !attacker->IsAlive()) {
     return;
   }
-  const int retaliation = thorns_ + turn_thorns_;
+  if (fire && thorn_armor_ > 0) {
+    thorn_armor_ = 0;
+    result->armor_burned = true;
+  }
+  const int retaliation = thorns_ + turn_thorns_ + thorn_armor_;
   if (retaliation > 0) {
     const DamageResult reflected = attacker->TakeDamage(retaliation);
     result->thorns = reflected.damage;
@@ -78,6 +95,15 @@ void Combatant::GainBlock(int amount) {
     gained = gained * 3 / 4;
   }
   block_ += gained;
+}
+
+int Combatant::Heal(int amount) {
+  if (!IsAlive()) {
+    return 0;
+  }
+  const int healed = std::max(0, std::min(amount, max_hp_ - hp_));
+  hp_ += healed;
+  return healed;
 }
 
 void Combatant::AddStrength(int stacks) {
@@ -112,7 +138,7 @@ void Combatant::AddFrail(int turns) {
   }
 }
 
-void Combatant::AddPoison(int stacks) { poison_ += std::max(0, stacks); }
+void Combatant::AddPoison(int turns) { poison_ += std::max(0, turns); }
 
 void Combatant::AddRegeneration(int stacks) {
   regeneration_ += std::max(0, stacks);
@@ -122,6 +148,10 @@ void Combatant::AddThorns(int stacks) { thorns_ += std::max(0, stacks); }
 
 void Combatant::AddTurnThorns(int stacks) {
   turn_thorns_ += std::max(0, stacks);
+}
+
+void Combatant::AddThornArmor(int stacks) {
+  thorn_armor_ += std::max(0, stacks);
 }
 
 void Combatant::AddDamageReduction(int points) {
@@ -134,14 +164,92 @@ void Combatant::AddWeakRetaliation(int stacks) {
   weak_retaliation_ += std::max(0, stacks);
 }
 
+void Combatant::AddBurn(int turns) { burn_ += std::max(0, turns); }
+
+void Combatant::AddFreeze(int turns) { freeze_ += std::max(0, turns); }
+
+void Combatant::AddFortify(int turns) { fortify_ += std::max(0, turns); }
+
+void Combatant::AddStun(int turns) {
+  const int added = std::max(0, turns);
+  stun_ += added;
+  if (added > 0) {
+    stun_fresh_ = 1;
+  }
+}
+
+void Combatant::AddFocus(int turns) {
+  const int added = std::max(0, turns);
+  focus_ += added;
+  if (in_action_) {
+    focus_added_in_action_ += added;
+  }
+}
+
+void Combatant::EnableFlow(int cards_played_this_turn) {
+  flow_ = true;
+  flow_at_cards_ = cards_played_this_turn;
+}
+
+bool Combatant::ResolveFlow(int cards_played_this_turn) {
+  if (!flow_) {
+    return false;
+  }
+  flow_ = false;
+  if (cards_played_this_turn != flow_at_cards_) {
+    return false;
+  }
+  dodge_next_attack_ = true;
+  return true;
+}
+
 int Combatant::TickPoison() {
   if (poison_ <= 0) {
     return 0;
   }
-  const int lost = std::min(poison_, hp_);
+  const int lost = std::min(2, hp_);
   hp_ -= lost;
   --poison_;
   return lost;
+}
+
+int Combatant::TickBurn() {
+  if (burn_ <= 0) {
+    return 0;
+  }
+  const int lost = std::min(1, hp_);
+  hp_ -= lost;
+  --burn_;
+  return lost;
+}
+
+bool Combatant::ConsumeSkipTurn() {
+  if (freeze_ > 0) {
+    --freeze_;
+    return true;
+  }
+  if (fortify_ > 0) {
+    --fortify_;
+    return true;
+  }
+  return false;
+}
+
+void Combatant::TickStunEndOfOpponentTurn() {
+  if (stun_fresh_ > 0) {
+    stun_fresh_ = 0;
+    return;
+  }
+  if (stun_ > 0) {
+    --stun_;
+  }
+}
+
+void Combatant::TickFocus() {
+  if (focus_ > focus_added_in_action_) {
+    --focus_;
+  }
+  focus_added_in_action_ = 0;
 }
 
 void Combatant::TickVulnerable() {
@@ -186,6 +294,7 @@ void Combatant::BeginAction() {
   vulnerable_added_in_action_ = 0;
   weak_added_in_action_ = 0;
   frail_added_in_action_ = 0;
+  focus_added_in_action_ = 0;
 }
 
 void Combatant::BeginDefensePhase() { vulnerable_added_in_action_ = 0; }
@@ -197,6 +306,21 @@ void Combatant::ClearTurnEffects() {
   weak_retaliation_ = 0;
 }
 
+void Combatant::ClearNegativeStatuses() {
+  vulnerable_ = 0;
+  weak_ = 0;
+  frail_ = 0;
+  poison_ = 0;
+  burn_ = 0;
+  freeze_ = 0;
+  stun_ = 0;
+  fortify_ = 0;
+  vulnerable_added_in_action_ = 0;
+  weak_added_in_action_ = 0;
+  frail_added_in_action_ = 0;
+  stun_fresh_ = 0;
+}
+
 void Combatant::ClearStatuses() {
   strength_ = 0;
   dexterity_ = 0;
@@ -206,11 +330,22 @@ void Combatant::ClearStatuses() {
   poison_ = 0;
   regeneration_ = 0;
   thorns_ = 0;
+  thorn_armor_ = 0;
+  burn_ = 0;
+  freeze_ = 0;
+  stun_ = 0;
+  fortify_ = 0;
+  focus_ = 0;
+  flow_ = false;
+  flow_at_cards_ = 0;
+  dodge_next_attack_ = false;
   ClearTurnEffects();
   in_action_ = false;
   vulnerable_added_in_action_ = 0;
   weak_added_in_action_ = 0;
   frail_added_in_action_ = 0;
+  focus_added_in_action_ = 0;
+  stun_fresh_ = 0;
 }
 
 }  // namespace sts::combat

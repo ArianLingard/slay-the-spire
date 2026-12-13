@@ -33,6 +33,7 @@ Deck::Deck(std::vector<std::unique_ptr<Card>> starting_cards,
 void Deck::Reset() {
   MoveAll(&hand_, &draw_pile_);
   MoveAll(&discard_pile_, &draw_pile_);
+  MoveAll(&exhaust_pile_, &draw_pile_);
   Shuffle(&draw_pile_);
 }
 
@@ -64,11 +65,43 @@ bool Deck::PlayCard(std::size_t index, Hero& hero,
   hand_.erase(hand_.begin() + static_cast<std::ptrdiff_t>(index));
   hero.SpendEnergy(card->cost());
   card->Play(hero, targets, *this, log, context);
-  discard_pile_.push_back(std::move(card));
+  Discard(std::move(card));
   return true;
 }
 
+void Deck::Discard(std::unique_ptr<Card> card) {
+  if (card == nullptr) {
+    return;
+  }
+  if (card->exhaust()) {
+    exhaust_pile_.push_back(std::move(card));
+  } else {
+    discard_pile_.push_back(std::move(card));
+  }
+}
+
 void Deck::DiscardHand() { MoveAll(&hand_, &discard_pile_); }
+
+std::unique_ptr<Card> Deck::TakeCard(std::size_t index) {
+  if (index >= hand_.size()) {
+    return nullptr;
+  }
+  std::unique_ptr<Card> card = std::move(hand_[index]);
+  hand_.erase(hand_.begin() + static_cast<std::ptrdiff_t>(index));
+  return card;
+}
+
+std::string Deck::RedrawCard(std::size_t index) {
+  if (index >= hand_.size()) {
+    return "";
+  }
+  discard_pile_.push_back(std::move(hand_[index]));
+  hand_.erase(hand_.begin() + static_cast<std::ptrdiff_t>(index));
+  if (Draw(1) == 0) {
+    return "";
+  }
+  return hand_.back()->name();
+}
 
 std::vector<std::string> Deck::DiscardRandom(int count) {
   std::vector<std::string> discarded;

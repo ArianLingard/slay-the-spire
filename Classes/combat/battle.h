@@ -27,6 +27,7 @@ enum class PlayResult {
   kInvalidHandIndex,
   kInvalidTarget,
   kNotEnoughEnergy,
+  kAwaitingRedraw,
 };
 
 // What happened in one battle, for the settlement screen.
@@ -74,8 +75,17 @@ class Battle {
 
   // Ends the player's turn: discards the hand, lets each living enemy act in
   // order, then starts the next turn unless someone died. Ignored outside
-  // kPlayerTurn.
+  // kPlayerTurn, and ignored while a redraw choice is pending.
   void EndPlayerTurn();
+
+  // True after a card such as quick step asked the player to pick a hand card
+  // to redraw. While this is true, only ChooseRedraw() changes the hand.
+  bool awaiting_redraw() const { return pending_choice_card_ != nullptr; }
+
+  // Discards the chosen hand card, draws one card and finishes the pending
+  // redraw. Returns false and changes nothing when no choice is pending or
+  // `hand_index` is out of range.
+  bool ChooseRedraw(std::size_t hand_index);
 
   BattlePhase phase() const { return phase_; }
   bool IsOver() const {
@@ -99,6 +109,11 @@ class Battle {
 
  private:
   void BeginPlayerTurn();
+  // Discards the hand, ticks the hero's end-of-action statuses and resolves
+  // flow and focus.
+  void FinishPlayerActionPhase();
+  // Lets every living enemy act, then ticks stun and picks next intents.
+  void RunEnemyPhase();
   void RemoveDeadEnemies();
   void Notify() const;
 
@@ -114,6 +129,7 @@ class Battle {
   int hero_hp_at_start_ = 0;
   std::string last_message_;
   std::function<void()> on_changed_;
+  std::unique_ptr<Card> pending_choice_card_;
 };
 
 }  // namespace sts::combat

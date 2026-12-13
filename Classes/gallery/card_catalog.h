@@ -41,6 +41,22 @@ struct CardEntry {
   int damage_reduction = 0;
   int evasion = 0;
   int weak_retaliation = 0;
+  // Status and utility effects used by the current card set.
+  int burn = 0;
+  int freeze = 0;
+  int stun = 0;
+  int fortify = 0;
+  int focus = 0;
+  bool flow = false;
+  int heal = 0;
+  int self_damage = 0;
+  int thorn_armor = 0;
+  bool purify = false;
+  bool refill_energy = false;
+  bool refresh_hand = false;
+  bool redraw_choice = false;
+  bool exhaust = false;
+  bool fire = false;
 };
 
 // Converts a catalog entry to the plain data the combat layer needs.

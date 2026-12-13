@@ -31,7 +31,7 @@ constexpr float kContentPadding = 40.0f;
 
 constexpr float kWindowX = 25.0f;
 constexpr float kWindowY = 110.0f;
-constexpr float kWindowWidth = 1230.0f;  // Wide enough to peek at card five.
+constexpr float kWindowWidth = 1230.0f;  // Wide enough to peek at the next card.
 constexpr float kWindowHeight = 460.0f;
 
 // The preset deck whose id is `deck_id`, or nullptr.

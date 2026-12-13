@@ -13,83 +13,95 @@ using combat::CardCondition;
 using combat::CardKind;
 using combat::TargetScope;
 
-// The display text is kept short enough for the card face; the full wording
-// lives in the detail text of the preview.
+// The card face keeps a short line such as "4伤 冰冻"; the detail text adds
+// the parenthetical explanation shown in the enlarged gallery preview.
 std::vector<CardEntry> BuildEntries() {
-  // id, kind, name, cost, description, detail, damage, hits, block,
-  // vulnerable, poison, draw, discard, condition, bonus damage, bonus block,
-  // bonus draw.
+  // id, kind, name, cost, short text, detail, damage, hits, block,
+  // vulnerable, poison, draw, discard.
   std::vector<CardEntry> entries = {
-      {"strike", CardKind::kAttack, "打击", 1, "造成 6 点伤害。",
-       "造成 6 点伤害。", 6, 1, 0, 0, 0, 0, 0},
-      {"defend", CardKind::kSkill, "防御", 1, "获得 5 点格挡。",
-       "获得 5 点格挡。", 0, 1, 5, 0, 0, 0, 0},
-      {"heavy_blade", CardKind::kAttack, "重击", 2, "造成 8 伤害；2 层易伤。",
-       "造成 8 点伤害；施加 2 层易伤。", 8, 1, 0, 2, 0, 0, 0},
-      {"shield_bash", CardKind::kAttack, "盾击", 1,
-       "造成 4 伤害，获得 4 格挡。", "造成 4 点伤害，并获得 4 点格挡。", 4,
-       1, 4, 0, 0, 0, 0},
-      {"cleave", CardKind::kAttack, "劈砍", 1, "对所有敌人造成 9 伤害。",
-       "对所有敌人造成 9 点伤害。", 9, 1, 0, 0, 0, 0, 0},
-      {"iron_wall", CardKind::kSkill, "铁壁", 2, "获得 14 点格挡。",
-       "获得 14 点格挡。", 0, 1, 14, 0, 0, 0, 0},
-      {"thorn_armor", CardKind::kSkill, "荆棘甲", 1, "获得 4 格挡，反伤 4。",
-       "获得 4 点格挡；本回合受到攻击时，对攻击者造成 4 点伤害。", 0, 1, 4,
-       0, 0, 0, 0},
-      {"shield_wall", CardKind::kSkill, "盾墙", 1, "获得 8 格挡；技能后 +4。",
-       "获得 8 点格挡；若本回合已打出过技能牌，额外获得 4 点格挡。", 0, 1,
-       8, 0, 0, 0, 0, CardCondition::kSkillPlayedThisTurn, 0, 4, 0},
-      {"vow_strike", CardKind::kAttack, "誓约斩", 1,
-       "造成 7 伤害；目标血高 +3。",
-       "造成 7 点伤害；若目标的生命值高于你，额外造成 3 点伤害。", 7, 1, 0,
-       0, 0, 0, 0, CardCondition::kTargetHpAboveHero, 3, 0, 0},
-      {"guard_stance", CardKind::kSkill, "守护姿态", 1,
-       "获得 6 格挡；受伤 -2。",
-       "获得 6 点格挡；本回合下一次受到的伤害减少 2 点。", 0, 1, 6, 0, 0, 0,
-       0},
-      {"holy_shield", CardKind::kSkill, "圣盾", 2, "获得 16 点格挡。",
-       "获得 16 点格挡。", 0, 1, 16, 0, 0, 0, 0},
-      {"twin_shot", CardKind::kAttack, "双射", 1, "造成 2 伤害两次；抽 1。",
-       "造成 2 点伤害，两次；抽 1 张牌。", 2, 2, 0, 0, 0, 1, 0},
-      {"combo_shot", CardKind::kAttack, "连击", 1,
-       "造成 5 伤害；攻击后 +3。",
-       "造成 5 点伤害；若本回合已打出过攻击牌，再造成 3 点伤害。", 5, 1, 0,
-       0, 0, 0, 0, CardCondition::kAttackPlayedThisTurn, 3, 0, 0},
-      {"evasion", CardKind::kSkill, "闪避", 1, "获得 5 格挡；受击时翻倍。",
-       "获得 5 点格挡；本回合下一次受到攻击时，格挡值翻倍。", 0, 1, 5, 0, 0,
-       0, 0},
-      {"precise_shot", CardKind::kAttack, "精准", 2, "造成 16 点伤害。",
-       "造成 16 点伤害。", 16, 1, 0, 0, 0, 0, 0},
-      {"spark", CardKind::kAttack, "火花", 1, "造成 4 伤害；1 层易伤。",
-       "造成 4 点伤害；施加 1 层易伤。", 4, 1, 0, 1, 0, 0, 0},
-      {"fireball", CardKind::kAttack, "火球", 2, "造成 18 点伤害。",
-       "造成 18 点伤害。", 18, 1, 0, 0, 0, 0, 0},
-      {"ice_shield", CardKind::kSkill, "冰盾", 1,
-       "获得 6 格挡；攻击者虚弱。", "获得 6 点格挡；对攻击者施加 1 层虚弱。", 0,
-       1, 6, 0, 0, 0, 0},
-      {"arcane_blast", CardKind::kAttack, "奥术冲击", 1,
-       "造成 8 伤害；有技能则抽 1。",
-       "造成 8 点伤害；若手牌中还有技能牌，抽 1 张牌。", 8, 1, 0, 0, 0, 0,
-       0, CardCondition::kHandHasSkill, 0, 0, 1},
-      {"poisoned_blade", CardKind::kAttack, "毒刃", 1,
-       "造成 3 伤害；中毒 2 层。", "造成 3 点伤害；施加 2 层中毒。", 3, 1, 0,
-       0, 2, 0, 0},
-      {"quick_step", CardKind::kSkill, "疾走", 0, "抽 1 张牌，随机弃 1 张。",
-       "抽 1 张牌，然后随机弃 1 张牌。", 0, 1, 0, 0, 0, 1, 1},
+      {"quick_step", CardKind::kSkill, "疾走", 0, "重抽 1 张牌",
+       "重抽 1 张牌（选择一张手牌弃掉，再抽 1 张）"},
+      {"frenzy", CardKind::kSkill, "狂袭", 0, "重抽所有手牌",
+       "重抽所有手牌（弃掉当前手牌，再抽同样张数）"},
+      {"strike", CardKind::kAttack, "打击", 1, "6伤",
+       "6伤（造成 6 点伤害）", 6},
+      {"defend", CardKind::kSkill, "防御", 1, "5防",
+       "5防（获得 5 点格挡）", 0, 1, 5},
+      {"frost", CardKind::kAttack, "冰霜", 1, "4伤 冰冻",
+       "4伤 冰冻（被打击的对象下一回合无法行动）", 4},
+      {"spark", CardKind::kAttack, "火花", 1, "4伤 灼烧",
+       "4伤 灼烧（被打击的对象从下一回合开始，每回合自动扣 1 血，持续 2 "
+       "回合）",
+       4},
+      {"poisoned_blade", CardKind::kAttack, "毒刃", 1, "2伤 中毒",
+       "2伤 中毒（被打击的对象下一回合无法行动，且自动扣 2 血）", 2},
+      {"first_aid", CardKind::kSkill, "急救", 1, "回4血",
+       "回4血（恢复 4 点生命）"},
+      {"heavy_blade", CardKind::kAttack, "重击", 2, "8伤 眩晕",
+       "8伤 眩晕（被打击对象下一回合若被打击，每次多扣 2 血）", 8},
+      {"cleave", CardKind::kAttack, "劈砍", 2, "6伤×2",
+       "6伤×2（同时击打被选中的对象，以及其身后的一个对象）", 6},
+      {"shield_bash", CardKind::kAttack, "盾击", 2, "8防 4伤",
+       "8防 4伤（获得 8 点格挡，并造成 4 点伤害）", 4, 1, 8},
+      {"lightning", CardKind::kAttack, "雷击", 2, "4伤×n",
+       "4伤×n（同时击打所有对象）", 4},
+      {"seven_wounds", CardKind::kAttack, "七伤拳", 2, "12伤 自伤4",
+       "12伤 自伤4（造成 12 点伤害，自身失去 4 点生命）", 12},
+      {"iron_wall", CardKind::kSkill, "铜墙铁壁", 3, "20防 固守",
+       "20防 固守（获得 20 点格挡；下一回合无法行动）", 0, 1, 20},
+      {"regroup", CardKind::kSkill, "重整旗鼓", 3, "清除负面状态",
+       "清除负面状态（取消自身所有负面状态）"},
+      {"focus", CardKind::kAttack, "全神贯注", 3, "9伤 专注",
+       "9伤 专注（造成 9 点伤害；接下来 2 回合伤害 +3）", 9},
+      {"ultra_instinct", CardKind::kSkill, "自在极意", 3, "5防 心流",
+       "5防 心流（获得 5 点格挡；若此回合不再行动，则下一回合 100% "
+       "闪避第一次攻击）",
+       0, 1, 5},
+      {"rattan_armor", CardKind::kSkill, "藤甲", 2, "10防 荆棘",
+       "10防 荆棘（获得 10 点格挡；被击打时对攻击者造成 2 点伤害；遇到火属性"
+       "攻击时脱落）",
+       0, 1, 10},
+      {"adrenaline", CardKind::kSkill, "肾上腺素", 0, "回满能量",
+       "回满能量（能量恢复到上限；使用后消耗）"},
   };
   // Effects that do not fit the numeric columns above are attached by id,
   // which keeps the table readable.
   for (CardEntry& entry : entries) {
-    if (entry.id == "cleave") {
+    if (entry.id == "quick_step") {
+      entry.redraw_choice = true;
+    } else if (entry.id == "frenzy") {
+      entry.refresh_hand = true;
+    } else if (entry.id == "frost") {
+      entry.freeze = 1;
+    } else if (entry.id == "spark") {
+      entry.burn = 2;
+      entry.fire = true;
+    } else if (entry.id == "poisoned_blade") {
+      entry.poison = 1;
+    } else if (entry.id == "first_aid") {
+      entry.heal = 4;
+    } else if (entry.id == "heavy_blade") {
+      entry.stun = 1;
+    } else if (entry.id == "cleave") {
+      entry.scope = TargetScope::kTargetAndBehind;
+    } else if (entry.id == "lightning") {
       entry.scope = TargetScope::kAllEnemies;
-    } else if (entry.id == "thorn_armor") {
-      entry.turn_thorns = 4;
-    } else if (entry.id == "guard_stance") {
-      entry.damage_reduction = 2;
-    } else if (entry.id == "evasion") {
-      entry.evasion = 1;
-    } else if (entry.id == "ice_shield") {
-      entry.weak_retaliation = 1;
+    } else if (entry.id == "seven_wounds") {
+      entry.self_damage = 4;
+    } else if (entry.id == "iron_wall") {
+      entry.fortify = 1;
+    } else if (entry.id == "regroup") {
+      entry.purify = true;
+    } else if (entry.id == "focus") {
+      entry.focus = 2;
+    } else if (entry.id == "ultra_instinct") {
+      entry.flow = true;
+    } else if (entry.id == "rattan_armor") {
+      entry.thorn_armor = 2;
+      entry.exhaust = true;
+    } else if (entry.id == "adrenaline") {
+      entry.refill_energy = true;
+      entry.exhaust = true;
     }
   }
   return entries;
@@ -136,6 +148,22 @@ combat::CardSpec ToCardSpec(const CardEntry& entry) {
   spec.damage_reduction = entry.damage_reduction;
   spec.evasion = entry.evasion;
   spec.weak_retaliation = entry.weak_retaliation;
+  spec.description = entry.description;
+  spec.burn = entry.burn;
+  spec.freeze = entry.freeze;
+  spec.stun = entry.stun;
+  spec.fortify = entry.fortify;
+  spec.focus = entry.focus;
+  spec.flow = entry.flow;
+  spec.heal = entry.heal;
+  spec.self_damage = entry.self_damage;
+  spec.thorn_armor = entry.thorn_armor;
+  spec.purify = entry.purify;
+  spec.refill_energy = entry.refill_energy;
+  spec.refresh_hand = entry.refresh_hand;
+  spec.redraw_choice = entry.redraw_choice;
+  spec.exhaust = entry.exhaust;
+  spec.fire = entry.fire;
   return spec;
 }
 

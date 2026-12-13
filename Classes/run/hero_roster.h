@@ -10,7 +10,7 @@
 namespace sts::run {
 
 // Number of hero slots on the character select screen.
-inline constexpr int kHeroSlotCount = 5;
+inline constexpr int kHeroSlotCount = 4;
 
 // What a hero is built from. `role` is a short playstyle line. `deck_id`
 // points into gallery::PresetDecks(); a custom hero can instead fill
