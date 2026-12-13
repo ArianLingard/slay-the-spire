@@ -463,6 +463,65 @@ MapDef SingleLevelMap() {
   return map;
 }
 
+void TestSwapRows() {
+  MapDef map = EmptyMap();
+  const int a = map.AddNode("甲", 1);
+  const int b = map.AddNode("乙", 1);
+  const int c = map.AddNode("丙", 2);
+  map.AddEdge(a, c);
+  CHECK(!map.SwapRows(a, b));
+  map.FindMutable(a)->layout_y = 50;
+  map.FindMutable(b)->layout_y = 175;
+  map.FindMutable(c)->layout_y = 250;
+  CHECK(!map.SwapRows(a, c));
+  CHECK(!map.SwapRows(a, a));
+  CHECK(!map.SwapRows(a, -1));
+  CHECK(map.SwapRows(a, b));
+  CHECK(map.Find(a)->layout_y == 175);
+  CHECK(map.Find(b)->layout_y == 50);
+  CHECK(map.Find(a)->next.at(0) == c);
+  CHECK(map.Find(b)->next.empty());
+  CHECK(map.SwapRows(b, a));
+  CHECK(map.Find(a)->layout_y == 50);
+}
+
+void TestFitCrossings() {
+  MapDef map = EmptyMap();
+  auto add = [&](int layer, int y) {
+    int id = map.AddNode("节点", layer);
+    map.FindMutable(id)->layout_y = y;
+    return id;
+  };
+  int a = add(1, 50), b = add(1, 150);
+  int c = add(2, 150), d = add(2, 50);
+  int e = add(3, 150), f = add(3, 50);
+  map.AddEdge(a, c);
+  map.AddEdge(b, d);
+  map.AddEdge(c, e);
+  map.AddEdge(d, f);
+  // Changing layer 2 alone just moves the crossing into layer 3.
+  CHECK(map.ReduceCrossings(250, 170));
+  CHECK(map.Find(a)->layout_y == 50 && map.Find(b)->layout_y == 150);
+  CHECK(map.Find(c)->layout_y == 50 && map.Find(d)->layout_y == 150);
+  CHECK(map.Find(e)->layout_y == 50 && map.Find(f)->layout_y == 150);
+  CHECK(map.Find(a)->next.at(0) == c);
+  CHECK(!map.ReduceCrossings(250, 170));
+  map.AddEdge(a, d);
+  map.AddEdge(b, c);
+  CHECK(!map.ReduceCrossings(250, 170));
+  CHECK(map.Find(c)->layout_y == 50);
+  MapDef skip = EmptyMap();
+  int x = skip.AddNode("x", 1), y = skip.AddNode("y", 1);
+  int middle = skip.AddNode("中间层", 2);
+  int u = skip.AddNode("u", 3), v = skip.AddNode("v", 3);
+  for (int id : {x, v}) skip.FindMutable(id)->layout_y = 50;
+  for (int id : {y, u, middle}) skip.FindMutable(id)->layout_y = 150;
+  skip.AddEdge(x, u);
+  skip.AddEdge(y, v);
+  CHECK(skip.ReduceCrossings(250, 170));
+  CHECK(skip.Find(u)->layout_y == 50);
+}
+
 void TestEdgeRules() {
   MapDef map = EmptyMap();
   const int a = map.AddNode("甲", 1);
@@ -625,6 +684,7 @@ void TestLibraryRoundTrip() {
   MapDef* map = library.FindMutable(id);
   const int event = map->AddNode("事件\n第二行", 2);
   map->FindMutable(event)->type = LevelType::kEvent;
+  map->FindMutable(event)->layout_y = 173;
   map->FindMutable(event)->text = "描述 = 带\\和\n换行";
   const int chest = map->AddNode("宝箱", 3);
   map->FindMutable(chest)->type = LevelType::kChest;
@@ -645,6 +705,10 @@ void TestLibraryRoundTrip() {
   CHECK(copy->Find(event)->title == map->Find(event)->title);
   CHECK(copy->Find(event)->type == LevelType::kEvent);
   CHECK(copy->Find(event)->layer == 2);
+  CHECK(copy->Find(event)->layout_y == 173);
+  CHECK(copy->Find(chest)->layout_y == -1);
+  MapLibrary invalid;
+  CHECK(!MapLibrary::Parse("STS-MAPS 2\nmap=1\nnode=0\nlayout_y=1\n", &invalid));
   CHECK(copy->Find(chest)->layer == 3);
   CHECK(copy->Find(chest)->chest == sts::sandbox::ChestTemplate::kGolden);
   CHECK(copy->ParentsOf(chest).size() == 2);
@@ -888,6 +952,8 @@ int main() {
       {"same seed same shuffle", TestSameSeedSameShuffle},
       {"log order", TestLogOrder},
       {"edge rules", TestEdgeRules},
+      {"swap rows", TestSwapRows},
+      {"fit crossings", TestFitCrossings},
       {"layer limits", TestLayerLimits},
       {"remove node drops its edges", TestRemoveNodeDropsItsEdges},
       {"deleting a layer renumbers the rest",
