@@ -47,27 +47,25 @@ bool CardView::Init(const std::string& name, int cost,
   setContentSize(size);
   setAnchorPoint(cocos2d::Vec2(0.5f, 0.5f));
 
-  cocos2d::Color4B body = SkillCardColor();
+  cocos2d::Color4B body = PassiveCardColor();
   switch (kind) {
-    case combat::CardKind::kAttack:
-      body = AttackCardColor();
+    case combat::CardKind::kActive:
+      body = ActiveCardColor();
+      break;
+    case combat::CardKind::kPassive:
       break;
     case combat::CardKind::kSkill:
+      body = SkillCardColor();
       break;
-    case combat::CardKind::kRecovery:
-      body = RecoveryCardColor();
+    case combat::CardKind::kConsumable:
+      body = ConsumableCardColor();
       break;
-    case combat::CardKind::kEquipment:
-      body = EquipmentCardColor();
-      break;
-  }
-  const bool yellow = affordable && kind == combat::CardKind::kSkill &&
-                      (name == "疾走" || name == "狂袭");
-  if (yellow) {
-    body = cocos2d::Color4B(244, 202, 76, 255);
   }
   if (!affordable) {
-    body = ButtonDisabledColor();
+    // Preserve the category hue even when a card cannot be played.
+    body.r /= 2;
+    body.g /= 2;
+    body.b /= 2;
   }
   auto* draw = cocos2d::DrawNode::create();
   draw->drawSolidRect(cocos2d::Vec2::ZERO,
@@ -88,8 +86,7 @@ bool CardView::Init(const std::string& name, int cost,
                 cocos2d::Color4F(cocos2d::Color4B(30, 30, 40, 255)));
   addChild(draw);
 
-  const auto text_color = yellow ? cocos2d::Color4B(42, 32, 12, 255)
-                                 : (affordable ? TextColor() : MutedTextColor());
+  const auto text_color = affordable ? TextColor() : MutedTextColor();
   auto* cost_label = cocos2d::Label::createWithTTF(
       std::to_string(cost), kFontPath, kBodyFontSize);
   auto* name_label = cocos2d::Label::createWithTTF(name, kFontPath,

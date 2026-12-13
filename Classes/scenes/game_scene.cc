@@ -249,7 +249,7 @@ void GameScene::Refresh() {
   }
   if (battle_->attack_locked() &&
       battle_->phase() == combat::BattlePhase::kPlayerTurn) {
-    hero_status += "\n无法使用攻击牌";
+    hero_status += "\n无法使用主动牌";
   }
   hero_status_label_->setString(hero_status);
   RefreshEnemies(selected);
@@ -368,7 +368,7 @@ void GameScene::RefreshHand() {
     const combat::Card& card = *hand[i];
     const bool selected = selected_index_.has_value() && *selected_index_ == i;
     const bool locked = battle_->attack_locked() &&
-                        card.kind() == combat::CardKind::kAttack;
+                        card.kind() == combat::CardKind::kActive;
     auto* view = ui::CardView::Create(
         card, battle_->hero().CanAfford(card.cost()) && !locked, selected,
         [this, i]() { OnCardClicked(i); });

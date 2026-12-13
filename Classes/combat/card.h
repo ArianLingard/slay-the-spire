@@ -18,10 +18,8 @@ namespace sts::combat {
 
 class Deck;
 
-// kRecovery (heal and cleanse cards) and kEquipment (always exhausted) are
-// skills for every rule; the kinds only differ in colour and in equipment's
-// forced exhaust.
-enum class CardKind { kAttack, kSkill, kRecovery, kEquipment };
+// The kind determines the face colour, combat rules and reward eligibility.
+enum class CardKind { kActive, kPassive, kSkill, kConsumable };
 
 // Who a card may be played on. Attack cards need an enemy; defend cards need
 // the hero (the player's own side).
@@ -70,7 +68,7 @@ enum class CardCondition {
 // A plain description of a card, so a deck can be rebuilt or extended without
 // the caller knowing the concrete classes.
 struct CardSpec {
-  CardKind kind = CardKind::kAttack;
+  CardKind kind = CardKind::kActive;
   std::string name;
   // Short card-face text such as "4伤 冰冻". Empty means generated text.
   std::string description;
@@ -110,7 +108,6 @@ struct CardSpec {
   bool refill_energy = false;
   bool refresh_hand = false;
   bool redraw_choice = false;
-  bool exhaust = false;
   bool fire = false;
   // The attack cannot be dodged by flying enemies.
   bool ignores_flying_dodge = false;
@@ -134,7 +131,7 @@ class Card {
   CardKind kind() const { return kind_; }
   TargetSide target() const { return target_; }
   TargetScope scope() const { return scope_; }
-  bool exhaust() const { return exhaust_; }
+  bool exhaust() const { return kind_ == CardKind::kConsumable; }
   bool requires_card_choice() const { return requires_card_choice_; }
   bool fire() const { return fire_; }
   // The full effect text of the card; empty when there is nothing to add to
@@ -155,7 +152,7 @@ class Card {
 
  protected:
   Card(std::string name, int cost, CardKind kind, TargetSide target,
-       TargetScope scope, std::string description = "", bool exhaust = false,
+       TargetScope scope, std::string description = "",
        bool requires_card_choice = false, bool fire = false);
 
   void set_note(std::string note) { note_ = std::move(note); }
@@ -168,7 +165,6 @@ class Card {
   TargetScope scope_;
   std::string description_;
   std::string note_;
-  bool exhaust_;
   bool requires_card_choice_;
   bool fire_;
 };
