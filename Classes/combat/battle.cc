@@ -157,8 +157,8 @@ void Battle::BeginPlayerTurn() {
              std::to_string(drawn) + " 张牌");
     last_message_ = "第 " + std::to_string(turn_) + " 回合，轮到你了";
     if (attack_locked_) {
-      log_.Add(hero_.name() + attack_lock_reason_ + "，本回合无法使用攻击牌");
-      last_message_ += "（" + attack_lock_reason_ + "：无法使用攻击牌）";
+      log_.Add(hero_.name() + attack_lock_reason_ + "，本回合无法使用主动牌");
+      last_message_ += "（" + attack_lock_reason_ + "：无法使用主动牌）";
     }
     Notify();
     return;
@@ -233,8 +233,8 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
     Notify();
     return PlayResult::kInvalidTarget;
   }
-  if (attack_locked_ && card->kind() == CardKind::kAttack) {
-    last_message_ = attack_lock_reason_ + "中，本回合无法使用攻击牌「" +
+  if (attack_locked_ && card->kind() == CardKind::kActive) {
+    last_message_ = attack_lock_reason_ + "中，本回合无法使用主动牌「" +
                     card->name() + "」";
     Notify();
     return PlayResult::kAttackLocked;
@@ -265,9 +265,9 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
       log_.Add(hero_.name() + " 使用「" + card_name + "」，选择一张手牌重抽");
       last_message_ = "选择一张手牌重抽";
     }
-    if (card_kind == CardKind::kAttack) {
+    if (card_kind == CardKind::kActive) {
       ++play_context_.attacks_played_this_turn;
-    } else {
+    } else if (card_kind == CardKind::kSkill) {
       ++play_context_.skills_played_this_turn;
     }
     ++play_context_.cards_played_this_turn;
@@ -297,9 +297,9 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
     dodges_before.push_back(enemy->dodges());
   }
   deck_.PlayCard(hand_index, hero_, victims, log_, play_context_);
-  if (card_kind == CardKind::kAttack) {
+  if (card_kind == CardKind::kActive) {
     ++play_context_.attacks_played_this_turn;
-  } else {
+  } else if (card_kind == CardKind::kSkill) {
     ++play_context_.skills_played_this_turn;
   }
   ++play_context_.cards_played_this_turn;

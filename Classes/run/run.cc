@@ -117,7 +117,7 @@ std::vector<CardSpec> DeckRecipeForHero(const HeroTemplate& hero) {
   // Fallback for a missing preset deck: the plain warrior deck.
   for (int i = 0; i < 4; ++i) {
     CardSpec strike;
-    strike.kind = CardKind::kAttack;
+    strike.kind = CardKind::kActive;
     strike.name = "打击";
     strike.cost = 1;
     strike.damage = 6;
@@ -125,21 +125,21 @@ std::vector<CardSpec> DeckRecipeForHero(const HeroTemplate& hero) {
   }
   for (int i = 0; i < 4; ++i) {
     CardSpec defend;
-    defend.kind = CardKind::kSkill;
+    defend.kind = CardKind::kPassive;
     defend.name = "防御";
     defend.cost = 1;
     defend.block = 5;
     recipe.push_back(defend);
   }
   CardSpec cleave;
-  cleave.kind = CardKind::kAttack;
+  cleave.kind = CardKind::kActive;
   cleave.name = "劈砍";
   cleave.cost = 2;
   cleave.damage = 6;
   cleave.scope = TargetScope::kTargetAndBehind;
   recipe.push_back(cleave);
   CardSpec heavy;
-  heavy.kind = CardKind::kAttack;
+  heavy.kind = CardKind::kActive;
   heavy.name = "重击";
   heavy.cost = 2;
   heavy.damage = 8;
@@ -270,6 +270,7 @@ void Run::RollRewards() {
   std::vector<std::string> pool;
   for (const gallery::CardEntry& entry :
        gallery::CardCatalog::Default().entries()) {
+    if (entry.kind == combat::CardKind::kConsumable) continue;
     if (std::find(owned.begin(), owned.end(), entry.name) == owned.end()) {
       pool.push_back(entry.id);
     }

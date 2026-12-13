@@ -110,7 +110,7 @@ bool CardGalleryScene::Init() {
   ui::AddSizedButton(this, "返回主菜单", cocos2d::Size(200.0f, 52.0f),
                      cocos2d::Vec2(120.0f, 665.0f),
                      []() { GoTo(SceneId::kMainMenu); }, 24.0f);
-  ui::AddLeftLabel(this, "滚轮上下浏览，点击卡牌查看详情",
+  ui::AddLeftLabel(this, "红色主动  ·  蓝色被动  ·  绿色技能  ·  灰色消耗（本局仅一次）     滚轮浏览，点击查看详情",
                    ui::kSmallFontSize, ui::MutedTextColor(),
                    cocos2d::Vec2(120.0f, 612.0f));
 

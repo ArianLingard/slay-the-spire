@@ -38,8 +38,7 @@ void Deck::AddCard(std::unique_ptr<Card> card) {
 
 std::vector<std::string> Deck::AllCardNames() const {
   std::vector<std::string> names;
-  for (const auto* pile :
-       {&draw_pile_, &hand_, &discard_pile_, &exhaust_pile_}) {
+  for (const auto* pile : {&draw_pile_, &hand_, &discard_pile_}) {
     for (const std::unique_ptr<Card>& card : *pile) {
       names.push_back(card->name());
     }
@@ -50,7 +49,7 @@ std::vector<std::string> Deck::AllCardNames() const {
 void Deck::Reset() {
   MoveAll(&hand_, &draw_pile_);
   MoveAll(&discard_pile_, &draw_pile_);
-  MoveAll(&exhaust_pile_, &draw_pile_);
+  exhaust_pile_.clear();  // Spent copies never return in this run.
   Shuffle(&draw_pile_);
 }
 
