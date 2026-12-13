@@ -81,7 +81,9 @@ bool Deck::PlayCard(std::size_t index, Hero& hero,
   std::unique_ptr<Card> card = std::move(hand_[index]);
   hand_.erase(hand_.begin() + static_cast<std::ptrdiff_t>(index));
   hero.SpendEnergy(card->cost());
-  card->Play(hero, targets, *this, log, context);
+  auto play = context;
+  play.hand_size_before_play = hand_size() + 1;  // Just removed this card.
+  card->Play(hero, targets, *this, log, play);
   Discard(std::move(card));
   return true;
 }

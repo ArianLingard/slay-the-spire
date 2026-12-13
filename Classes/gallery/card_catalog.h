@@ -61,6 +61,7 @@ struct CardEntry {
   // Energy gained when played, and invincibility until the next turn.
   int energy_gain = 0;
   bool invincible = false;
+  combat::CardScaling scaling = combat::CardScaling::kNone;
 };
 
 // Converts a catalog entry to the plain data the combat layer needs.

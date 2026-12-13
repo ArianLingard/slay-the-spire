@@ -72,11 +72,25 @@ std::vector<CardEntry> BuildEntries() {
        4},
       {"golden_bell", CardKind::kEquipment, "金钟罩", 3, "无敌",
        "无敌（下一回合内无视所有伤害；装备牌，使用后消耗）"},
+      {"impact", CardKind::kAttack, "冲击", 1, "手牌数×2伤",
+       "对选定敌人造成出牌前手牌数 × 2 点伤害，包含本牌。", 2},
+      {"last_stand", CardKind::kAttack, "背水一战", 1, "6伤 低血12伤",
+       "对选定敌人造成 6 点伤害。生命低于上限的 20% 时改为 12 点。", 6},
+      {"revenge", CardKind::kAttack, "复仇", 2, "上轮失血转伤",
+       "对选定敌人造成等于上回合实际失血总量的伤害。首回合为 0。"},
+      {"blood_pact", CardKind::kRecovery, "血之契约", 2, "回复上轮失血",
+       "恢复上回合实际失去的全部生命，不超过生命上限。首回合为 0。"},
   };
   // Effects that do not fit the numeric columns above are attached by id,
   // which keeps the table readable.
   for (CardEntry& entry : entries) {
-    if (entry.id == "quick_step") {
+    if (entry.id == "impact") {
+      entry.scaling = combat::CardScaling::kHandSize;
+    } else if (entry.id == "last_stand") {
+      entry.scaling = combat::CardScaling::kLowHp;
+    } else if (entry.id == "revenge" || entry.id == "blood_pact") {
+      entry.scaling = combat::CardScaling::kPreviousLoss;
+    } else if (entry.id == "quick_step") {
       entry.redraw_choice = true;
     } else if (entry.id == "frenzy") {
       entry.refresh_hand = true;
@@ -186,6 +200,7 @@ combat::CardSpec ToCardSpec(const CardEntry& entry) {
   spec.ignores_flying_dodge = entry.ignores_flying_dodge;
   spec.energy_gain = entry.energy_gain;
   spec.invincible = entry.invincible;
+  spec.scaling = entry.scaling;
   return spec;
 }
 
