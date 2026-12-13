@@ -113,12 +113,14 @@ bool LevelMapScene::Init() {
   }
 
   const bool choosing = run->state() == run::RunState::kChoosingLevel;
+  const bool preview = run->state() == run::RunState::kInBattle;
   for (const NodePlacement& placement : layout.placements) {
     const sandbox::NodeDef* node = map.Find(placement.id);
     if (node == nullptr) {
       continue;
     }
     const int id = node->id;
+    const bool here = preview && id == run->current_level();
     const bool cleared = Contains(run->cleared_levels(), id);
     const bool available =
         choosing && Contains(run->available_levels(), id);
@@ -145,11 +147,25 @@ bool LevelMapScene::Init() {
     // Only the level's name and kind; the enemies stay a surprise.
     ui::AddLabel(canvas,
                  std::string(sandbox::LevelTypeName(node->type)) +
-                     (cleared ? "（已通过）" : ""),
-                 18.0f, available ? ui::TextColor() : ui::MutedTextColor(),
+                     (here ? "（当前战斗）" : cleared ? "（已通过）" : ""),
+                 18.0f, here ? ui::TitleColor() :
+                     (available ? ui::TextColor() : ui::MutedTextColor()),
                  placement.center - cocos2d::Vec2(0.0f, 44.0f));
   }
 
+  if (preview) {
+    const auto* level = map.Find(run->current_level());
+    if (level != nullptr) {
+      ui::AddLabel(this, "当前战斗：" + ui::Shorten(level->title, 16),
+                   ui::kBodyFontSize, ui::TitleColor(),
+                   cocos2d::Vec2(center_x, 125.0f));
+    }
+    ui::AddSizedButton(this, "返回对局", cocos2d::Size(240, 52),
+                       cocos2d::Vec2(center_x, 60), []() {
+                         cocos2d::Director::getInstance()->popScene();
+                       }, 24);
+    return true;
+  }
   if (choosing) {
     ui::AddLabel(this, "请选择一个可进入的关卡", ui::kBodyFontSize,
                  ui::TitleColor(), cocos2d::Vec2(center_x, 125.0f));
