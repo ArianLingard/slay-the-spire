@@ -8,8 +8,9 @@
 
 namespace sts::scenes {
 
-// Shows the hero slots (five, all the warrior for now). Picking one leads to
-// the map selection.
+// Shows the four preset heroes in a horizontally scrolled row of info cards,
+// followed by a dashed module that opens the custom hero editor. Picking a
+// hero leads to the map selection.
 class CharacterSelectScene : public cocos2d::Scene {
  public:
   // Returns an autoreleased scene, or nullptr if initialization fails.

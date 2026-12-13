@@ -29,7 +29,8 @@ class Hero final : public Combatant {
 
   void RefillEnergy() { energy_ = base_energy_; }
 
-  // Clears block, then refills energy.
+  // Clears block and turn-only effects, marks the action phase, then refills
+  // energy.
   void OnTurnStart() override;
 
  private:

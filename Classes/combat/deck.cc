@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -32,6 +33,7 @@ Deck::Deck(std::vector<std::unique_ptr<Card>> starting_cards,
 void Deck::Reset() {
   MoveAll(&hand_, &draw_pile_);
   MoveAll(&discard_pile_, &draw_pile_);
+  MoveAll(&exhaust_pile_, &draw_pile_);
   Shuffle(&draw_pile_);
 }
 
@@ -51,8 +53,9 @@ int Deck::Draw(int count) {
   return drawn;
 }
 
-bool Deck::PlayCard(std::size_t index, Hero& hero, Combatant& target,
-                    BattleLog& log) {
+bool Deck::PlayCard(std::size_t index, Hero& hero,
+                    const std::vector<Combatant*>& targets, BattleLog& log,
+                    const CardPlayContext& context) {
   if (index >= hand_.size() || !hero.CanAfford(hand_[index]->cost())) {
     return false;
   }
@@ -61,12 +64,56 @@ bool Deck::PlayCard(std::size_t index, Hero& hero, Combatant& target,
   std::unique_ptr<Card> card = std::move(hand_[index]);
   hand_.erase(hand_.begin() + static_cast<std::ptrdiff_t>(index));
   hero.SpendEnergy(card->cost());
-  card->Play(hero, target, log);
-  discard_pile_.push_back(std::move(card));
+  card->Play(hero, targets, *this, log, context);
+  Discard(std::move(card));
   return true;
 }
 
+void Deck::Discard(std::unique_ptr<Card> card) {
+  if (card == nullptr) {
+    return;
+  }
+  if (card->exhaust()) {
+    exhaust_pile_.push_back(std::move(card));
+  } else {
+    discard_pile_.push_back(std::move(card));
+  }
+}
+
 void Deck::DiscardHand() { MoveAll(&hand_, &discard_pile_); }
+
+std::unique_ptr<Card> Deck::TakeCard(std::size_t index) {
+  if (index >= hand_.size()) {
+    return nullptr;
+  }
+  std::unique_ptr<Card> card = std::move(hand_[index]);
+  hand_.erase(hand_.begin() + static_cast<std::ptrdiff_t>(index));
+  return card;
+}
+
+std::string Deck::RedrawCard(std::size_t index) {
+  if (index >= hand_.size()) {
+    return "";
+  }
+  discard_pile_.push_back(std::move(hand_[index]));
+  hand_.erase(hand_.begin() + static_cast<std::ptrdiff_t>(index));
+  if (Draw(1) == 0) {
+    return "";
+  }
+  return hand_.back()->name();
+}
+
+std::vector<std::string> Deck::DiscardRandom(int count) {
+  std::vector<std::string> discarded;
+  while (static_cast<int>(discarded.size()) < count && !hand_.empty()) {
+    std::uniform_int_distribution<std::size_t> pick(0, hand_.size() - 1);
+    const std::size_t index = pick(rng_);
+    discarded.push_back(hand_[index]->name());
+    discard_pile_.push_back(std::move(hand_[index]));
+    hand_.erase(hand_.begin() + static_cast<std::ptrdiff_t>(index));
+  }
+  return discarded;
+}
 
 const Card* Deck::CardAt(std::size_t index) const {
   return index < hand_.size() ? hand_[index].get() : nullptr;

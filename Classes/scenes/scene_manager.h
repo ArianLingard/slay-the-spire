@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "cocos2d.h"
+#include "run/hero_roster.h"
 
 namespace sts::run {
 class Run;
@@ -22,6 +23,7 @@ namespace sts::scenes {
 enum class SceneId {
   kMainMenu,
   kCharacterSelect,  // Pick the hero.
+  kCustomHero,       // Build a custom hero and choose its deck.
   kMapSelect,        // Pick the sandbox map to play.
   kLevelMap,         // The map of the running run.
   kGame,             // A battle.
@@ -29,6 +31,10 @@ enum class SceneId {
   kMapEditor,        // One map's levels and connections.
   kNodeEditor,       // One level's settings.
   kEnemyGallery,
+  kEnemyDecks,       // The preset enemy lineups.
+  kCardGallery,      // Every card, read-only.
+  kDecks,            // The preset and custom decks.
+  kCustomDeck,       // Build a custom deck from the gallery.
   kSettings,
   kMultiplayer,
 };
@@ -50,6 +56,9 @@ std::shared_ptr<run::Run> CurrentRun();
 // random seed. Scenes that still hold the previous run keep it alive until
 // they are destroyed.
 void StartNewRun(int hero_slot, const sandbox::MapDef& map);
+
+// Same, with a fully described hero (used for custom heroes).
+void StartNewRun(const run::HeroTemplate& hero, const sandbox::MapDef& map);
 
 // Ends the director loop, which closes the window.
 void QuitGame();

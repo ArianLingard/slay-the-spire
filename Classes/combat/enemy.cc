@@ -13,6 +13,30 @@
 
 namespace sts::combat {
 
+namespace {
+
+void AttackHero(Combatant& attacker, int damage, Hero& hero,
+                BattleLog& log) {
+  const DamageResult result = hero.TakeAttackDamage(damage, attacker);
+  std::string line = attacker.name() + " 攻击 " + hero.name() + "，伤害 " +
+                     std::to_string(result.damage) + "（护盾吸收 " +
+                     std::to_string(result.blocked) + "，损失生命 " +
+                     std::to_string(result.hp_lost);
+  if (result.thorns > 0) {
+    line += "；反伤 " + std::to_string(result.thorns) +
+            " 点，攻击者护盾吸收 " +
+            std::to_string(result.thorns_blocked) + "，损失生命 " +
+            std::to_string(result.thorns_hp_lost);
+  }
+  if (result.weak_applied > 0) {
+    line += "；攻击者获得 " + std::to_string(result.weak_applied) + " 层虚弱";
+  }
+  line += "）";
+  log.Add(line);
+}
+
+}  // namespace
+
 Enemy::Enemy(std::string name, int max_hp)
     : Combatant(std::move(name), max_hp) {}
 
@@ -21,8 +45,48 @@ void Enemy::ChooseNextIntent(const Hero& hero) {
 }
 
 void Enemy::TakeTurn(Hero& hero, BattleLog& log) {
+  const bool poisoned = poison() > 0;
+  const int poison_damage = TickPoison();
+  if (poison_damage > 0) {
+    log.Add(name() + " 受到 " + std::to_string(poison_damage) +
+            " 点中毒伤害（剩余 " + std::to_string(poison()) + " 层）");
+  }
+  if (!IsAlive()) {
+    log.Add(name() + " 被毒倒了");
+    return;
+  }
+  const int burn_damage = TickBurn();
+  if (burn_damage > 0) {
+    log.Add(name() + " 受到 " + std::to_string(burn_damage) +
+            " 点灼烧伤害（剩余 " + std::to_string(burn()) + " 层）");
+  }
+  if (!IsAlive()) {
+    log.Add(name() + " 被烧倒了");
+    return;
+  }
   OnTurnStart();
-  ExecuteIntent(hero, log);
+  std::string skip_reason;
+  if (poisoned) {
+    skip_reason = "中毒发作";
+  } else {
+    const bool frozen = freeze() > 0;
+    const bool fortified = fortify() > 0;
+    if (ConsumeSkipTurn()) {
+      skip_reason = frozen ? "被冰冻" : (fortified ? "处于固守" : "");
+    }
+  }
+  if (!skip_reason.empty()) {
+    log.Add(name() + " " + skip_reason + "，无法行动");
+  } else {
+    ExecuteIntent(hero, log);
+  }
+  const int healed = TickRegeneration();
+  if (healed > 0) {
+    log.Add(name() + " 再生回复 " + std::to_string(healed) +
+            " 点生命（当前生命 " + std::to_string(hp()) + "，剩余再生 " +
+            std::to_string(regeneration()) + " 层）");
+  }
+  TickTurnStatuses();
 }
 
 Slime::Slime(int max_hp, int attack_damage, std::string name)
@@ -39,11 +103,7 @@ void Slime::ExecuteIntent(Hero& hero, BattleLog& log) {
     log.Add(name() + " 没有行动");
     return;
   }
-  const DamageResult result = hero.TakeDamage(planned.value);
-  log.Add(name() + " 攻击 " + hero.name() + "，伤害 " +
-          std::to_string(planned.value) + "（护盾吸收 " +
-          std::to_string(result.blocked) + "，损失生命 " +
-          std::to_string(result.hp_lost) + "）");
+  AttackHero(*this, planned.value, hero, log);
 }
 
 Shellback::Shellback(int max_hp, int block, int attack_damage,
@@ -60,11 +120,7 @@ Intent Shellback::ChooseIntent(const Hero& /*hero*/) const {
 void Shellback::ExecuteIntent(Hero& hero, BattleLog& log) {
   const Intent planned = intent();
   if (planned.kind == IntentKind::kAttack) {
-    const DamageResult result = hero.TakeDamage(planned.value);
-    log.Add(name() + " 攻击 " + hero.name() + "，伤害 " +
-            std::to_string(planned.value) + "（护盾吸收 " +
-            std::to_string(result.blocked) + "，损失生命 " +
-            std::to_string(result.hp_lost) + "）");
+    AttackHero(*this, planned.value, hero, log);
   } else if (planned.kind == IntentKind::kDefend) {
     GainBlock(planned.value);
     log.Add(name() + " 缩进硬壳，获得 " + std::to_string(planned.value) +
@@ -73,13 +129,40 @@ void Shellback::ExecuteIntent(Hero& hero, BattleLog& log) {
   attack_next_ = !attack_next_;
 }
 
+Brute::Brute(int max_hp, int attack_damage, int heavy_damage,
+             std::string name)
+    : Enemy(std::move(name), max_hp),
+      attack_damage_(std::max(0, attack_damage)),
+      heavy_damage_(std::max(0, heavy_damage)) {}
+
+Intent Brute::ChooseIntent(const Hero& /*hero*/) const {
+  const int damage = heavy_next_ ? heavy_damage_ : attack_damage_;
+  return Intent{IntentKind::kAttack, damage};
+}
+
+void Brute::ExecuteIntent(Hero& hero, BattleLog& log) {
+  const Intent planned = intent();
+  if (planned.kind != IntentKind::kAttack) {
+    log.Add(name() + " 没有行动");
+    return;
+  }
+  AttackHero(*this, planned.value, hero, log);
+  heavy_next_ = !heavy_next_;
+}
+
 std::unique_ptr<Enemy> MakeEnemy(const EnemySpec& spec) {
   switch (spec.kind) {
     case EnemyKind::kSlime:
+    case EnemyKind::kBat:
+    case EnemyKind::kSporeling:
       return std::make_unique<Slime>(spec.max_hp, spec.value, spec.name);
     case EnemyKind::kShellback:
       return std::make_unique<Shellback>(spec.max_hp, spec.block, spec.value,
                                          spec.name);
+    case EnemyKind::kStoneGuard:
+    case EnemyKind::kSlimeKing:
+      return std::make_unique<Brute>(spec.max_hp, spec.value,
+                                     spec.heavy_damage, spec.name);
   }
   return nullptr;
 }

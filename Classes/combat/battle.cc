@@ -66,15 +66,68 @@ void Battle::Start() {
 }
 
 void Battle::BeginPlayerTurn() {
-  phase_ = BattlePhase::kPlayerTurn;
-  ++turn_;
-  hero_.OnTurnStart();
-  const int drawn = deck_.Draw(kCardsPerTurn);
-  log_.Add("第 " + std::to_string(turn_) + " 回合：" + hero_.name() +
-           " 恢复能量至 " + std::to_string(hero_.energy()) + "，抽 " +
-           std::to_string(drawn) + " 张牌");
-  last_message_ = "第 " + std::to_string(turn_) + " 回合，轮到你了";
-  Notify();
+  // A skipped turn runs the enemy phase and then starts the next turn, so the
+  // loop keeps a long poison from recursing through EndPlayerTurn().
+  for (;;) {
+    phase_ = BattlePhase::kPlayerTurn;
+    ++turn_;
+    play_context_ = CardPlayContext();
+
+    // Poison and burn tick at the start of their owner's turn and ignore
+    // block. Poison also makes the hero skip the turn.
+    const bool poisoned = hero_.poison() > 0;
+    const int poison_damage = hero_.TickPoison();
+    if (poison_damage > 0) {
+      log_.Add(hero_.name() + " 受到 " + std::to_string(poison_damage) +
+               " 点中毒伤害（剩余 " + std::to_string(hero_.poison()) +
+               " 层）");
+    }
+    if (!hero_.IsAlive()) {
+      phase_ = BattlePhase::kDefeat;
+      log_.Add(hero_.name() + " 被毒倒了，战斗失败");
+      last_message_ = "战斗失败……";
+      Notify();
+      return;
+    }
+    const int burn_damage = hero_.TickBurn();
+    if (burn_damage > 0) {
+      log_.Add(hero_.name() + " 受到 " + std::to_string(burn_damage) +
+               " 点灼烧伤害（剩余 " + std::to_string(hero_.burn()) +
+               " 层）");
+    }
+    if (!hero_.IsAlive()) {
+      phase_ = BattlePhase::kDefeat;
+      log_.Add(hero_.name() + " 被烧倒了，战斗失败");
+      last_message_ = "战斗失败……";
+      Notify();
+      return;
+    }
+
+    // Poison, freeze and fortify all skip the action. Poison was already
+    // consumed by TickPoison(), so it is captured above.
+    const bool skipped = poisoned || hero_.ConsumeSkipTurn();
+    hero_.OnTurnStart();
+    if (skipped) {
+      log_.Add("第 " + std::to_string(turn_) + " 回合：" + hero_.name() +
+               " 无法行动，跳过本回合");
+      last_message_ = "你无法行动，回合被跳过";
+      Notify();
+      FinishPlayerActionPhase();
+      RunEnemyPhase();
+      if (IsOver()) {
+        return;
+      }
+      continue;
+    }
+
+    const int drawn = deck_.Draw(kCardsPerTurn);
+    log_.Add("第 " + std::to_string(turn_) + " 回合：" + hero_.name() +
+             " 恢复能量至 " + std::to_string(hero_.energy()) + "，抽 " +
+             std::to_string(drawn) + " 张牌");
+    last_message_ = "第 " + std::to_string(turn_) + " 回合，轮到你了";
+    Notify();
+    return;
+  }
 }
 
 void Battle::RemoveDeadEnemies() {
@@ -98,6 +151,11 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
     last_message_ = "现在不是你的回合";
     Notify();
     return PlayResult::kNotPlayerTurn;
+  }
+  if (awaiting_redraw()) {
+    last_message_ = "请先选择一张手牌重抽";
+    Notify();
+    return PlayResult::kAwaitingRedraw;
   }
   const Card* card = deck_.CardAt(hand_index);
   if (card == nullptr) {
@@ -127,14 +185,67 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
   }
 
   const std::string card_name = card->name();
-  Combatant* victim = &hero_;
-  if (target.side == TargetSide::kEnemy) {
-    victim = enemies_[target.enemy_index].get();
+  const CardKind card_kind = card->kind();
+
+  // A choice card leaves the hand without resolving an effect; the player
+  // then picks the card to redraw.
+  if (card->requires_card_choice()) {
+    hero_.SpendEnergy(card->cost());
+    std::unique_ptr<Card> played = deck_.TakeCard(hand_index);
+    if (deck_.hand_size() == 0) {
+      deck_.Discard(std::move(played));
+      log_.Add(hero_.name() + " 使用「" + card_name +
+               "」，但手牌已空，无法重抽");
+      last_message_ = "使用了「" + card_name + "」";
+    } else {
+      pending_choice_card_ = std::move(played);
+      log_.Add(hero_.name() + " 使用「" + card_name + "」，选择一张手牌重抽");
+      last_message_ = "选择一张手牌重抽";
+    }
+    if (card_kind == CardKind::kAttack) {
+      ++play_context_.attacks_played_this_turn;
+    } else {
+      ++play_context_.skills_played_this_turn;
+    }
+    ++play_context_.cards_played_this_turn;
+    ++cards_played_;
+    Notify();
+    return awaiting_redraw() ? PlayResult::kAwaitingRedraw : PlayResult::kOk;
   }
-  deck_.PlayCard(hand_index, hero_, *victim, log_);
+
+  std::vector<Combatant*> victims;
+  if (target.side == TargetSide::kHero) {
+    victims.push_back(&hero_);
+  } else if (card->scope() == TargetScope::kAllEnemies) {
+    for (const auto& enemy : enemies_) {
+      victims.push_back(enemy.get());
+    }
+  } else if (card->scope() == TargetScope::kTargetAndBehind) {
+    victims.push_back(enemies_[target.enemy_index].get());
+    const std::size_t behind = target.enemy_index + 1;
+    if (behind < enemies_.size()) {
+      victims.push_back(enemies_[behind].get());
+    }
+  } else {
+    victims.push_back(enemies_[target.enemy_index].get());
+  }
+  deck_.PlayCard(hand_index, hero_, victims, log_, play_context_);
+  if (card_kind == CardKind::kAttack) {
+    ++play_context_.attacks_played_this_turn;
+  } else {
+    ++play_context_.skills_played_this_turn;
+  }
+  ++play_context_.cards_played_this_turn;
   ++cards_played_;
   last_message_ = "使用了「" + card_name + "」";
   RemoveDeadEnemies();
+  if (!hero_.IsAlive()) {
+    phase_ = BattlePhase::kDefeat;
+    log_.Add(hero_.name() + " 倒下了，战斗失败");
+    last_message_ = "战斗失败……";
+    Notify();
+    return PlayResult::kOk;
+  }
   if (enemies_.empty()) {
     phase_ = BattlePhase::kVictory;
     log_.Add("所有敌人都被击败，战斗胜利");
@@ -144,15 +255,57 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
   return PlayResult::kOk;
 }
 
-void Battle::EndPlayerTurn() {
-  if (phase_ != BattlePhase::kPlayerTurn) {
-    return;
+bool Battle::ChooseRedraw(std::size_t hand_index) {
+  if (pending_choice_card_ == nullptr) {
+    last_message_ = "现在不需要选择重抽的牌";
+    Notify();
+    return false;
   }
+  const Card* chosen = deck_.CardAt(hand_index);
+  if (chosen == nullptr) {
+    last_message_ = "没有这张牌";
+    Notify();
+    return false;
+  }
+  const std::string discarded = chosen->name();
+  const std::string drawn = deck_.RedrawCard(hand_index);
+  std::string line = "重抽：弃掉「" + discarded + "」";
+  if (drawn.empty()) {
+    line += "，牌堆已空，没有抽到牌";
+  } else {
+    line += "，抽到「" + drawn + "」";
+  }
+  log_.Add(line);
+  deck_.Discard(std::move(pending_choice_card_));
+  last_message_ = "重抽完成";
+  Notify();
+  return true;
+}
+
+void Battle::FinishPlayerActionPhase() {
   deck_.DiscardHand();
+  // Regeneration and the hero's offensive debuffs settle at the end of the
+  // hero's own action phase, before the enemies act.
+  const int healed = hero_.TickRegeneration();
+  if (healed > 0) {
+    log_.Add(hero_.name() + " 再生回复 " + std::to_string(healed) +
+             " 点生命（当前生命 " + std::to_string(hero_.hp()) +
+             "，剩余再生 " + std::to_string(hero_.regeneration()) + " 层）");
+  }
+  if (hero_.ResolveFlow(play_context_.cards_played_this_turn)) {
+    log_.Add(hero_.name() + " 心流发动：下回合闪避第一次攻击");
+  }
+  hero_.TickWeak();
+  hero_.TickFrail();
+  hero_.TickFocus();
+  hero_.BeginDefensePhase();
+}
+
+void Battle::RunEnemyPhase() {
   phase_ = BattlePhase::kEnemyTurn;
   log_.Add("第 " + std::to_string(turn_) + " 回合结束，敌人依次行动");
-  for (auto& enemy : enemies_) {
-    enemy->TakeTurn(hero_, log_);
+  for (std::size_t i = 0; i < enemies_.size();) {
+    enemies_[i]->TakeTurn(hero_, log_);
     if (!hero_.IsAlive()) {
       // Later enemies do not act once the hero is down.
       phase_ = BattlePhase::kDefeat;
@@ -161,9 +314,41 @@ void Battle::EndPlayerTurn() {
       Notify();
       return;
     }
+    if (!enemies_[i]->IsAlive()) {
+      // Poison or burn can kill an enemy before it finishes its turn.
+      log_.Add(enemies_[i]->name() + " 被击败");
+      ++enemies_defeated_;
+      enemies_.erase(enemies_.begin() + static_cast<std::ptrdiff_t>(i));
+    } else {
+      ++i;
+    }
   }
+  if (enemies_.empty()) {
+    phase_ = BattlePhase::kVictory;
+    log_.Add("所有敌人都被击败，战斗胜利");
+    last_message_ = "战斗胜利！";
+    Notify();
+    return;
+  }
+  // The hero's vulnerable wears off after the enemies have acted, so it
+  // covers the whole enemy phase in which the hero is attacked. Weak and
+  // frail already ticked at the end of the player's action phase.
+  hero_.TickVulnerable();
   for (auto& enemy : enemies_) {
+    // Stun covers the turn after it was applied and then expires.
+    enemy->TickStunEndOfOpponentTurn();
     enemy->ChooseNextIntent(hero_);
+  }
+}
+
+void Battle::EndPlayerTurn() {
+  if (phase_ != BattlePhase::kPlayerTurn || awaiting_redraw()) {
+    return;
+  }
+  FinishPlayerActionPhase();
+  RunEnemyPhase();
+  if (IsOver()) {
+    return;
   }
   BeginPlayerTurn();
 }
