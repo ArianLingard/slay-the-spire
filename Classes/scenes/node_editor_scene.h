@@ -10,7 +10,7 @@
 
 namespace sts::scenes {
 
-// The settings page of one level: its name (typed), its template (chosen),
+// The settings page of one level: its name (typed), its type (read-only),
 // and what that template needs:
 //   battle kinds - a list of enemies from the enemy gallery, which can be
 //                  added, replaced and deleted;
