@@ -58,6 +58,7 @@ class Combatant {
   const std::string& name() const { return name_; }
   int max_hp() const { return max_hp_; }
   int hp() const { return hp_; }
+  int total_hp_lost() const { return total_hp_lost_; }
   int block() const { return block_; }
   bool IsAlive() const { return hp_ > 0; }
   int strength() const { return strength_; }
@@ -214,6 +215,8 @@ class Combatant {
   std::string name_;
   int max_hp_;
   int hp_;
+  int total_hp_lost_ = 0;  // Cumulative actual loss, independent of healing.
+  int LoseHp(int amount);
   int block_ = 0;
   int strength_ = 0;
   int dexterity_ = 0;

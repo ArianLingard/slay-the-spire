@@ -135,6 +135,7 @@ class Battle {
   BattleLog log_;
   BattlePhase phase_ = BattlePhase::kSetup;
   int turn_ = 0;
+  int loss_at_turn_start_ = 0;
   std::uint32_t spawn_seed_ = 1000;
   bool attack_locked_ = false;
   std::string attack_lock_reason_;

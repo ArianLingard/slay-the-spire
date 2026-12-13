@@ -32,7 +32,7 @@ bool ConditionMet(CardCondition condition, const Hero& hero,
       return context.skills_played_this_turn > 0;
     case CardCondition::kHandHasSkill:
       for (const std::unique_ptr<Card>& card : deck.hand()) {
-        if (card->kind() != CardKind::kAttack) {
+        if (card->kind() == CardKind::kSkill) {
           return true;
         }
       }
@@ -49,7 +49,7 @@ std::string ConditionText(CardCondition condition) {
     case CardCondition::kTargetHpAboveHero:
       return "目标生命高于你";
     case CardCondition::kAttackPlayedThisTurn:
-      return "本回合已打出过攻击牌";
+      return "本回合已打出过主动牌";
     case CardCondition::kSkillPlayedThisTurn:
       return "本回合已打出过技能牌";
     case CardCondition::kHandHasSkill:
@@ -86,7 +86,7 @@ std::string JoinedNames(const std::vector<std::string>& names) {
 }  // namespace
 
 Card::Card(std::string name, int cost, CardKind kind, TargetSide target,
-           TargetScope scope, std::string description, bool exhaust,
+           TargetScope scope, std::string description,
            bool requires_card_choice, bool fire)
     : name_(std::move(name)),
       cost_(std::max(0, cost)),
@@ -94,12 +94,11 @@ Card::Card(std::string name, int cost, CardKind kind, TargetSide target,
       target_(target),
       scope_(scope),
       description_(std::move(description)),
-      exhaust_(exhaust),
       requires_card_choice_(requires_card_choice),
       fire_(fire) {}
 
 AttackCard::AttackCard(std::string name, int cost, int damage)
-    : Card(std::move(name), cost, CardKind::kAttack, TargetSide::kEnemy,
+    : Card(std::move(name), cost, CardKind::kActive, TargetSide::kEnemy,
            TargetScope::kSingle, std::to_string(std::max(0, damage)) + "伤"),
       damage_(std::max(0, damage)) {}
 
@@ -145,7 +144,7 @@ std::string AttackCard::Description() const {
 }
 
 DefendCard::DefendCard(std::string name, int cost, int block)
-    : Card(std::move(name), cost, CardKind::kSkill, TargetSide::kHero,
+    : Card(std::move(name), cost, CardKind::kPassive, TargetSide::kHero,
            TargetScope::kSingle, std::to_string(std::max(0, block)) + "防"),
       block_(std::max(0, block)) {}
 
@@ -166,18 +165,13 @@ std::string DefendCard::Description() const {
 
 EffectCard::EffectCard(const CardSpec& spec)
     : Card(spec.name, spec.cost, spec.kind,
-           spec.kind == CardKind::kAttack || spec.damage > 0
+           spec.kind == CardKind::kActive || spec.damage > 0
                ? TargetSide::kEnemy
                : TargetSide::kHero,
            spec.scope, spec.description,
-           spec.exhaust || spec.kind == CardKind::kEquipment,
            spec.redraw_choice, spec.fire),
       spec_(spec) {
   set_note(spec.note);
-  // Equipment can only be used once per battle.
-  if (spec_.kind == CardKind::kEquipment) {
-    spec_.exhaust = true;
-  }
 }
 
 void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
@@ -190,6 +184,28 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
       primary != nullptr && spec_.condition != CardCondition::kNone &&
       ConditionMet(spec_.condition, hero, *primary, deck, context);
   const int bonus_damage = bonus ? spec_.bonus_damage : 0;
+  int damage = spec_.damage;
+  int heal = spec_.heal;
+  switch (spec_.scaling) {
+    case CardScaling::kHandSize:
+      damage *= context.hand_size_before_play;
+      break;
+    case CardScaling::kLowHp:
+      if (5LL * hero.hp() < hero.max_hp()) damage *= 2;
+      break;
+    case CardScaling::kPreviousLoss:
+      if (target() == TargetSide::kHero) {
+        heal = context.previous_hp_loss;
+      } else {
+        damage = context.previous_hp_loss;
+      }
+      if (context.previous_hp_loss == 0) {
+        log.Add(name() + "：上回合未失血，效果为 0");
+      }
+      break;
+    case CardScaling::kNone:
+      break;
+  }
   const int bonus_block = bonus ? spec_.bonus_block : 0;
   const int bonus_draw = bonus ? spec_.bonus_draw : 0;
 
@@ -210,7 +226,7 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
 
   // Targets that dodged the attack take no damage and no status from it.
   std::vector<const Combatant*> dodgers;
-  if (spec_.damage > 0 || bonus_damage > 0) {
+  if (damage > 0 || bonus_damage > 0) {
     for (Combatant* target : targets) {
       // Thorns can kill the hero in the middle of a multi-target card.
       if (!hero.IsAlive()) {
@@ -236,7 +252,7 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
       bool armor_burned = false;
       const int hits = std::max(1, spec_.hits);
       for (int i = 0; i < hits && target->IsAlive(); ++i) {
-        const int hit_damage = spec_.damage + (i == 0 ? bonus_damage : 0);
+        const int hit_damage = damage + (i == 0 ? bonus_damage : 0);
         const DamageResult result =
             target->TakeAttackDamage(hit_damage, hero, spec_.fire);
         total += result.damage;
@@ -279,8 +295,8 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
       log.Add(line);
     }
   }
-  if (spec_.heal > 0) {
-    const int healed = hero.Heal(spec_.heal);
+  if (heal > 0) {
+    const int healed = hero.Heal(heal);
     log.Add(hero.name() + " 回复 " + std::to_string(healed) +
             " 点生命（当前生命 " + std::to_string(hero.hp()) + "）");
   }
@@ -496,7 +512,7 @@ std::string EffectCard::Description() const {
   if (spec_.discard > 0) {
     append("随机弃 " + std::to_string(spec_.discard) + " 张牌");
   }
-  if (spec_.exhaust) {
+  if (exhaust()) {
     append("消耗");
   }
   const std::string condition = ConditionText(spec_.condition);
@@ -525,14 +541,15 @@ std::unique_ptr<Card> MakeCard(const CardSpec& spec) {
       spec.turn_thorns != 0 || spec.damage_reduction != 0 ||
       spec.evasion != 0 || spec.weak_retaliation != 0;
   const bool has_new_effect =
+      spec.scaling != CardScaling::kNone ||
       spec.burn != 0 || spec.freeze != 0 || spec.stun != 0 ||
       spec.fortify != 0 || spec.focus != 0 || spec.flow || spec.heal != 0 ||
       spec.self_damage != 0 || spec.thorn_armor != 0 || spec.purify ||
       spec.refill_energy || spec.refresh_hand || spec.redraw_choice ||
-      spec.exhaust || spec.fire || spec.ignores_flying_dodge ||
+      spec.fire || spec.ignores_flying_dodge ||
       spec.energy_gain != 0 || spec.invincible;
   const bool plain_attack =
-      spec.kind == CardKind::kAttack && std::max(1, spec.hits) == 1 &&
+      spec.kind == CardKind::kActive && std::max(1, spec.hits) == 1 &&
       spec.scope == TargetScope::kSingle && spec.block == 0 &&
       spec.vulnerable == 0 && spec.poison == 0 && spec.draw == 0 &&
       spec.discard == 0 && !has_condition && !has_reactive &&
@@ -541,13 +558,13 @@ std::unique_ptr<Card> MakeCard(const CardSpec& spec) {
   if (plain_attack) {
     return std::make_unique<AttackCard>(spec.name, spec.cost, spec.damage);
   }
-  const bool plain_skill =
-      spec.kind == CardKind::kSkill && spec.damage == 0 &&
+  const bool plain_passive =
+      spec.kind == CardKind::kPassive && spec.damage == 0 &&
       std::max(1, spec.hits) == 1 && spec.vulnerable == 0 &&
       spec.poison == 0 && spec.draw == 0 && spec.discard == 0 &&
       !has_condition && !has_reactive && !has_new_effect &&
       spec.description.empty() && spec.note.empty();
-  if (plain_skill) {
+  if (plain_passive) {
     return std::make_unique<DefendCard>(spec.name, spec.cost, spec.block);
   }
   return std::make_unique<EffectCard>(spec);

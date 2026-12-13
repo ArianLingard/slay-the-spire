@@ -36,6 +36,7 @@ class MapLibrary {
   bool RemoveMap(int id);
 
   std::string Serialize() const;
+  static std::string SerializeMap(const MapDef& map);
   // Replaces `*out` with the maps in `text`. Returns false, leaving `*out`
   // untouched, when the text is not a valid library. Text saved by the first
   // format version (no layers; the start was a level of a tree) is accepted:

@@ -76,16 +76,16 @@ inline cocos2d::Color4B BlockOverlayColor() {
 inline cocos2d::Color4B EnergyColor() {
   return cocos2d::Color4B(250, 215, 90, 255);
 }
-inline cocos2d::Color4B AttackCardColor() {
+inline cocos2d::Color4B ActiveCardColor() {
   return cocos2d::Color4B(96, 44, 48, 255);
 }
-inline cocos2d::Color4B SkillCardColor() {
+inline cocos2d::Color4B PassiveCardColor() {
   return cocos2d::Color4B(40, 66, 98, 255);
 }
-inline cocos2d::Color4B RecoveryCardColor() {
+inline cocos2d::Color4B SkillCardColor() {
   return cocos2d::Color4B(40, 94, 58, 255);
 }
-inline cocos2d::Color4B EquipmentCardColor() {
+inline cocos2d::Color4B ConsumableCardColor() {
   return cocos2d::Color4B(84, 86, 92, 255);
 }
 inline cocos2d::Color4B WarningColor() {

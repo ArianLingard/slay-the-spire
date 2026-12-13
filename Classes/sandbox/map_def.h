@@ -4,13 +4,19 @@
 #ifndef STS_SANDBOX_MAP_DEF_H_
 #define STS_SANDBOX_MAP_DEF_H_
 
+#include <bitset>
 #include <string>
 #include <vector>
 
 namespace sts::sandbox {
 
-// The kinds of level a node can be. Only the battle kinds can be played for
-// now; the others are placeholders that a run passes straight through.
+// Stable bit positions in the shop_stock field. Never reorder existing items.
+enum class ShopItem {
+  kHealPotion = 0, kStrengthPotion = 1, kMagicPotion = 2,
+  kRattanArmor = 3, kAdrenaline = 4, kGoldenBell = 5,
+};
+using ShopStock = std::bitset<6>;
+
 enum class LevelType {
   kNormalBattle,
   kEliteBattle,
@@ -52,6 +58,7 @@ struct NodeDef {
   int layer = 1;                       // 1..kMaxLayers.
   std::vector<int> next;               // Ids of the levels that follow.
   int layout_y = -1;  // Hundredths of a row from the bottom, -1 = automatic.
+  ShopStock shop_stock = ~ShopStock{};  // Old maps sell every item.
 };
 
 enum class EdgeResult {

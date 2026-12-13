@@ -22,6 +22,7 @@ namespace sts::scenes {
 // Every top-level screen of the game.
 enum class SceneId {
   kMainMenu,
+  kSinglePlayer,
   kCharacterSelect,  // Pick the hero.
   kCustomHero,       // Build a custom hero and choose its deck.
   kMapSelect,        // Pick the sandbox map to play.
@@ -51,6 +52,7 @@ void GoTo(SceneId id);
 // screen (fading out, or running a button callback) when StartNewRun() replaces
 // the run: a scene that keeps the returned pointer keeps its own run alive.
 std::shared_ptr<run::Run> CurrentRun();
+void SaveProgress(int pending = -1);
 
 // Starts a fresh run on a copy of `map` with the hero in `hero_slot` and a
 // random seed. Scenes that still hold the previous run keep it alive until
