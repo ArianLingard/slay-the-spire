@@ -13,6 +13,15 @@
 
 namespace sts::combat {
 
+// The weight class of an enemy. It decides the gold a cleared level pays.
+enum class EnemyTag { kMinion, kNormal, kElite, kBoss };
+
+// The Chinese label of `tag`: 杂鱼怪, 普通怪, 精英怪 or Boss怪.
+std::string TagName(EnemyTag tag);
+
+// Gold paid for one defeated enemy of `tag`: 1, 2, 5 and 20.
+int GoldForTag(EnemyTag tag);
+
 enum class IntentKind { kUnknown, kAttack, kDefend };
 
 // What an enemy will do on its next turn, shown to the player in advance.
@@ -28,6 +37,9 @@ class Enemy : public Combatant {
  public:
   // The action that the next TakeTurn() will perform.
   const Intent& intent() const { return intent_; }
+
+  EnemyTag tag() const { return tag_; }
+  void set_tag(EnemyTag tag) { tag_ = tag; }
 
   // Plans the next intent from the current state of the fight. Call once at
   // the start of the battle and after each enemy turn.
@@ -59,13 +71,16 @@ class Enemy : public Combatant {
 
  private:
   Intent intent_;
+  EnemyTag tag_ = EnemyTag::kNormal;
 };
 
 // Attacks for a fixed amount every turn.
 class Slime final : public Enemy {
  public:
+  // A positive `poison_on_hit` poisons the hero for that many turns on every
+  // attack.
   explicit Slime(int max_hp = 44, int attack_damage = 6,
-                 std::string name = "史莱姆");
+                 std::string name = "史莱姆", int poison_on_hit = 0);
 
   int attack_damage() const { return attack_damage_; }
 
@@ -75,6 +90,7 @@ class Slime final : public Enemy {
 
  private:
   int attack_damage_;
+  int poison_on_hit_;
 };
 
 // Alternates between guarding and attacking, starting with a guard turn. It
@@ -94,12 +110,29 @@ class Shellback final : public Enemy {
   bool attack_next_ = false;
 };
 
+// Guards twice, then attacks once, and repeats. The first-act elite uses it.
+class StoneGuard final : public Enemy {
+ public:
+  StoneGuard(int max_hp, int block, int attack_damage,
+             std::string name = "石甲卫");
+
+ protected:
+  Intent ChooseIntent(const Hero& hero) const override;
+  void ExecuteIntent(Hero& hero, BattleLog& log) override;
+
+ private:
+  int block_;
+  int attack_damage_;
+  int step_ = 0;  // 0 and 1 guard, 2 attacks.
+};
+
 // Alternates a normal attack and a heavy attack, starting with the normal
-// one. The first-act elite and boss use it.
+// one. The first-act boss uses it. A positive `heavy_stun` stuns the hero for
+// that many turns whenever the heavy attack is made.
 class Brute final : public Enemy {
  public:
   Brute(int max_hp, int attack_damage, int heavy_damage,
-        std::string name = "重击者");
+        std::string name = "重击者", int heavy_stun = 0);
 
  protected:
   Intent ChooseIntent(const Hero& hero) const override;
@@ -108,13 +141,14 @@ class Brute final : public Enemy {
  private:
   int attack_damage_;
   int heavy_damage_;
+  int heavy_stun_;
   bool heavy_next_ = false;
 };
 
 // The behaviour template of an enemy. Several kinds can share one template:
 // kBat and kSporeling attack every turn like kSlime, kShellback still guards
-// and attacks, and kStoneGuard and kSlimeKing alternate normal and heavy
-// attacks.
+// and attacks, kStoneGuard guards twice and attacks once, and kSlimeKing
+// alternates normal and heavy attacks.
 enum class EnemyKind {
   kSlime,
   kShellback,
@@ -125,8 +159,9 @@ enum class EnemyKind {
 };
 
 // A plain description of an enemy, used by level definitions. `value` is the
-// normal attack damage; `block` is used by kShellback and `heavy_damage` by
-// kStoneGuard and kSlimeKing.
+// normal attack damage; `block` is used by kShellback and kStoneGuard,
+// `heavy_damage` and `heavy_stun` by kSlimeKing, and `poison_on_hit` by the
+// kinds that attack every turn.
 struct EnemySpec {
   EnemyKind kind = EnemyKind::kSlime;
   std::string name;
@@ -134,6 +169,9 @@ struct EnemySpec {
   int value = 5;
   int block = 0;
   int heavy_damage = 0;
+  EnemyTag tag = EnemyTag::kNormal;
+  int poison_on_hit = 0;
+  int heavy_stun = 0;
 };
 
 // Builds the enemy described by `spec`.

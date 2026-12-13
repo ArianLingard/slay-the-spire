@@ -36,7 +36,7 @@
 |  sandbox/enemy_catalog、enemy_deck  敌人图册、敌人卡组（预设阵容）              |
 |  combat/battle       战斗门面：借用英雄与卡组，持有敌人，驱动回合状态机          |
 |  combat/hero         英雄（能量；护盾与状态继承自 Combatant）                    |
-|  combat/enemy        敌人基类（意图）与 Slime、Shellback、Brute                  |
+|  combat/enemy        敌人基类（意图、标签）与 Slime、Shellback、StoneGuard、Brute                |
 |  combat/combatant    战斗单位抽象基类（生命、护盾、状态、伤害结算）              |
 |  combat/card         卡牌抽象基类与 AttackCard、DefendCard、EffectCard           |
 |  combat/deck         抽牌堆、手牌、弃牌堆、消耗堆与洗牌、抽牌算法                |
@@ -189,13 +189,18 @@ class Enemy : public Combatant {
 
 `ChooseNextIntent` 在战斗开始和每回合敌人阶段结束后调用，保证玩家看到的始终是「下一次真正会执行」的意图。
 
-**三个具体敌人**（均为 `final`，按自己的回合计数，互不影响）：
+**四个具体敌人**（均为 `final`，按自己的回合计数，互不影响）：
 
 | 类 | 行动 | 构造参数 |
 | --- | --- | --- |
-| `Slime` | 每回合攻击固定伤害 | `max_hp, attack_damage, name` |
+| `Slime` | 每回合攻击固定伤害；`poison_on_hit > 0` 时每次攻击都使英雄中毒 | `max_hp, attack_damage, name, poison_on_hit` |
 | `Shellback` | 防御、攻击交替，从防御开始；护盾保留到它下一次行动前 | `max_hp, block, attack_damage, name` |
-| `Brute`（2.7） | 普通攻击与重击交替，从普通攻击开始 | `max_hp, attack_damage, heavy_damage, name` |
+| `StoneGuard` | 防御、防御、攻击三回合一循环 | `max_hp, block, attack_damage, name` |
+| `Brute`（2.7） | 普通攻击与重击交替，从普通攻击开始；`heavy_stun > 0` 时重击命中后使英雄眩晕 | `max_hp, attack_damage, heavy_damage, name, heavy_stun` |
+
+英雄中毒会跳过下一个行动，所以 `Hero::poison_immune` 在英雄刚因中毒跳过一回合后的那个敌人阶段为真，`Slime` 此时不再下毒，避免被孢子花一直锁住。英雄被眩晕后，`Battle` 在敌人阶段结束时对英雄调用 `TickStunEndOfOpponentTurn`，与敌人被眩晕的计时一致。
+
+**敌人标签**：`EnemyTag { kMinion, kNormal, kElite, kBoss }`（杂鱼怪、普通怪、精英怪、Boss怪），`TagName` 给中文名，`GoldForTag` 给金币权重 1 / 2 / 5 / 20。`Enemy::tag()` 由 `MakeEnemy` 按 `EnemySpec::tag` 设置。
 
 敌人用统一的函数 `AttackHero` 攻击英雄：走 `TakeAttackDamage`，日志里写出伤害、护盾吸收、扣血、反伤和反击虚弱。
 
@@ -210,13 +215,16 @@ struct EnemySpec {                // 纯数据
   std::string name;
   int max_hp = 10;
   int value = 5;                  // 普通攻击伤害
-  int block = 0;                  // 仅 kShellback
-  int heavy_damage = 0;           // 仅 kStoneGuard、kSlimeKing
+  int block = 0;                  // 仅 kShellback、kStoneGuard
+  int heavy_damage = 0;           // 仅 kSlimeKing
+  EnemyTag tag = EnemyTag::kNormal;
+  int poison_on_hit = 0;          // 攻击使英雄中毒的回合数（kSlime 系）
+  int heavy_stun = 0;             // 重击使英雄眩晕的回合数（kSlimeKing）
 };
 
 std::unique_ptr<Enemy> MakeEnemy(const EnemySpec& spec);
 // kSlime / kBat / kSporeling -> Slime；kShellback -> Shellback；
-// kStoneGuard / kSlimeKing -> Brute
+// kStoneGuard -> StoneGuard；kSlimeKing -> Brute
 ```
 
 ### 2.4 `Card`——卡牌抽象基类（`combat/card.h/.cc`）
@@ -477,15 +485,15 @@ std::string DescribeAction(const combat::EnemySpec& spec);   // 行动模式文�
 
 关卡只保存敌人的 `id`，战斗开始时再由 `MakeEnemy(spec)` 造出对象。图册里现有 7 种敌人，前三种是内置地图用的小号敌人，后四种按第一幕的数值预算设计：
 
-| id | 名称 | 行动模板 | 生命 | 普通攻击 | 其他 |
-| --- | --- | --- | --- | --- | --- |
-| `slime` | 史莱姆 | `kSlime` | 15 | 6 | |
-| `small_slime` | 小史莱姆 | `kSlime` | 8 | 4 | |
-| `shellback` | 甲壳虫 | `kShellback` | 18 | 8 | 防御 6 |
-| `bat` | 洞穴蝙蝠 | `kBat`（同 `Slime`） | 30 | 7 | |
-| `sporeling` | 孢子怪 | `kSporeling`（同 `Slime`） | 16 | 5 | |
-| `stone_guard` | 石甲卫 | `kStoneGuard`（`Brute`） | 78 | 10 | 重击 14 |
-| `slime_king` | 史莱姆之王 | `kSlimeKing`（`Brute`） | 140 | 12 | 重击 16 |
+| id | 名称 | 标签 | 行动模板 | 生命 | 普通攻击 | 其他 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `slime` | 史莱姆 | 普通怪 | `kSlime` | 15 | 6 | |
+| `small_slime` | 小史莱姆 | 杂鱼怪 | `kSlime` | 8 | 4 | |
+| `shellback` | 甲壳虫 | 普通怪 | `kShellback` | 18 | 4 | 防御 6 |
+| `bat` | 洞穴蝙蝠 | 普通怪 | `kBat`（同 `Slime`） | 15 | 7 | |
+| `sporeling` | 孢子花 | 普通怪 | `kSporeling`（同 `Slime`） | 12 | 5 | 攻击使英雄中毒 |
+| `stone_guard` | 石甲卫 | 精英怪 | `kStoneGuard` | 78 | 10 | 防御 5、防御 5、攻击 10，无重击 |
+| `slime_king` | 史莱姆之王 | Boss怪 | `kSlimeKing`（`Brute`） | 140 | 12 | 重击 16，并使英雄眩晕 |
 
 `DescribeAction` 按 `EnemyKind` 生成行动文字，新增敌人种类时只在这里加一个分支，图册页面不用改。
 
@@ -784,7 +792,7 @@ class DeckLibrary {                             // 玩家自建的卡组
 | 基类 | 派生类 | 虚函数 | 为什么这样设计 |
 | --- | --- | --- | --- |
 | `Combatant`（抽象） | `Hero`、`Enemy` 及其子类 | `OnTurnStart`（纯虚） | 生命、护盾、状态、伤害结算只实现一次，规则不可能在英雄和敌人之间漂移 |
-| `Enemy`（抽象） | `Slime`、`Shellback`、`Brute` | `ChooseIntent`、`ExecuteIntent`（均纯虚） | `Battle` 通过 `Enemy&` 驱动一组敌人；`TakeTurn` 固定「中毒、灼烧、清护盾、跳过判断、执行、再生」的顺序，新增敌人只写子类 |
+| `Enemy`（抽象） | `Slime`、`Shellback`、`StoneGuard`、`Brute` | `ChooseIntent`、`ExecuteIntent`（均纯虚） | `Battle` 通过 `Enemy&` 驱动一组敌人；`TakeTurn` 固定「中毒、灼烧、清护盾、跳过判断、执行、再生」的顺序，新增敌人只写子类 |
 | `Card`（抽象） | `AttackCard`、`DefendCard`、`EffectCard` | `Play`、`Description`（纯虚）、`target`（构造时固定的数据） | 牌堆只保管 `unique_ptr<Card>`，出牌时不写 `if (kind == attack)` 分支；新效果只在 `EffectCard` 里加一段，不动 `Deck` 与 `Battle` |
 
 写作要求：
@@ -796,7 +804,7 @@ class DeckLibrary {                             // 玩家自建的卡组
 
 **要满足的 C++ 特性（答辩可写）**
 
-1. **类与继承、多态**：`Combatant → Hero/Enemy → Slime/Shellback/Brute`、`Card → AttackCard/DefendCard/EffectCard`，严格按上表。
+1. **类与继承、多态**：`Combatant → Hero/Enemy → Slime/Shellback/StoneGuard/Brute`、`Card → AttackCard/DefendCard/EffectCard`，严格按上表。
 2. **STL 容器与智能指针**：`std::vector<std::unique_ptr<Card>>` 管理四个牌堆，所有权单一且随 `Deck` 析构自动释放；`std::vector<std::string>` 保存日志。
 3. **函数对象**：`Battle::SetOnChanged(std::function<void()>)` 用于状态变化通知，界面不必继承 `Battle`。
 4. **枚举类**：`BattlePhase`、`PlayResult`、`CardKind`、`IntentKind`、`TargetSide` 全部用 `enum class`，避免裸 `int` 状态码。
@@ -856,7 +864,7 @@ class DeckLibrary {                             // 玩家自建的卡组
 各页面左下或底部有返回按钮；地图页面返回沙盒，节点设置页面返回地图页面。
 ```
 
-- **敌人图册** `scenes/enemy_gallery_scene`：左侧列出图册里的敌人，被选中的用「【】」标出；右侧显示名称、满血的血条（直接复用 `HpBar`）、生命值上限和「行动模式」文字（`DescribeAction`）。右上角「敌人卡组」进入 `scenes/enemy_deck_scene`：左边是 7 套预设阵容，右边是选中阵容的成员，只读。
+- **敌人图册** `scenes/enemy_gallery_scene`：左侧列出图册里的敌人，被选中的用「【】」标出；右侧显示名称、标签（杂鱼怪、普通怪、精英怪、Boss怪）、满血的血条（直接复用 `HpBar`）、生命值上限和「行动模式」文字（`DescribeAction`）。右上角「敌人卡组」进入 `scenes/enemy_deck_scene`：左边是 7 套预设阵容，右边是选中阵容的成员，只读。
 - **选英雄** `scenes/character_select_scene`：放在 `HorizontalScrollArea` 里，并排 4 个 260×400 的英雄卡片和最右侧虚线加号的「自定义英雄」模块。卡片显示栏位、名称、生命、能量、定位、预设卡组名称与构成（如「打击×4 防御×4 …」）、张数；点击记下英雄（`SetSelectedHero`）并进入选地图。
 - **自定义英雄** `scenes/custom_hero_scene`：名称和定位用 `TextInput`，生命（20–200，步长 10）和能量（1–5）用「－」「＋」调整，下方 `ScrollArea` 列出所有预设与自定义卡组供选一套。自定义卡组行有「删除」，要点两次确认，预设卡组不能删。名称为空或没选卡组时在页面上红字提示；确认后 `SetSelectedHero` 并进入选地图。自定义英雄只存在于本次会话，不写文件。
 - **卡牌图册** `scenes/card_gallery_scene`：每行 7 张，用 `CardView` 画出图鉴里的 19 张牌（卡面短描述；攻击红、技能蓝、恢复绿、装备灰）；点一张弹出放大预览，显示 `detail` 完整说明；右侧「卡组」图标进入卡组页。

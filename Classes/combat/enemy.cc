@@ -37,6 +37,34 @@ void AttackHero(Combatant& attacker, int damage, Hero& hero,
 
 }  // namespace
 
+std::string TagName(EnemyTag tag) {
+  switch (tag) {
+    case EnemyTag::kMinion:
+      return "杂鱼怪";
+    case EnemyTag::kNormal:
+      return "普通怪";
+    case EnemyTag::kElite:
+      return "精英怪";
+    case EnemyTag::kBoss:
+      return "Boss怪";
+  }
+  return "";
+}
+
+int GoldForTag(EnemyTag tag) {
+  switch (tag) {
+    case EnemyTag::kMinion:
+      return 1;
+    case EnemyTag::kNormal:
+      return 2;
+    case EnemyTag::kElite:
+      return 5;
+    case EnemyTag::kBoss:
+      return 20;
+  }
+  return 0;
+}
+
 Enemy::Enemy(std::string name, int max_hp)
     : Combatant(std::move(name), max_hp) {}
 
@@ -89,9 +117,11 @@ void Enemy::TakeTurn(Hero& hero, BattleLog& log) {
   TickTurnStatuses();
 }
 
-Slime::Slime(int max_hp, int attack_damage, std::string name)
+Slime::Slime(int max_hp, int attack_damage, std::string name,
+             int poison_on_hit)
     : Enemy(std::move(name), max_hp),
-      attack_damage_(std::max(0, attack_damage)) {}
+      attack_damage_(std::max(0, attack_damage)),
+      poison_on_hit_(std::max(0, poison_on_hit)) {}
 
 Intent Slime::ChooseIntent(const Hero& /*hero*/) const {
   return Intent{IntentKind::kAttack, attack_damage_};
@@ -104,6 +134,11 @@ void Slime::ExecuteIntent(Hero& hero, BattleLog& log) {
     return;
   }
   AttackHero(*this, planned.value, hero, log);
+  if (poison_on_hit_ > 0 && hero.IsAlive() && !hero.poison_immune()) {
+    hero.AddPoison(poison_on_hit_);
+    log.Add(hero.name() + " 中毒了（" + std::to_string(hero.poison()) +
+            " 层）");
+  }
 }
 
 Shellback::Shellback(int max_hp, int block, int attack_damage,
@@ -129,11 +164,35 @@ void Shellback::ExecuteIntent(Hero& hero, BattleLog& log) {
   attack_next_ = !attack_next_;
 }
 
+StoneGuard::StoneGuard(int max_hp, int block, int attack_damage,
+                       std::string name)
+    : Enemy(std::move(name), max_hp),
+      block_(std::max(0, block)),
+      attack_damage_(std::max(0, attack_damage)) {}
+
+Intent StoneGuard::ChooseIntent(const Hero& /*hero*/) const {
+  return step_ == 2 ? Intent{IntentKind::kAttack, attack_damage_}
+                    : Intent{IntentKind::kDefend, block_};
+}
+
+void StoneGuard::ExecuteIntent(Hero& hero, BattleLog& log) {
+  const Intent planned = intent();
+  if (planned.kind == IntentKind::kAttack) {
+    AttackHero(*this, planned.value, hero, log);
+  } else if (planned.kind == IntentKind::kDefend) {
+    GainBlock(planned.value);
+    log.Add(name() + " 举起石盾，获得 " + std::to_string(planned.value) +
+            " 点护盾");
+  }
+  step_ = (step_ + 1) % 3;
+}
+
 Brute::Brute(int max_hp, int attack_damage, int heavy_damage,
-             std::string name)
+             std::string name, int heavy_stun)
     : Enemy(std::move(name), max_hp),
       attack_damage_(std::max(0, attack_damage)),
-      heavy_damage_(std::max(0, heavy_damage)) {}
+      heavy_damage_(std::max(0, heavy_damage)),
+      heavy_stun_(std::max(0, heavy_stun)) {}
 
 Intent Brute::ChooseIntent(const Hero& /*hero*/) const {
   const int damage = heavy_next_ ? heavy_damage_ : attack_damage_;
@@ -147,24 +206,40 @@ void Brute::ExecuteIntent(Hero& hero, BattleLog& log) {
     return;
   }
   AttackHero(*this, planned.value, hero, log);
+  if (heavy_next_ && heavy_stun_ > 0 && hero.IsAlive()) {
+    hero.AddStun(heavy_stun_);
+    log.Add(hero.name() + " 被重击震晕了");
+  }
   heavy_next_ = !heavy_next_;
 }
 
 std::unique_ptr<Enemy> MakeEnemy(const EnemySpec& spec) {
+  std::unique_ptr<Enemy> enemy;
   switch (spec.kind) {
     case EnemyKind::kSlime:
     case EnemyKind::kBat:
     case EnemyKind::kSporeling:
-      return std::make_unique<Slime>(spec.max_hp, spec.value, spec.name);
+      enemy = std::make_unique<Slime>(spec.max_hp, spec.value, spec.name,
+                                      spec.poison_on_hit);
+      break;
     case EnemyKind::kShellback:
-      return std::make_unique<Shellback>(spec.max_hp, spec.block, spec.value,
-                                         spec.name);
+      enemy = std::make_unique<Shellback>(spec.max_hp, spec.block,
+                                          spec.value, spec.name);
+      break;
     case EnemyKind::kStoneGuard:
+      enemy = std::make_unique<StoneGuard>(spec.max_hp, spec.block,
+                                           spec.value, spec.name);
+      break;
     case EnemyKind::kSlimeKing:
-      return std::make_unique<Brute>(spec.max_hp, spec.value,
-                                     spec.heavy_damage, spec.name);
+      enemy = std::make_unique<Brute>(spec.max_hp, spec.value,
+                                      spec.heavy_damage, spec.name,
+                                      spec.heavy_stun);
+      break;
   }
-  return nullptr;
+  if (enemy != nullptr) {
+    enemy->set_tag(spec.tag);
+  }
+  return enemy;
 }
 
 }  // namespace sts::combat

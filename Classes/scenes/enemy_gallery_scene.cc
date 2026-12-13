@@ -81,6 +81,8 @@ void EnemyGalleryScene::Rebuild() {
   const combat::EnemySpec& spec = entries[selected_].spec;
   ui::AddLabel(content_, spec.name, 44.0f, ui::TitleColor(),
                cocos2d::Vec2(kDetailX, 520.0f));
+  ui::AddLabel(content_, "【" + combat::TagName(spec.tag) + "】", 24.0f,
+               ui::MutedTextColor(), cocos2d::Vec2(kDetailX, 484.0f));
   auto* bar = ui::HpBar::Create(cocos2d::Size(400.0f, 26.0f));
   if (bar != nullptr) {
     bar->SetValue(spec.max_hp, spec.max_hp, 0);
