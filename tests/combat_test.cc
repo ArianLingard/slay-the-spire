@@ -385,6 +385,71 @@ void TestShellbackAlternatesGuardAndAttack() {
   CHECK(shell.intent().kind == IntentKind::kDefend);
 }
 
+void TestStoneGuardGuardsTwiceThenAttacks() {
+  Enemies enemies;
+  enemies.push_back(std::make_unique<sts::combat::StoneGuard>(78, 5, 10));
+  Fixture f(Repeat(10, 1, 1), std::move(enemies));
+  f.battle.Start();
+  const Enemy& guard = *f.battle.enemies()[0];
+  CHECK(guard.intent().kind == IntentKind::kDefend);
+  f.battle.EndPlayerTurn();
+  CHECK(guard.block() == 5);
+  CHECK(f.hero.hp() == 80);
+  f.battle.EndPlayerTurn();  // Second guard: block is cleared and regained.
+  CHECK(guard.block() == 5);
+  CHECK(guard.intent().kind == IntentKind::kAttack);
+  CHECK(guard.intent().value == 10);
+  f.battle.EndPlayerTurn();
+  CHECK(f.hero.hp() == 70);
+  CHECK(guard.intent().kind == IntentKind::kDefend);
+}
+
+void TestSporelingAttackPoisonsTheHero() {
+  Enemies enemies;
+  enemies.push_back(std::make_unique<Slime>(12, 5, "孢子花", 1));
+  Fixture f(Repeat(10, 1, 1), std::move(enemies));
+  f.battle.Start();
+  f.battle.EndPlayerTurn();
+  // The hero loses the next turn to poison (-2 hp), and the enemy phase
+  // that follows cannot poison again, so the hero acts on the turn after.
+  CHECK(f.hero.hp() == 68);
+  CHECK(f.hero.poison() == 0);
+  CHECK(f.battle.phase() == sts::combat::BattlePhase::kPlayerTurn);
+}
+
+void TestSlimeKingHeavyAttackStunsTheHero() {
+  Enemies enemies;
+  enemies.push_back(
+      std::make_unique<sts::combat::Brute>(140, 12, 16, "史莱姆之王", 1));
+  Fixture f(Repeat(10, 1, 1), std::move(enemies));
+  f.battle.Start();
+  f.battle.EndPlayerTurn();  // Normal attack, no stun.
+  CHECK(f.hero.hp() == 68);
+  CHECK(f.hero.stun() == 0);
+  f.battle.EndPlayerTurn();  // Heavy attack stuns after it lands.
+  CHECK(f.hero.hp() == 52);
+  CHECK(f.hero.stun() == 1);
+  f.battle.EndPlayerTurn();  // The stunned hero takes 2 extra damage.
+  CHECK(f.hero.hp() == 38);
+  CHECK(f.hero.stun() == 0);
+}
+
+void TestEnemyTagsAndGold() {
+  CHECK(sts::combat::GoldForTag(sts::combat::EnemyTag::kMinion) == 1);
+  CHECK(sts::combat::GoldForTag(sts::combat::EnemyTag::kNormal) == 2);
+  CHECK(sts::combat::GoldForTag(sts::combat::EnemyTag::kElite) == 5);
+  CHECK(sts::combat::GoldForTag(sts::combat::EnemyTag::kBoss) == 20);
+  const auto& catalog = sts::sandbox::EnemyCatalog::Default();
+  CHECK(catalog.Find("small_slime")->spec.tag ==
+        sts::combat::EnemyTag::kMinion);
+  CHECK(catalog.Find("stone_guard")->spec.tag ==
+        sts::combat::EnemyTag::kElite);
+  CHECK(catalog.Find("slime_king")->spec.tag == sts::combat::EnemyTag::kBoss);
+  CHECK(sts::combat::MakeEnemy(catalog.Find("slime_king")->spec)->tag() ==
+        sts::combat::EnemyTag::kBoss);
+  CHECK(sts::combat::TagName(sts::combat::EnemyTag::kBoss) == "Boss怪");
+}
+
 void TestShellbackBlockAbsorbsHeroAttack() {
   Enemies enemies;
   enemies.push_back(std::make_unique<Shellback>(20, 7, 9, "甲壳虫"));
@@ -851,7 +916,10 @@ void TestEnemyCatalog() {
   CHECK(catalog.Find("small_slime")->spec.max_hp == 8);
   CHECK(catalog.Find("shellback")->spec.kind == EnemyKind::kShellback);
   CHECK(catalog.Find("bat")->spec.kind == EnemyKind::kBat);
-  CHECK(catalog.Find("sporeling")->spec.max_hp == 16);
+  CHECK(catalog.Find("sporeling")->spec.max_hp == 12);
+  CHECK(catalog.Find("sporeling")->spec.name == "孢子花");
+  CHECK(catalog.Find("bat")->spec.max_hp == 15);
+  CHECK(catalog.Find("shellback")->spec.value == 4);
   CHECK(catalog.Find("stone_guard")->spec.kind == EnemyKind::kStoneGuard);
   CHECK(catalog.Find("slime_king")->spec.heavy_damage == 16);
   CHECK(catalog.Find("dragon") == nullptr);
@@ -2353,6 +2421,12 @@ int main() {
       {"defeat stops remaining enemies", TestDefeatStopsRemainingEnemies},
       {"summary counts the battle", TestSummaryCountsTheBattle},
       {"same seed same shuffle", TestSameSeedSameShuffle},
+      {"stone guard guards twice then attacks",
+       TestStoneGuardGuardsTwiceThenAttacks},
+      {"sporeling poisons the hero", TestSporelingAttackPoisonsTheHero},
+      {"slime king heavy attack stuns the hero",
+       TestSlimeKingHeavyAttackStunsTheHero},
+      {"enemy tags and gold", TestEnemyTagsAndGold},
       {"log order", TestLogOrder},
       {"legacy shortcut", TestLegacyShortcut},
       {"edge rules", TestEdgeRules},

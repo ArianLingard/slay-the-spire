@@ -34,7 +34,7 @@ const EnemyDeckCatalog& EnemyDeckCatalog::Default() {
        "单只史莱姆，适合作为精英战前的热身。",
        {"slime"}},
       {"stone_post", "石卫哨卡",
-       "石甲卫守着路口，孢子怪在旁骚扰。",
+       "石甲卫守着路口，孢子花在旁骚扰。",
        {"stone_guard", "sporeling"}},
       {"slime_court", "史莱姆王庭",
        "史莱姆之王带着两只小史莱姆。",

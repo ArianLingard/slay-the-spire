@@ -33,7 +33,14 @@ class Hero final : public Combatant {
   // energy.
   void OnTurnStart() override;
 
+  // Set by Battle while the enemy phase follows a turn the hero lost to
+  // poison. Enemy attacks do not poison the hero again in that phase, so a
+  // poisonous enemy cannot keep the hero from ever acting.
+  bool poison_immune() const { return poison_immune_; }
+  void set_poison_immune(bool immune) { poison_immune_ = immune; }
+
  private:
+  bool poison_immune_ = false;
   int base_energy_;
   int energy_;
 };

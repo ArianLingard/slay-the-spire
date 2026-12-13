@@ -106,6 +106,7 @@ void Battle::BeginPlayerTurn() {
     // Poison, freeze and fortify all skip the action. Poison was already
     // consumed by TickPoison(), so it is captured above.
     const bool skipped = poisoned || hero_.ConsumeSkipTurn();
+    hero_.set_poison_immune(poisoned);
     hero_.OnTurnStart();
     if (skipped) {
       log_.Add("第 " + std::to_string(turn_) + " 回合：" + hero_.name() +
@@ -334,6 +335,8 @@ void Battle::RunEnemyPhase() {
   // covers the whole enemy phase in which the hero is attacked. Weak and
   // frail already ticked at the end of the player's action phase.
   hero_.TickVulnerable();
+  // A stun put on the hero covers the next enemy phase and then expires.
+  hero_.TickStunEndOfOpponentTurn();
   for (auto& enemy : enemies_) {
     // Stun covers the turn after it was applied and then expires.
     enemy->TickStunEndOfOpponentTurn();
