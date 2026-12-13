@@ -88,8 +88,9 @@ bool NodeEditorScene::Init() {
   ui::AddLabel(this, "所在层：第 " + std::to_string(current->layer) + " 层",
                ui::kBodyFontSize, ui::MutedTextColor(),
                cocos2d::Vec2(1010.0f, 595.0f));
-  ui::AddLeftLabel(this, "关卡模板", 26.0f, ui::TitleColor(),
-                   cocos2d::Vec2(kLabelX, kTemplateY + 55.0f));
+  ui::AddLeftLabel(this, std::string("关卡类型：") +
+                            sandbox::LevelTypeName(current->type),
+                   26.0f, ui::TitleColor(), cocos2d::Vec2(kLabelX, kTemplateY));
   Rebuild();
   return true;
 }
@@ -109,26 +110,6 @@ void NodeEditorScene::Rebuild() {
   if (current == nullptr) {
     GoTo(SceneId::kMapEditor);
     return;
-  }
-
-  // Template choice: the chosen one is shown in brackets.
-  for (int i = 0; i < sandbox::kLevelTypeCount; ++i) {
-    const sandbox::LevelType type = sandbox::LevelTypeAt(i);
-    const std::string name = sandbox::LevelTypeName(type);
-    ui::AddSizedButton(
-        content_, type == current->type ? "【" + name + "】" : name,
-        cocos2d::Size(156.0f, 50.0f),
-        cocos2d::Vec2(160.0f + 190.0f * static_cast<float>(i) + 30.0f,
-                      kTemplateY),
-        [this, type]() {
-          sandbox::NodeDef* edited = node();
-          if (edited != nullptr && edited->type != type) {
-            edited->type = type;
-            SaveMaps();
-          }
-          RequestRebuild();
-        },
-        22.0f);
   }
 
   if (sandbox::IsBattleType(current->type)) {

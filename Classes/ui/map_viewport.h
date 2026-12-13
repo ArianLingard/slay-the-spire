@@ -4,6 +4,7 @@
 #ifndef STS_UI_MAP_VIEWPORT_H_
 #define STS_UI_MAP_VIEWPORT_H_
 
+#include <functional>
 #include "cocos2d.h"
 
 namespace sts::ui {
@@ -14,6 +15,7 @@ struct MapViewState {
   float scale = 1.0f;
   cocos2d::Vec2 offset;    // Content origin, in viewport coordinates.
   bool auto_fit = true;    // True until the player zooms or pans.
+  bool show_hint = true;
 };
 
 // A window onto a map that is bigger than the screen. Whatever is added to
@@ -43,6 +45,7 @@ class MapViewport : public cocos2d::ClippingRectangleNode {
 
   // The node to put the map into. Coordinates are the map's natural ones.
   cocos2d::Node* content() const { return content_; }
+  void SetOnFit(std::function<void()> callback) { on_fit_ = callback; }
 
   // True when `node` sits inside a viewport and `world_point` lies outside
   // that viewport's window, so the node must ignore the touch.
@@ -67,6 +70,7 @@ class MapViewport : public cocos2d::ClippingRectangleNode {
   cocos2d::Size window_size_;
   MapViewState* state_ = nullptr;
   bool dragging_ = false;
+  std::function<void()> on_fit_;
 };
 
 }  // namespace sts::ui
