@@ -51,6 +51,7 @@ struct NodeDef {
   std::string text;                    // Event kind only.
   int layer = 1;                       // 1..kMaxLayers.
   std::vector<int> next;               // Ids of the levels that follow.
+  int layout_y = -1;  // Hundredths of a row from the bottom, -1 = automatic.
 };
 
 enum class EdgeResult {
@@ -99,6 +100,10 @@ class MapDef {
   // Removes the node and every connection to or from it, then closes the gap
   // if its layer became empty. Returns false when there is no such node.
   bool RemoveNode(int id);
+  // Both nodes must have explicit positions in the same layer.
+  bool SwapRows(int a, int b);
+  // Reorder explicit heights in layers 2+ only if fewer segments cross.
+  bool ReduceCrossings(int column_pitch, int node_width);
 
   // The number of layers in use, which is also the number of the last one.
   int LayerCount() const;

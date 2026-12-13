@@ -158,6 +158,114 @@ bool MapDef::AddNodeWithId(int id, std::string title, int layer) {
   return true;
 }
 
+bool MapDef::SwapRows(int a, int b) {
+  auto* first = FindMutable(a);
+  auto* second = FindMutable(b);
+  if (!first || !second || first == second || first->layer != second->layer ||
+      first->layout_y < 0 || second->layout_y < 0) {
+    return false;
+  }
+  std::swap(first->layout_y, second->layout_y);
+  return true;
+}
+
+bool MapDef::ReduceCrossings(int column_pitch, int node_width) {
+  if (column_pitch <= node_width || node_width <= 0) return false;
+  using Rows = std::vector<int>;
+  Rows rows;
+  std::vector<Rows> layers(kMaxLayers + 1);
+  struct Segment {
+    int from, to, left, right;
+  };
+  std::vector<Segment> edges;
+  for (int i = 0; i < static_cast<int>(nodes_.size()); ++i) {
+    const auto& node = nodes_[i];
+    if (node.layout_y < 0 || node.layer < 1 || node.layer > kMaxLayers) return false;
+    rows.push_back(node.layout_y);
+    layers[node.layer].push_back(i);
+    for (int id : node.next) {
+      const auto* target = Find(id);
+      if (!target) return false;
+      edges.push_back({i, static_cast<int>(target - nodes_.data()),
+                       node.layer * column_pitch + node_width,
+                       target->layer * column_pitch});
+    }
+  }
+  if (edges.size() < 2) return false;
+  // Compare heights at both ends of the shared x interval. This includes
+  // skip-layer edges and excludes edges touching at a shared endpoint.
+  auto height = [&](const Segment& e, int x) {
+    return rows[e.from] + double(rows[e.to] - rows[e.from]) *
+                              (x - e.left) / (e.right - e.left);
+  };
+  auto score = [&](size_t limit) {
+    size_t count = 0;
+    for (size_t i = 0; i < edges.size(); ++i) {
+      const auto& a = edges[i];
+      for (size_t j = 0; j < i; ++j) {
+        const auto& b = edges[j];
+        const int l = std::max(a.left, b.left);
+        const int r = std::min(a.right, b.right);
+        if (l < r && (height(a,l) - height(b,l)) * (height(a,r) - height(b,r)) < 0) {
+          if (++count >= limit) return count;
+        }
+      }
+    }
+    return count;
+  };
+  // Bound work on the UI thread. Try pair swaps first, then combinations
+  // across layers to resolve cases where one swap alone cannot improve.
+  const size_t pairs = edges.size() * (edges.size() - 1) / 2;
+  size_t budget = std::min<size_t>(10000, 4000000 / pairs);
+  size_t best = score(pairs);
+  if (!best) return false;
+  const auto original = best;
+  Rows result = rows;
+  std::vector<int> active;
+  for (int layer = 2; layer <= kMaxLayers; ++layer) {
+    const auto& group = layers[layer];
+    if (group.size() < 2) continue;
+    active.push_back(layer);
+    for (size_t i = 0; i < group.size() && best && budget; ++i) {
+      for (size_t j = 0; j < i && best && budget; ++j) {
+        --budget;
+        std::swap(rows[group[i]], rows[group[j]]);
+        const auto count = score(best);
+        if (count < best) {
+          best = count;
+          result = rows;
+        } else {
+          std::swap(rows[group[i]], rows[group[j]]);
+        }
+      }
+    }
+  }
+  auto search = [&](auto& self, size_t depth) -> void {
+    if (!budget || !best) return;
+    if (depth == active.size()) {
+      --budget;
+      const auto count = score(best);
+      if (count < best) {
+        best = count;
+        result = rows;
+      }
+      return;
+    }
+    const auto& group = layers[active[depth]];
+    auto order = group;
+    do {
+      for (size_t i = 0; i < group.size(); ++i) {
+        rows[group[i]] = nodes_[order[i]].layout_y;
+      }
+      self(self, depth + 1);
+    } while (budget && best && std::next_permutation(order.begin(), order.end()));
+  };
+  search(search, 0);
+  if (best == original) return false;
+  for (size_t i = 0; i < nodes_.size(); ++i) nodes_[i].layout_y = result[i];
+  return true;
+}
+
 bool MapDef::RemoveNode(int id) {
   const auto it = std::find_if(
       nodes_.begin(), nodes_.end(),
