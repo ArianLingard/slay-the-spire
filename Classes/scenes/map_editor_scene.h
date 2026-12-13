@@ -4,6 +4,7 @@
 #ifndef STS_SCENES_MAP_EDITOR_SCENE_H_
 #define STS_SCENES_MAP_EDITOR_SCENE_H_
 
+#include <chrono>
 #include <string>
 
 #include "cocos2d.h"
@@ -16,12 +17,8 @@ namespace sts::scenes {
 // The page of one sandbox map: the start and its levels drawn in layers from
 // left to right. The start is a fixed entry that leads to every level of
 // layer 1; it is not a level and cannot be connected from elsewhere. The
-// player picks a level (click it), then uses the toolbar to add or delete
-// levels (a new level goes into the layer set with the layer buttons), open
-// the selected level's settings, or add and delete a connection from the
-// selected level to a level of a later layer. The map can be zoomed and
-// panned (see ui::MapViewport). Deleting the last level of a layer closes the
-// gap by renumbering the later layers. Every change is saved at once.
+// left palette adds levels. Drag vertically to move, forward to connect,
+// or backward to disconnect. Drag empty space for panning. Deleting a layer closes the gap. Changes are saved at once.
 class MapEditorScene : public RebuildableScene {
  public:
   // Returns an autoreleased scene, or nullptr when the map being edited does
@@ -29,9 +26,6 @@ class MapEditorScene : public RebuildableScene {
   static MapEditorScene* Create();
 
  private:
-  // What the next click on a level does.
-  enum class Mode { kSelect, kConnectTo, kDisconnectFrom };
-
   MapEditorScene() = default;
 
   bool Init();
@@ -42,16 +36,17 @@ class MapEditorScene : public RebuildableScene {
 
   void OnStartClicked();
   void OnNodeClicked(int id);
-  void OnChangeLayer(int delta);
-  void OnAddNode();
-  void OnRemoveNode();
+  void OnRemoveNode(int id);
   void OnViewNode();
-  void OnToggleMode(Mode mode);
+  void Connect(int from, int to);
 
+  int palette_index_ = -1;
+  int drag_from_ = -1;
+  int last_click_id_ = -1;
+  std::chrono::steady_clock::time_point last_click_;
+  cocos2d::Vec2 drag_center_;
   int map_id_ = -1;
   int selected_ = -1;
-  int new_layer_ = 1;  // The layer the next added level goes into.
-  Mode mode_ = Mode::kSelect;
   std::string status_;
   bool status_is_warning_ = false;
   cocos2d::Node* content_ = nullptr;  // Owned by this scene's children.
