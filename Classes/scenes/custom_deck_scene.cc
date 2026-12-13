@@ -108,6 +108,8 @@ void CustomDeckScene::Rebuild() {
     ui::AddLabel(content_, error_, 22.0f, ui::WarningColor(),
                  cocos2d::Vec2(640.0f, 570.0f));
   }
+  ui::AddLeftLabel(content_, "点卡牌添加，点「−」移除", 18.0f,
+                   ui::MutedTextColor(), cocos2d::Vec2(120.0f, 570.0f));
 
   for (std::size_t i = 0; i < entries.size(); ++i) {
     const gallery::CardEntry& entry = entries[i];
@@ -120,11 +122,12 @@ void CustomDeckScene::Rebuild() {
         entry.name, entry.cost, entry.kind, entry.description, true, picked,
         [this, i]() {
           CaptureName();
-          const int next = (counts_[i] + 1) % (kMaxCopies + 1);
-          if (TotalCards() - counts_[i] + next > kMaxCards) {
+          if (counts_[i] >= kMaxCopies) {
+            error_ = "每种卡最多选择 " + std::to_string(kMaxCopies) + " 张";
+          } else if (TotalCards() >= kMaxCards) {
             error_ = "最多只能选择 " + std::to_string(kMaxCards) + " 张牌";
           } else {
-            counts_[i] = next;
+            ++counts_[i];
             error_.clear();
           }
           RequestRebuild();
@@ -137,13 +140,25 @@ void CustomDeckScene::Rebuild() {
 
     if (picked) {
       auto* badge = cocos2d::Label::createWithTTF(
-          "×" + std::to_string(counts_[i]), ui::kFontPath, 24.0f);
+          "×" + std::to_string(counts_[i]), ui::kFontPath, 22.0f);
       if (badge != nullptr) {
         badge->setTextColor(ui::EnergyColor());
-        badge->setPosition(ui::kCardWidth - 20.0f,
+        badge->setPosition(ui::kCardWidth - 57.0f,
                            ui::kCardHeight - 18.0f);
         view->addChild(badge, 2);
       }
+      ui::AddSizedButton(view, "−", cocos2d::Size(24.0f, 24.0f),
+                         cocos2d::Vec2(ui::kCardWidth - 15.0f,
+                                       ui::kCardHeight - 18.0f),
+                         [this, i]() {
+                           CaptureName();
+                           if (counts_[i] > 0) {
+                             --counts_[i];
+                           }
+                           error_.clear();
+                           RequestRebuild();
+                         },
+                         18.0f);
     }
   }
 }

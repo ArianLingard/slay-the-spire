@@ -76,10 +76,10 @@ bool CardView::Init(const std::string& name, int cost,
   auto* cost_label = cocos2d::Label::createWithTTF(
       std::to_string(cost), kFontPath, kBodyFontSize);
   auto* name_label = cocos2d::Label::createWithTTF(name, kFontPath,
-                                                   kButtonFontSize - 4.0f);
+                                                   kButtonFontSize - 6.0f);
   auto* description_label = cocos2d::Label::createWithTTF(
-      description, kFontPath, kSmallFontSize,
-      cocos2d::Size(size.width - 16.0f, 70.0f), cocos2d::TextHAlignment::CENTER,
+      description, kFontPath, kSmallFontSize - 3.0f,
+      cocos2d::Size(size.width - 12.0f, 84.0f), cocos2d::TextHAlignment::CENTER,
       cocos2d::TextVAlignment::TOP);
   if (cost_label == nullptr || name_label == nullptr ||
       description_label == nullptr) {
@@ -88,9 +88,9 @@ bool CardView::Init(const std::string& name, int cost,
   cost_label->setTextColor(affordable ? EnergyColor() : MutedTextColor());
   cost_label->setPosition(18.0f, size.height - 18.0f);
   name_label->setTextColor(text_color);
-  name_label->setPosition(size.width / 2, size.height - 62.0f);
+  name_label->setPosition(size.width / 2, size.height - 56.0f);
   description_label->setTextColor(text_color);
-  description_label->setPosition(size.width / 2, 52.0f);
+  description_label->setPosition(size.width / 2, 46.0f);
   addChild(cost_label, 1);
   addChild(name_label, 1);
   addChild(description_label, 1);
