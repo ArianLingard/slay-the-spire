@@ -1,6 +1,6 @@
 # 第二阶段 2.5 代码说明：横向英雄选择与自定义英雄
 
-> 状态：功能已实现。本机没有 C++ 工具链，未实际编译与运行；结论来自代码审阅与静态检查。
+> 状态：功能已实现。本机已用 MSVC 实际编译并运行测试，当前 620 项检查、0 失败。
 
 2.5 把「选择英雄」从五个固定按钮改成横向滚动的英雄卡片列表，并允许玩家在游戏内创建英雄：自定义名称、定位、最大生命、初始能量，再从预设卡组和自定义卡组中任选一套。选完英雄后进入选择地图。
 
@@ -96,11 +96,10 @@ CharacterSelectScene / CustomHeroScene
 - 新增用例：
   - `DeckRecipeForHero` 使用自定义 `card_ids`、未知 id 回退到战士卡组、空列表使用预设卡组。
   - `Run(seed, HeroTemplate, map)` 使用自定义名称、120 生命、4 能量与 3 张卡组，槽位为 -1；预设英雄仍保留槽位。
-- 静态检查：
+- 验证：
+  - 使用 MSVC（Visual Studio 18 Community）通过 `build-tests/build_msvc.bat` 实际编译 `tests/combat_test.cc`。
+  - `combat_test.exe` 运行结果：620 项检查、0 失败（含 2.5 的自定义英雄用例）。
   - `git diff --check` 无空白错误。
-  - 本轮改动与新增的 18 个 C++ 文件通过括号、字符串、注释配平检查。
-- 未完成：
-  - 本机没有 `g++`，`scripts/run_tests.sh` 直接报 `g++: command not found`，无法编译与运行测试。
 
 ## 已知边界
 

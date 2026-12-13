@@ -44,12 +44,17 @@ class Deck {
   // holds kMaxHandSize cards, drawing stops. Returns the number drawn.
   int Draw(int count);
 
-  // Plays the hand card at `index`. Returns false and changes nothing when
-  // `index` is invalid or the hero cannot afford the cost. Otherwise spends
-  // the energy, applies the effect, moves the card to the discard pile and
-  // returns true.
-  bool PlayCard(std::size_t index, Hero& hero, Combatant& target,
-                BattleLog& log);
+  // Plays the hand card at `index` on `targets`. Returns false and changes
+  // nothing when `index` is invalid or the hero cannot afford the cost.
+  // Otherwise spends the energy, applies the effect, moves the card to the
+  // discard pile and returns true. `targets` holds one enemy for a single
+  // target card, every living enemy for an all-enemies card, or the hero for
+  // a self-target card. `context` describes earlier plays this turn; callers
+  // outside Battle may omit it, in which case no condition counts as
+  // satisfied.
+  bool PlayCard(std::size_t index, Hero& hero,
+                const std::vector<Combatant*>& targets, BattleLog& log,
+                const CardPlayContext& context = CardPlayContext());
 
   // Moves the whole hand to the discard pile, keeping its order.
   void DiscardHand();

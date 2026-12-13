@@ -30,6 +30,7 @@ using sts::combat::BattleLog;
 using sts::combat::BattlePhase;
 using sts::combat::Brute;
 using sts::combat::Card;
+using sts::combat::CardCondition;
 using sts::combat::CardKind;
 using sts::combat::CardSpec;
 using sts::combat::DefendCard;
@@ -45,6 +46,7 @@ using sts::combat::PlayResult;
 using sts::combat::Shellback;
 using sts::combat::Slime;
 using sts::combat::Target;
+using sts::combat::TargetScope;
 using sts::run::DeckRecipeForHero;
 using sts::run::DeckRecipeForSlot;
 using sts::run::HeroForSlot;
@@ -85,6 +87,16 @@ Cards RepeatDefend(int count) {
     cards.push_back(std::make_unique<DefendCard>("防御", 1, 5));
   }
   return cards;
+}
+
+// Returns the hand position of `name`, or hand_size() when it is not held.
+std::size_t FindInHand(const Deck& deck, const std::string& name) {
+  for (std::size_t i = 0; i < deck.hand().size(); ++i) {
+    if (deck.hand()[i]->name() == name) {
+      return i;
+    }
+  }
+  return deck.hand().size();
 }
 
 Enemies Slimes(int count, int hp, int attack) {
@@ -192,7 +204,7 @@ void TestDrawReshufflesDiscard() {
   CHECK(deck.Draw(5) == 5);
   CHECK(deck.draw_pile_size() == 0);
   for (int i = 0; i < 5; ++i) {
-    CHECK(deck.PlayCard(0, hero, slime, log));
+    CHECK(deck.PlayCard(0, hero, {&slime}, log));
   }
   CHECK(deck.discard_pile_size() == 5);
   CHECK(deck.Draw(3) == 3);
@@ -1097,11 +1109,30 @@ void TestPoisonIgnoresBlock() {
 
 void TestClearStatuses() {
   Hero hero("测试", 30, 3);
+  hero.AddStrength(2);
+  hero.AddDexterity(1);
   hero.AddVulnerable(2);
+  hero.AddWeak(1);
+  hero.AddFrail(2);
   hero.AddPoison(3);
+  hero.AddRegeneration(4);
+  hero.AddThorns(2);
+  hero.AddTurnThorns(3);
+  hero.AddDamageReduction(2);
+  hero.EnableEvasion();
+  hero.AddWeakRetaliation(1);
   hero.ClearStatuses();
+  CHECK(hero.strength() == 0);
+  CHECK(hero.dexterity() == 0);
   CHECK(hero.vulnerable() == 0);
+  CHECK(hero.weak() == 0);
+  CHECK(hero.frail() == 0);
   CHECK(hero.poison() == 0);
+  CHECK(hero.regeneration() == 0);
+  CHECK(hero.thorns() == 0);
+  CHECK(hero.damage_reduction() == 0);
+  CHECK(hero.evasion() == 0);
+  CHECK(hero.weak_retaliation() == 0);
 }
 
 void TestVulnerableAffectsLaterAttacks() {
@@ -1207,6 +1238,246 @@ void TestEffectCardRandomDiscard() {
   CHECK(f.deck.discard_pile_size() == 2);  // The discarded and the played.
 }
 
+void TestShieldWallCountsEarlierSkills() {
+  CardSpec wall;
+  wall.kind = CardKind::kSkill;
+  wall.name = "盾墙";
+  wall.cost = 1;
+  wall.block = 8;
+  wall.condition = CardCondition::kSkillPlayedThisTurn;
+  wall.bonus_block = 4;
+  CardSpec defend;
+  defend.kind = CardKind::kSkill;
+  defend.name = "防御";
+  defend.cost = 1;
+  defend.block = 5;
+
+  Cards cards;
+  cards.push_back(MakeCard(wall));
+  cards.push_back(MakeCard(defend));
+  Fixture f(std::move(cards), Slimes(1, 44, 6));
+  f.battle.Start();
+  CHECK(f.deck.hand_size() == 2);
+
+  std::size_t index = FindInHand(f.deck, "防御");
+  CHECK(index < f.deck.hand().size());
+  CHECK(f.battle.TryPlayCard(index, Target::OnHero()) == PlayResult::kOk);
+  CHECK(f.hero.block() == 5);
+
+  index = FindInHand(f.deck, "盾墙");
+  CHECK(index < f.deck.hand().size());
+  CHECK(f.battle.TryPlayCard(index, Target::OnHero()) == PlayResult::kOk);
+  CHECK(f.hero.block() == 17);  // 5 + 8 + the 4-point bonus.
+
+  Cards plain_cards;
+  plain_cards.push_back(MakeCard(wall));
+  Fixture plain(std::move(plain_cards), Slimes(1, 44, 6));
+  plain.battle.Start();
+  CHECK(plain.battle.TryPlayCard(0, Target::OnHero()) == PlayResult::kOk);
+  CHECK(plain.hero.block() == 8);  // No earlier skill, no bonus.
+}
+
+void TestComboShotCountsEarlierAttacks() {
+  CardSpec combo;
+  combo.kind = CardKind::kAttack;
+  combo.name = "连击";
+  combo.cost = 1;
+  combo.damage = 5;
+  combo.condition = CardCondition::kAttackPlayedThisTurn;
+  combo.bonus_damage = 3;
+  CardSpec strike;
+  strike.kind = CardKind::kAttack;
+  strike.name = "打击";
+  strike.cost = 1;
+  strike.damage = 6;
+
+  Cards cards;
+  cards.push_back(MakeCard(combo));
+  cards.push_back(MakeCard(strike));
+  Fixture f(std::move(cards), Slimes(1, 50, 6));
+  f.battle.Start();
+
+  std::size_t index = FindInHand(f.deck, "打击");
+  CHECK(index < f.deck.hand().size());
+  CHECK(f.battle.TryPlayCard(index, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 44);
+
+  index = FindInHand(f.deck, "连击");
+  CHECK(index < f.deck.hand().size());
+  CHECK(f.battle.TryPlayCard(index, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 36);  // 5 + 3 damage.
+
+  Cards plain_cards;
+  plain_cards.push_back(MakeCard(combo));
+  Fixture plain(std::move(plain_cards), Slimes(1, 50, 6));
+  plain.battle.Start();
+  CHECK(plain.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(plain.battle.enemies()[0]->hp() == 45);  // No earlier attack.
+}
+
+void TestVowStrikeComparesCurrentHp() {
+  CardSpec vow;
+  vow.kind = CardKind::kAttack;
+  vow.name = "誓约斩";
+  vow.cost = 1;
+  vow.damage = 7;
+  vow.condition = CardCondition::kTargetHpAboveHero;
+  vow.bonus_damage = 3;
+
+  Cards high_cards;
+  high_cards.push_back(MakeCard(vow));
+  Fixture high(std::move(high_cards), Slimes(1, 90, 6));
+  high.battle.Start();
+  CHECK(high.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(high.battle.enemies()[0]->hp() == 80);  // 90 > 80, so 10 damage.
+
+  Cards low_cards;
+  low_cards.push_back(MakeCard(vow));
+  Fixture low(std::move(low_cards), Slimes(1, 40, 6));
+  low.battle.Start();
+  CHECK(low.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(low.battle.enemies()[0]->hp() == 33);  // 40 < 80, so 7 damage.
+}
+
+void TestArcaneBlastDrawsWithSkillInHand() {
+  CardSpec blast;
+  blast.kind = CardKind::kAttack;
+  blast.name = "奥术冲击";
+  blast.cost = 1;
+  blast.damage = 8;
+  blast.condition = CardCondition::kHandHasSkill;
+  blast.bonus_draw = 1;
+  CardSpec defend;
+  defend.kind = CardKind::kSkill;
+  defend.name = "防御";
+  defend.cost = 1;
+  defend.block = 5;
+
+  Cards cards;
+  cards.push_back(MakeCard(blast));
+  cards.push_back(MakeCard(defend));
+  cards.push_back(MakeCard(defend));
+  Fixture f(std::move(cards), Slimes(1, 44, 6));
+  f.battle.Start();
+  CHECK(f.deck.hand_size() == 3);
+
+  std::size_t index = FindInHand(f.deck, "防御");
+  CHECK(index < f.deck.hand().size());
+  CHECK(f.battle.TryPlayCard(index, Target::OnHero()) == PlayResult::kOk);
+  CHECK(f.deck.hand_size() == 2);
+  CHECK(f.deck.discard_pile_size() == 1);
+
+  index = FindInHand(f.deck, "奥术冲击");
+  CHECK(index < f.deck.hand().size());
+  CHECK(f.battle.TryPlayCard(index, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 36);
+  CHECK(f.deck.hand_size() == 2);        // One card left, then the bonus draw.
+  CHECK(f.deck.discard_pile_size() == 1);  // The played blast.
+  CHECK(f.deck.total_cards() == 3);
+}
+
+void TestArcaneBlastWithoutSkillInHand() {
+  CardSpec blast;
+  blast.kind = CardKind::kAttack;
+  blast.name = "奥术冲击";
+  blast.cost = 1;
+  blast.damage = 8;
+  blast.condition = CardCondition::kHandHasSkill;
+  blast.bonus_draw = 1;
+  CardSpec strike;
+  strike.kind = CardKind::kAttack;
+  strike.name = "打击";
+  strike.cost = 1;
+  strike.damage = 6;
+
+  Cards cards;
+  cards.push_back(MakeCard(blast));
+  cards.push_back(MakeCard(strike));
+  cards.push_back(MakeCard(strike));
+  Fixture f(std::move(cards), Slimes(1, 50, 6));
+  f.battle.Start();
+
+  std::size_t index = FindInHand(f.deck, "打击");
+  CHECK(index < f.deck.hand().size());
+  CHECK(f.battle.TryPlayCard(index, Target::OnEnemy(0)) == PlayResult::kOk);
+
+  index = FindInHand(f.deck, "奥术冲击");
+  CHECK(index < f.deck.hand().size());
+  CHECK(f.battle.TryPlayCard(index, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 36);
+  CHECK(f.deck.hand_size() == 1);  // The other strike; no bonus draw.
+  CHECK(f.deck.discard_pile_size() == 2);
+}
+
+void TestConditionCountersResetEachTurn() {
+  CardSpec wall;
+  wall.kind = CardKind::kSkill;
+  wall.name = "盾墙";
+  wall.cost = 1;
+  wall.block = 8;
+  wall.condition = CardCondition::kSkillPlayedThisTurn;
+  wall.bonus_block = 4;
+  CardSpec defend;
+  defend.kind = CardKind::kSkill;
+  defend.name = "防御";
+  defend.cost = 1;
+  defend.block = 5;
+
+  Cards cards;
+  cards.push_back(MakeCard(wall));
+  cards.push_back(MakeCard(defend));
+  Fixture f(std::move(cards), Slimes(1, 44, 6));
+  f.battle.Start();
+
+  std::size_t index = FindInHand(f.deck, "防御");
+  CHECK(index < f.deck.hand().size());
+  CHECK(f.battle.TryPlayCard(index, Target::OnHero()) == PlayResult::kOk);
+  f.battle.EndPlayerTurn();
+  CHECK(f.hero.hp() == 79);  // 6 attack, 5 blocked.
+
+  index = FindInHand(f.deck, "盾墙");
+  CHECK(index < f.deck.hand().size());
+  CHECK(f.battle.TryPlayCard(index, Target::OnHero()) == PlayResult::kOk);
+  CHECK(f.hero.block() == 8);  // Last turn's skill does not count.
+}
+
+void TestCardCatalogCarriesConditions() {
+  const auto& catalog = sts::gallery::CardCatalog::Default();
+  const auto* wall = catalog.Find("shield_wall");
+  CHECK(wall != nullptr);
+  const CardSpec wall_spec = sts::gallery::ToCardSpec(*wall);
+  CHECK(wall_spec.condition == CardCondition::kSkillPlayedThisTurn);
+  CHECK(wall_spec.bonus_block == 4);
+
+  const auto* vow = catalog.Find("vow_strike");
+  CHECK(vow != nullptr);
+  CHECK(vow->condition == CardCondition::kTargetHpAboveHero);
+  CHECK(vow->bonus_damage == 3);
+
+  const auto* combo = catalog.Find("combo_shot");
+  CHECK(combo != nullptr);
+  CHECK(combo->condition == CardCondition::kAttackPlayedThisTurn);
+  CHECK(combo->bonus_damage == 3);
+
+  const auto* blast = catalog.Find("arcane_blast");
+  CHECK(blast != nullptr);
+  CHECK(blast->condition == CardCondition::kHandHasSkill);
+  CHECK(blast->bonus_draw == 1);
+}
+
+void TestConditionalCardDescription() {
+  CardSpec vow;
+  vow.kind = CardKind::kAttack;
+  vow.name = "誓约斩";
+  vow.cost = 1;
+  vow.damage = 7;
+  vow.condition = CardCondition::kTargetHpAboveHero;
+  vow.bonus_damage = 3;
+  const std::unique_ptr<Card> card = MakeCard(vow);
+  CHECK(card->Description().find("若目标生命高于你，额外造成 3 点伤害") !=
+        std::string::npos);
+}
+
 void TestPoisonCardTicksOnTheEnemyTurn() {
   CardSpec blade;
   blade.kind = CardKind::kAttack;
@@ -1258,6 +1529,210 @@ void TestHeroDiesFromPoisonAtTurnStart() {
   CHECK(f.battle.phase() == BattlePhase::kDefeat);
   CHECK(f.hero.hp() == 0);
   CHECK(f.battle.turn() == 2);  // The poison tick happens after turn += 1.
+}
+
+// ---- Strength, dexterity, weak, frail -------------------------------
+
+void TestDamagePipelineOrder() {
+  Hero hero("战士", 30, 3);
+  Slime slime(100, 0);
+  hero.AddStrength(2);
+  hero.AddWeak(1);
+  slime.AddVulnerable(1);
+  const auto result = slime.TakeAttackDamage(6, hero);
+  // (6 + 2) * 3 / 4 = 6; 6 * 3 / 2 = 9.
+  CHECK(result.damage == 9);
+  CHECK(slime.hp() == 91);
+}
+
+void TestBlockPipelineOrder() {
+  Hero hero("战士", 30, 3);
+  hero.AddDexterity(2);
+  hero.GainBlock(5);
+  CHECK(hero.block() == 7);
+  hero.AddFrail(1);
+  hero.GainBlock(8);
+  CHECK(hero.block() == 14);  // 7 + (8 + 2) * 3 / 4.
+}
+
+void TestDamageReductionAndEvasion() {
+  Hero hero("战士", 30, 3);
+  Slime slime(50, 6);
+  hero.AddDamageReduction(2);
+  auto result = hero.TakeAttackDamage(5, slime);
+  CHECK(result.damage == 3);
+  CHECK(hero.hp() == 27);
+  CHECK(hero.damage_reduction() == 0);
+
+  result = hero.TakeAttackDamage(5, slime);
+  CHECK(result.damage == 5);
+  CHECK(hero.hp() == 22);
+
+  hero.GainBlock(5);
+  hero.EnableEvasion();
+  result = hero.TakeAttackDamage(8, slime);
+  CHECK(result.blocked == 8);
+  CHECK(result.hp_lost == 0);
+  CHECK(hero.block() == 0);
+  CHECK(hero.evasion() == 0);
+
+  hero.GainBlock(5);
+  result = hero.TakeAttackDamage(8, slime);
+  CHECK(result.blocked == 5);
+  CHECK(result.hp_lost == 3);
+  CHECK(hero.hp() == 19);
+}
+
+void TestThornsRetaliate() {
+  Hero hero("战士", 30, 3);
+  Slime slime(50, 6);
+  slime.AddThorns(4);
+  auto result = slime.TakeAttackDamage(6, hero);
+  CHECK(result.damage == 6);
+  CHECK(result.thorns == 4);
+  CHECK(result.thorns_hp_lost == 4);
+  CHECK(hero.hp() == 26);
+  CHECK(slime.hp() == 44);
+
+  // Thorns trigger even when the attack is fully blocked.
+  slime.GainBlock(10);
+  result = slime.TakeAttackDamage(3, hero);
+  CHECK(result.blocked == 3);
+  CHECK(result.thorns == 4);
+  CHECK(hero.hp() == 22);
+}
+
+void TestTurnEffectsClearAtTurnStart() {
+  Hero hero("战士", 30, 3);
+  hero.AddTurnThorns(4);
+  hero.AddDamageReduction(2);
+  hero.EnableEvasion();
+  hero.AddWeakRetaliation(1);
+  CHECK(hero.thorns() == 4);
+  CHECK(hero.damage_reduction() == 2);
+  CHECK(hero.evasion() == 1);
+  CHECK(hero.weak_retaliation() == 1);
+  hero.OnTurnStart();
+  CHECK(hero.thorns() == 0);
+  CHECK(hero.damage_reduction() == 0);
+  CHECK(hero.evasion() == 0);
+  CHECK(hero.weak_retaliation() == 0);
+}
+
+void TestRegenerationHealsAndTicks() {
+  Hero hero("战士", 30, 3);
+  hero.TakeDamage(10);
+  hero.AddRegeneration(5);
+  CHECK(hero.TickRegeneration() == 5);
+  CHECK(hero.hp() == 25);
+  CHECK(hero.regeneration() == 4);
+
+  hero.AddRegeneration(10);
+  CHECK(hero.TickRegeneration() == 5);  // Capped by the missing hp.
+  CHECK(hero.hp() == 30);
+  CHECK(hero.regeneration() == 13);
+}
+
+void TestWeakRetaliationSurvivesEnemyTurn() {
+  Fixture f(Repeat(10, 1, 1), Slimes(1, 20, 6));
+  f.battle.Start();
+  f.hero.AddWeakRetaliation(1);
+  f.battle.EndPlayerTurn();
+  CHECK(f.hero.hp() == 74);
+  // Weak applied during the enemy's own attack must not vanish at once.
+  CHECK(f.battle.enemies()[0]->weak() == 1);
+}
+
+void TestHeroWeakTicksAfterPlayerTurn() {
+  Fixture f(Repeat(10, 1, 6), Slimes(1, 100, 6));
+  f.hero.AddWeak(1);  // Applied before the turn starts, so it is not masked.
+  f.battle.Start();
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 96);  // 6 * 3 / 4 = 4.
+  f.battle.EndPlayerTurn();
+  CHECK(f.hero.weak() == 0);
+  CHECK(f.hero.hp() == 74);
+}
+
+void TestEnemyWeakTicksAfterItsTurn() {
+  Fixture f(Repeat(10, 1, 1), Slimes(1, 100, 8));
+  f.battle.Start();
+  f.battle.enemies()[0]->AddWeak(1);
+  f.battle.EndPlayerTurn();
+  CHECK(f.hero.hp() == 74);  // 8 * 3 / 4 = 6.
+  CHECK(f.battle.enemies()[0]->weak() == 0);
+}
+
+void TestThornArmorCardRetaliates() {
+  CardSpec armor;
+  armor.kind = CardKind::kSkill;
+  armor.name = "荆棘甲";
+  armor.cost = 1;
+  armor.block = 4;
+  armor.turn_thorns = 4;
+  Cards cards;
+  for (int i = 0; i < 10; ++i) {
+    cards.push_back(MakeCard(armor));
+  }
+  Fixture f(std::move(cards), Slimes(1, 50, 6));
+  f.battle.Start();
+  CHECK(f.battle.TryPlayCard(0, Target::OnHero()) == PlayResult::kOk);
+  CHECK(f.hero.block() == 4);
+  f.battle.EndPlayerTurn();
+  CHECK(f.hero.hp() == 78);                // 6 damage, 4 blocked.
+  CHECK(f.battle.enemies()[0]->hp() == 46);  // 4 thorns.
+}
+
+void TestCleaveHitsAllEnemies() {
+  CardSpec cleave;
+  cleave.kind = CardKind::kAttack;
+  cleave.name = "劈砍";
+  cleave.cost = 1;
+  cleave.damage = 9;
+  cleave.scope = TargetScope::kAllEnemies;
+  Cards cards;
+  for (int i = 0; i < 10; ++i) {
+    cards.push_back(MakeCard(cleave));
+  }
+  Fixture f(std::move(cards), Slimes(2, 44, 0));
+  f.battle.Start();
+  CHECK(dynamic_cast<const EffectCard*>(f.deck.CardAt(0)) != nullptr);
+  CHECK(f.deck.CardAt(0)->Description().find("对所有敌人造成 9 点伤害") !=
+        std::string::npos);
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies().size() == 2);
+  CHECK(f.battle.enemies()[0]->hp() == 35);
+  CHECK(f.battle.enemies()[1]->hp() == 35);
+}
+
+void TestThornsCanDefeatTheHero() {
+  Fixture f(Repeat(10, 1, 6), Slimes(1, 20, 0), 10);
+  f.battle.Start();
+  f.battle.enemies()[0]->AddThorns(20);
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.phase() == BattlePhase::kDefeat);
+  CHECK(f.hero.hp() == 0);
+}
+
+void TestCatalogCarriesScopeAndReactives() {
+  const auto& catalog = sts::gallery::CardCatalog::Default();
+  const auto* cleave = catalog.Find("cleave");
+  CHECK(cleave != nullptr);
+  CHECK(cleave->scope == TargetScope::kAllEnemies);
+  CHECK(sts::gallery::ToCardSpec(*cleave).scope == TargetScope::kAllEnemies);
+
+  const auto* thorns = catalog.Find("thorn_armor");
+  CHECK(thorns != nullptr);
+  CHECK(thorns->turn_thorns == 4);
+  const auto* guard = catalog.Find("guard_stance");
+  CHECK(guard != nullptr);
+  CHECK(guard->damage_reduction == 2);
+  const auto* evasion = catalog.Find("evasion");
+  CHECK(evasion != nullptr);
+  CHECK(evasion->evasion == 1);
+  const auto* ice = catalog.Find("ice_shield");
+  CHECK(ice != nullptr);
+  CHECK(ice->weak_retaliation == 1);
 }
 
 struct TestCase {
@@ -1342,6 +1817,17 @@ int main() {
       {"multi hit and draw", TestMultiHitAndDraw},
       {"effect card block", TestEffectCardBlock},
       {"effect card random discard", TestEffectCardRandomDiscard},
+      {"shield wall counts earlier skills", TestShieldWallCountsEarlierSkills},
+      {"combo shot counts earlier attacks", TestComboShotCountsEarlierAttacks},
+      {"vow strike compares current hp", TestVowStrikeComparesCurrentHp},
+      {"arcane blast draws with a skill in hand",
+       TestArcaneBlastDrawsWithSkillInHand},
+      {"arcane blast without a skill in hand",
+       TestArcaneBlastWithoutSkillInHand},
+      {"condition counters reset each turn",
+       TestConditionCountersResetEachTurn},
+      {"card catalog carries conditions", TestCardCatalogCarriesConditions},
+      {"conditional card description", TestConditionalCardDescription},
       {"poison card ticks on the enemy turn",
        TestPoisonCardTicksOnTheEnemyTurn},
       {"poison kills enemy during its turn",
@@ -1349,6 +1835,22 @@ int main() {
       {"hero poison at turn start", TestHeroPoisonAtTurnStart},
       {"hero dies from poison at turn start",
        TestHeroDiesFromPoisonAtTurnStart},
+      {"damage pipeline order", TestDamagePipelineOrder},
+      {"block pipeline order", TestBlockPipelineOrder},
+      {"damage reduction and evasion", TestDamageReductionAndEvasion},
+      {"thorns retaliate", TestThornsRetaliate},
+      {"turn effects clear at turn start", TestTurnEffectsClearAtTurnStart},
+      {"regeneration heals and ticks", TestRegenerationHealsAndTicks},
+      {"weak retaliation survives the enemy turn",
+       TestWeakRetaliationSurvivesEnemyTurn},
+      {"hero weak ticks after the player turn",
+       TestHeroWeakTicksAfterPlayerTurn},
+      {"enemy weak ticks after its turn", TestEnemyWeakTicksAfterItsTurn},
+      {"thorn armor card retaliates", TestThornArmorCardRetaliates},
+      {"cleave hits all enemies", TestCleaveHitsAllEnemies},
+      {"thorns can defeat the hero", TestThornsCanDefeatTheHero},
+      {"catalog carries scope and reactives",
+       TestCatalogCarriesScopeAndReactives},
   };
   for (const TestCase& test : tests) {
     const int before = g_failures;

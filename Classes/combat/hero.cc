@@ -24,6 +24,8 @@ bool Hero::SpendEnergy(int cost) {
 
 void Hero::OnTurnStart() {
   ClearBlock();
+  ClearTurnEffects();
+  BeginAction();
   RefillEnergy();
 }
 

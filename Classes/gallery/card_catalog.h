@@ -30,6 +30,17 @@ struct CardEntry {
   int poison = 0;
   int draw = 0;
   int discard = 0;
+  // Conditional bonus, applied when `condition` holds.
+  combat::CardCondition condition = combat::CardCondition::kNone;
+  int bonus_damage = 0;
+  int bonus_block = 0;
+  int bonus_draw = 0;
+  // Target scope and turn-only defensive effects.
+  combat::TargetScope scope = combat::TargetScope::kSingle;
+  int turn_thorns = 0;
+  int damage_reduction = 0;
+  int evasion = 0;
+  int weak_retaliation = 0;
 };
 
 // Converts a catalog entry to the plain data the combat layer needs.

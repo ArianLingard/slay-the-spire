@@ -68,6 +68,7 @@ void Battle::Start() {
 void Battle::BeginPlayerTurn() {
   phase_ = BattlePhase::kPlayerTurn;
   ++turn_;
+  play_context_ = CardPlayContext();
   // Poison ticks at the start of its owner's turn and ignores block. No
   // current enemy applies poison to the hero, but the rule stays symmetric.
   const int poison_damage = hero_.TickPoison();
@@ -141,14 +142,33 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
   }
 
   const std::string card_name = card->name();
-  Combatant* victim = &hero_;
-  if (target.side == TargetSide::kEnemy) {
-    victim = enemies_[target.enemy_index].get();
+  const CardKind card_kind = card->kind();
+  std::vector<Combatant*> victims;
+  if (target.side == TargetSide::kHero) {
+    victims.push_back(&hero_);
+  } else if (card->scope() == TargetScope::kAllEnemies) {
+    for (const auto& enemy : enemies_) {
+      victims.push_back(enemy.get());
+    }
+  } else {
+    victims.push_back(enemies_[target.enemy_index].get());
   }
-  deck_.PlayCard(hand_index, hero_, *victim, log_);
+  deck_.PlayCard(hand_index, hero_, victims, log_, play_context_);
+  if (card_kind == CardKind::kAttack) {
+    ++play_context_.attacks_played_this_turn;
+  } else {
+    ++play_context_.skills_played_this_turn;
+  }
   ++cards_played_;
   last_message_ = "使用了「" + card_name + "」";
   RemoveDeadEnemies();
+  if (!hero_.IsAlive()) {
+    phase_ = BattlePhase::kDefeat;
+    log_.Add(hero_.name() + " 倒在反伤之下，战斗失败");
+    last_message_ = "战斗失败……";
+    Notify();
+    return PlayResult::kOk;
+  }
   if (enemies_.empty()) {
     phase_ = BattlePhase::kVictory;
     log_.Add("所有敌人都被击败，战斗胜利");
@@ -163,6 +183,17 @@ void Battle::EndPlayerTurn() {
     return;
   }
   deck_.DiscardHand();
+  // Regeneration and the hero's offensive debuffs settle at the end of the
+  // hero's own action phase, before the enemies act.
+  const int healed = hero_.TickRegeneration();
+  if (healed > 0) {
+    log_.Add(hero_.name() + " 再生回复 " + std::to_string(healed) +
+             " 点生命（当前生命 " + std::to_string(hero_.hp()) +
+             "，剩余再生 " + std::to_string(hero_.regeneration()) + " 层）");
+  }
+  hero_.TickWeak();
+  hero_.TickFrail();
+  hero_.BeginDefensePhase();
   phase_ = BattlePhase::kEnemyTurn;
   log_.Add("第 " + std::to_string(turn_) + " 回合结束，敌人依次行动");
   for (std::size_t i = 0; i < enemies_.size();) {
@@ -192,7 +223,8 @@ void Battle::EndPlayerTurn() {
     return;
   }
   // The hero's vulnerable wears off after the enemies have acted, so it
-  // covers the whole enemy phase in which the hero is attacked.
+  // covers the whole enemy phase in which the hero is attacked. Weak and
+  // frail already ticked at the end of the player's action phase.
   hero_.TickVulnerable();
   for (auto& enemy : enemies_) {
     enemy->ChooseNextIntent(hero_);

@@ -52,17 +52,27 @@ std::string IntentText(const combat::Intent& intent) {
   return "意图：未知";
 }
 
-// "易伤 2    中毒 3" for the battle units that have statuses.
+// "力量 2    易伤 2    中毒 3" for the battle units that have statuses.
 std::string StatusText(const combat::Combatant& unit) {
+  const struct {
+    const char* name;
+    int stacks;
+  } marks[] = {
+      {"力量", unit.strength()},     {"敏捷", unit.dexterity()},
+      {"易伤", unit.vulnerable()},   {"虚弱", unit.weak()},
+      {"脆弱", unit.frail()},        {"中毒", unit.poison()},
+      {"再生", unit.regeneration()}, {"荆棘", unit.thorns()},
+  };
   std::string text;
-  if (unit.vulnerable() > 0) {
-    text += "易伤 " + std::to_string(unit.vulnerable());
-  }
-  if (unit.poison() > 0) {
+  for (const auto& mark : marks) {
+    if (mark.stacks <= 0) {
+      continue;
+    }
     if (!text.empty()) {
       text += "    ";
     }
-    text += "中毒 " + std::to_string(unit.poison());
+    text += mark.name;
+    text += " " + std::to_string(mark.stacks);
   }
   return text;
 }

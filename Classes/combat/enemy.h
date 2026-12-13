@@ -36,8 +36,13 @@ class Enemy : public Combatant {
   // Performs the planned intent against `hero` and logs it.
   void TakeTurn(Hero& hero, BattleLog& log);
 
-  // Enemies clear their block when their own turn begins.
-  void OnTurnStart() override { ClearBlock(); }
+  // Enemies clear their block and turn-only effects when their own turn
+  // begins.
+  void OnTurnStart() override {
+    ClearBlock();
+    ClearTurnEffects();
+    BeginAction();
+  }
 
  protected:
   Enemy(std::string name, int max_hp);

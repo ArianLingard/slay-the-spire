@@ -109,6 +109,7 @@ class Battle {
   BattlePhase phase_ = BattlePhase::kSetup;
   int turn_ = 0;
   int cards_played_ = 0;
+  CardPlayContext play_context_;
   int enemies_defeated_ = 0;
   int hero_hp_at_start_ = 0;
   std::string last_message_;

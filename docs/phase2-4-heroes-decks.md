@@ -3,6 +3,7 @@
 > 本文说明 2.4 小阶段的代码：谁是一个对象、对象内部封装什么数据与函数、函数用什么算法、类之间如何继承与多态协作。
 > 2.1–2.3 已经建立了战斗轮次、多关卡流程与沙盒；本文只写 2.4 新增或改动的部分，以及它们与旧代码的衔接。战斗、地图、敌人图鉴的原有约定见 `docs/phase2-1-code-requirements.md`。
 > 2.4 的目标：英雄栏位不再是五个相同的战士；五名英雄各有自己的生命、能量、定位和 10 张初始卡组；卡组真正由所选英雄决定并进入战斗。
+> 2.6 后续扩展：力量、敏捷、虚弱、脆弱、再生、荆棘、一次性防御与全体攻击已接入战斗；文中“仍未建模”的描述是 2.4 当时的状态，最新规则见 `README.md` 与 `docs/glossary-and-mechanics.md`。
 > 不涉及遗物、卡组构筑上限、联机。
 
 ---
@@ -102,6 +103,10 @@ struct CardSpec {
   int poison = 0;      // 给目标的中毒层数
   int draw = 0;        // 结算后抽牌
   int discard = 0;     // 结算后随机弃牌
+  CardCondition condition = CardCondition::kNone;  // 条件
+  int bonus_damage = 0;  // 条件满足时的额外伤害（只加在第一段）
+  int bonus_block = 0;   // 条件满足时的额外护盾
+  int bonus_draw = 0;    // 条件满足时的额外抽牌
 };
 
 std::unique_ptr<Card> MakeCard(const CardSpec& spec);
@@ -110,8 +115,8 @@ std::unique_ptr<Card> MakeCard(const CardSpec& spec);
 `MakeCard` 的判定顺序（保证旧卡仍然是原来的具体类型）：
 
 1. `hits = max(1, spec.hits)`。
-2. 若 `kind == kAttack`、`hits == 1`、且 `block/vulnerable/poison/draw/discard` 全为 0，返回 `AttackCard`。
-3. 否则若 `kind == kSkill`、`damage == 0`、`hits == 1`、且其余附加效果全为 0，返回 `DefendCard`。
+2. 若 `kind == kAttack`、`hits == 1`、`block/vulnerable/poison/draw/discard` 全为 0，且没有条件与奖励字段，返回 `AttackCard`。
+3. 否则若 `kind == kSkill`、`damage == 0`、`hits == 1`、其余附加效果全为 0，且没有条件与奖励字段，返回 `DefendCard`。
 4. 其余情况返回 `EffectCard`。`MakeCard` 永远返回非空指针。
 
 `EffectCard` 的构造参数与 `CardSpec` 一一对应；构造函数把所有数值截断为非负，`hits` 至少为 1，并根据 `kind` 固定目标归属：攻击牌指向敌人，技能牌指向英雄。
@@ -120,10 +125,12 @@ std::unique_ptr<Card> MakeCard(const CardSpec& spec);
 class EffectCard final : public Card {
  public:
   EffectCard(std::string name, int cost, CardKind kind, int damage, int hits,
-             int block, int vulnerable, int poison, int draw, int discard);
+             int block, int vulnerable, int poison, int draw, int discard,
+             CardCondition condition = CardCondition::kNone,
+             int bonus_damage = 0, int bonus_block = 0, int bonus_draw = 0);
 
-  void Play(Hero& hero, Combatant& target, Deck& deck,
-            BattleLog& log) const override;
+  void Play(Hero& hero, Combatant& target, Deck& deck, BattleLog& log,
+            const CardPlayContext& context) const override;
   std::string Description() const override;
 
  private:
@@ -134,16 +141,21 @@ class EffectCard final : public Card {
   int poison_;
   int draw_;
   int discard_;
+  CardCondition condition_;
+  int bonus_damage_;
+  int bonus_block_;
+  int bonus_draw_;
 };
 ```
 
 `Play` 的算法顺序（与卡面文字的先后一致）：
 
-1. **伤害**：若 `damage_ > 0` 且目标还活着，循环最多 `hits_` 次；每段调用 `target.TakeDamage(damage_)`，累计 `damage / blocked / hp_lost`；目标中途死亡就提前停止。日志写总伤害、实际段数（多段时）、护盾吸收与损失生命。
-2. **护盾**：若 `block_ > 0`，`hero.GainBlock(block_)`，写日志。
+0. **条件**：先按 `condition_` 判断本次是否满足条件；满足时把对应的 `bonus_*` 加到本次结算中，不满足则全部按 0。
+1. **伤害**：若 `damage_` 或条件奖励大于 0 且目标还活着，循环最多 `hits_` 次；第一段带条件奖励，之后每段用基础伤害，逐段调用 `target.TakeDamage(...)`，累计 `damage / blocked / hp_lost`；目标中途死亡就提前停止。日志写总伤害、实际段数（多段时）、护盾吸收与损失生命。
+2. **护盾**：若 `block_ + 条件奖励 > 0`，`hero.GainBlock(...)`，写日志。
 3. **易伤**：若 `vulnerable_ > 0` 且目标还活着，`target.AddVulnerable(vulnerable_)`，写当前层数。目标已被这段伤害打死就不再施加。
 4. **中毒**：同上，调用 `AddPoison`。
-5. **抽牌**：若 `draw_ > 0`，`deck.Draw(draw_)`，日志写实际抽到的张数（抽牌堆与弃牌堆都空时可能是 0）。
+5. **抽牌**：若 `draw_ + 条件奖励 > 0`，`deck.Draw(...)`，日志写实际抽到的张数（抽牌堆与弃牌堆都空时可能是 0）。
 6. **随机弃牌**：若 `discard_ > 0`，`deck.DiscardRandom(discard_)`，日志写被弃掉的牌名；手牌不够时只弃现有的。
 
 注意 `Deck::PlayCard` 会先把打出的牌从手牌移走，再调用 `Play`，所以第 5、6 步看到的都是「打出这张牌之后」的手牌；这张牌本身不会被自己的随机弃牌选中。
@@ -152,14 +164,15 @@ class EffectCard final : public Card {
 
 为什么保留 `AttackCard` / `DefendCard`：它们是 2.1 就有的最小演示，代码路径最简单，测试也直接构造它们；`MakeCard` 只在确实需要额外效果时才升级到 `EffectCard`。
 
-`Card::Play` 的签名在 2.4 多了一个 `Deck&`：
+`Card::Play` 的签名在 2.4 多了 `Deck&`，后续条件效果又加了 `CardPlayContext&`：
 
 ```cpp
 virtual void Play(Hero& hero, Combatant& target, Deck& deck,
-                  BattleLog& log) const = 0;
+                  BattleLog& log,
+                  const CardPlayContext& context) const = 0;
 ```
 
-原因是有抽牌 / 弃牌的牌必须能操作牌堆，而牌堆不属于 `Hero`，也不应该让卡牌持有 `Battle`。卡牌只通过这个参数调用 `Draw` / `DiscardRandom` 两个公开方法，仍然不知道战斗流程。
+`Deck&` 让抽牌 / 弃牌的牌能操作牌堆，而牌堆不属于 `Hero`，也不应该让卡牌持有 `Battle`。`CardPlayContext` 记录本回合此前成功打出的攻击牌与技能牌数量：`Battle` 在每个玩家回合开始时清零，出牌成功后累加；当前牌在条件判断时尚未计入，所以不会满足自己的「已打出过」条件。`kHandHasSkill` 直接检查 `Deck::hand()`，此时当前牌已经被移出手牌。
 
 ### 2.3 `Combatant` 的状态——易伤与中毒（`combat/combatant.h/.cc`，2.4 扩展）
 
@@ -270,6 +283,10 @@ struct CardEntry {
   int poison = 0;
   int draw = 0;
   int discard = 0;
+  combat::CardCondition condition = combat::CardCondition::kNone;
+  int bonus_damage = 0;
+  int bonus_block = 0;
+  int bonus_draw = 0;
 };
 
 combat::CardSpec ToCardSpec(const CardEntry& entry);
@@ -298,7 +315,7 @@ combat::CardSpec ToCardSpec(const CardEntry& entry);
 | `poisoned_blade` | 毒刃 | 1 | 3 | 1 | 0 | 0 | 2 | 0 | 0 |
 | `quick_step` | 疾走 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 1 |
 
-图鉴里另外 13 张牌保留展示文本和基础数值，但不在五套初始卡组中，2.4 的战斗暂时不会出现；其中「对所有敌人生效」「本回合已打出攻击/技能时追加」「反伤」「虚弱」「下一次伤害减少」等条件效果尚未建模。它们仍是图鉴数据，等这些效果进入战斗时再扩展 `CardSpec` 或新增子类。
+图鉴里另外 13 张牌保留展示文本和基础数值，但不在五套初始卡组中，2.4 的战斗暂时不会出现。2.4 时已用 `CardCondition` 与 `bonus_damage / bonus_block / bonus_draw` 接入盾墙、誓约斩、连击、奥术冲击的条件追加；2.6 又用 `TargetScope` 与 `turn_thorns / damage_reduction / evasion / weak_retaliation` 补齐了劈砍、荆棘甲、守护姿态、闪避、冰盾的全体与触发效果，21 张图鉴牌现在都能按描述结算。
 
 ### 2.6 `Run`——按英雄构建初始卡组（`run/run.h/.cc`，2.4 改造）
 
@@ -439,7 +456,7 @@ EndPlayerTurn
 | 基类 | 具体类 | 2.4 的变化 | 多态点 |
 | --- | --- | --- | --- |
 | `Combatant` | `Hero`、`Enemy`（→ `Slime` / `Shellback` / `Brute`） | 易伤、中毒与 `DamageResult::damage` 上移到基类 | `TakeDamage`、`OnTurnStart` |
-| `Card` | `AttackCard`、`DefendCard`、`EffectCard` | 新增通用效果牌；`Play` 增加 `Deck&` 参数 | `Play`、`Description` |
+| `Card` | `AttackCard`、`DefendCard`、`EffectCard` | 新增通用效果牌；`Play` 增加 `Deck&` 与 `CardPlayContext&` 参数 | `Play`、`Description` |
 | `Enemy` | `Slime`、`Shellback`、`Brute` | 无结构变化；`TakeTurn` 增加中毒与易伤计时 | `ChooseIntent`、`ExecuteIntent` |
 | `MapDef` / `MapLibrary` / `EnemyCatalog` | — | 无变化 | — |
 
@@ -450,7 +467,7 @@ EndPlayerTurn
 3. **目标解析仍由 `Battle` 负责。** 卡牌不知道场上有几个敌人，只拿到 `Battle` 解析好的 `Combatant&`；`EffectCard` 也不判断目标侧，`target()` 在构造时已经固定。界面只读 `target()` 决定高亮哪一侧。
 4. **`AttackCard` / `DefendCard` 保留。** 它们让 2.1 的测试与最小示例继续成立，也让「普通攻击/普通防御」不必经过效果牌的多个分支。
 
-新增卡牌的判定规则：如果一张牌能用现有数值字段表达，只加图鉴数据；如果出现条件、全体、反伤等新机制，再给 `EffectCard` 加字段或新增 `Card` 子类，不在表现层写分支。
+新增卡牌的判定规则：如果一张牌能用现有数值字段表达，只加图鉴数据；条件追加已由 `CardCondition` 与 `bonus_*` 字段支持；全体攻击用 `TargetScope::kAllEnemies`，反伤、减伤、闪避与弱化反调用 `turn_thorns / damage_reduction / evasion / weak_retaliation` 表达（2.6 已实现）；只有出现无法用这些字段组合的新机制时，才扩展 `CardSpec` / `EffectCard` 或新增 `Card` 子类，不在表现层写分支。
 
 ---
 
@@ -553,7 +570,7 @@ std::string StatusText(const combat::Combatant& unit) {
 ### 6.6 已知边界（2.4 不做）
 
 - 自定义卡组（`DeckLibrary`）还没有接入 `Run`；2.4 只使用五套预设卡组。
-- 图鉴里不在初始卡组中的 13 张牌只有展示与基础数值，条件/全体/反伤/虚弱等效果未进入战斗。
+- 图鉴里不在初始卡组中的 13 张牌在 2.4 时只有展示与基础数值；2.6 已补齐盾墙、誓约斩、连击、奥术冲击的条件追加，以及劈砍的全体攻击和荆棘甲、守护姿态、闪避、冰盾的触发效果。
 - 没有遗物、卡牌升级、商店、事件奖励；没有敌人主动施加易伤或中毒。
 - 英雄栏位固定五个，没有解锁或存档。
 
