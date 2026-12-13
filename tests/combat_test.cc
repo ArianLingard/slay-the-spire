@@ -410,11 +410,53 @@ void TestSporelingAttackPoisonsTheHero() {
   Fixture f(Repeat(10, 1, 1), std::move(enemies));
   f.battle.Start();
   f.battle.EndPlayerTurn();
-  // The hero loses the next turn to poison (-2 hp), and the enemy phase
-  // that follows cannot poison again, so the hero acts on the turn after.
-  CHECK(f.hero.hp() == 68);
+  // The hit costs 5 hp and poisons; the poison ticks at the next turn start.
+  CHECK(f.hero.hp() == 73);
   CHECK(f.hero.poison() == 0);
+  CHECK(f.battle.attack_locked());
   CHECK(f.battle.phase() == sts::combat::BattlePhase::kPlayerTurn);
+}
+
+void TestBlockedPoisonHitDoesNotPoison() {
+  Enemies enemies;
+  enemies.push_back(std::make_unique<Slime>(12, 5, "孢子花", 1));
+  Fixture f(Repeat(10, 1, 1), std::move(enemies));
+  f.battle.Start();
+  f.hero.GainBlock(10);
+  f.battle.EndPlayerTurn();
+  CHECK(f.hero.hp() == 80);  // The block took the whole hit.
+  CHECK(f.hero.poison() == 0);
+  CHECK(!f.battle.attack_locked());
+}
+
+void TestPoisonedHeroCannotPlayAttackCards() {
+  Cards cards;
+  for (int i = 0; i < 3; ++i) {
+    cards.push_back(std::make_unique<AttackCard>("打击", 1, 6));
+  }
+  for (int i = 0; i < 7; ++i) {
+    cards.push_back(std::make_unique<DefendCard>("防御", 1, 5));
+  }
+  Fixture f(std::move(cards), Slimes(1, 50, 0));
+  f.battle.Start();
+  f.hero.AddFreeze(1);
+  f.battle.EndPlayerTurn();  // Turn 2 begins frozen.
+  CHECK(f.battle.attack_locked());
+  CHECK(f.hero.freeze() == 0);
+  const std::size_t strike = FindInHand(f.deck, "打击");
+  const std::size_t defend = FindInHand(f.deck, "防御");
+  if (strike < f.deck.hand().size()) {
+    CHECK(f.battle.TryPlayCard(strike, Target::OnEnemy(0)) ==
+          PlayResult::kAttackLocked);
+    CHECK(f.battle.enemies()[0]->hp() == 50);
+    CHECK(f.hero.energy() == 3);  // A refused play costs nothing.
+  }
+  if (defend < f.deck.hand().size()) {
+    CHECK(f.battle.TryPlayCard(defend, Target::OnHero()) == PlayResult::kOk);
+    CHECK(f.hero.block() == 5);
+  }
+  f.battle.EndPlayerTurn();  // The next turn is free again.
+  CHECK(!f.battle.attack_locked());
 }
 
 void TestSlimeKingHeavyAttackStunsTheHero() {
@@ -1102,11 +1144,11 @@ void TestRewardCardsAreNewAndTakenOnce() {
   }
   CHECK(run->reward_cards()[0].card_id != run->reward_cards()[1].card_id);
   const int before = run->deck().total_cards();
-  CHECK(run->TakeRewardCard(0));
-  CHECK(!run->TakeRewardCard(0));  // Only once.
   CHECK(!run->TakeRewardCard(3));
-  CHECK(run->TakeRewardCard(2));  // Any of the three, in any order.
-  CHECK(run->deck().total_cards() == before + 2);
+  CHECK(run->TakeRewardCard(2));  // Any one of the three.
+  CHECK(!run->TakeRewardCard(2));
+  CHECK(!run->TakeRewardCard(0));  // But only one.
+  CHECK(run->deck().total_cards() == before + 1);
   // Entering the next level closes the offer.
   CHECK(run->EnterRest(rest));
   CHECK(run->reward_cards().empty());
@@ -1917,14 +1959,22 @@ void TestPoisonKillsEnemyDuringItsTurn() {
 void TestHeroPoisonAtTurnStart() {
   Fixture f(Repeat(10, 1, 1), Slimes(1, 20, 0));
   f.battle.Start();
-  f.hero.AddPoison(5);
+  f.hero.AddPoison(2);
   f.battle.EndPlayerTurn();
-  // Every poison turn is skipped: turn 2 to 6, then turn 7 is normal again.
-  CHECK(f.battle.phase() == BattlePhase::kPlayerTurn);
-  CHECK(f.battle.turn() == 7);
-  CHECK(f.hero.hp() == 70);
-  CHECK(f.hero.poison() == 0);
-  CHECK(f.deck.hand_size() == 5);  // Only the normal turn draws.
+  // Each poison turn costs 2 hp and locks the attack cards, but the hero
+  // still gets the turn: turn 2 and 3 are poisoned, turn 4 is normal.
+  CHECK(f.battle.turn() == 2);
+  CHECK(f.hero.hp() == 78);
+  CHECK(f.battle.attack_locked());
+  CHECK(f.deck.hand_size() == 5);
+  f.battle.EndPlayerTurn();
+  CHECK(f.battle.turn() == 3);
+  CHECK(f.hero.hp() == 76);
+  CHECK(f.battle.attack_locked());
+  f.battle.EndPlayerTurn();
+  CHECK(f.battle.turn() == 4);
+  CHECK(f.hero.hp() == 76);
+  CHECK(!f.battle.attack_locked());
 }
 
 void TestHeroDiesFromPoisonAtTurnStart() {
@@ -2560,6 +2610,10 @@ int main() {
       {"stone guard guards twice then attacks",
        TestStoneGuardGuardsTwiceThenAttacks},
       {"sporeling poisons the hero", TestSporelingAttackPoisonsTheHero},
+      {"blocked poison hit does not poison",
+       TestBlockedPoisonHitDoesNotPoison},
+      {"poisoned hero cannot play attack cards",
+       TestPoisonedHeroCannotPlayAttackCards},
       {"slime king heavy attack stuns the hero",
        TestSlimeKingHeavyAttackStunsTheHero},
       {"enemy tags and gold", TestEnemyTagsAndGold},

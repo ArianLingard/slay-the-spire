@@ -117,8 +117,9 @@ class Run {
   // The cards offered after the last won battle: up to 3 catalog cards the
   // hero does not own. They stay open until the next level is entered.
   const std::vector<RewardCard>& reward_cards() const { return rewards_; }
-  // Adds reward card `index` to the deck. Returns false for a bad index, a
-  // card already taken, or while a battle is going on.
+  // Adds reward card `index` to the deck. Only one of the offered cards can
+  // be taken: returns false for a bad index, once any card was taken, or
+  // while a battle is going on.
   bool TakeRewardCard(std::size_t index);
 
   // Steps into the rest point `id` (it must be available and of kind rest)

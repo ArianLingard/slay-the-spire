@@ -272,9 +272,14 @@ void Run::RollRewards() {
 }
 
 bool Run::TakeRewardCard(std::size_t index) {
-  if (state_ == RunState::kInBattle || index >= rewards_.size() ||
-      rewards_[index].taken) {
+  if (state_ == RunState::kInBattle || index >= rewards_.size()) {
     return false;
+  }
+  // Only one of the offered cards may be taken.
+  for (const RewardCard& reward : rewards_) {
+    if (reward.taken) {
+      return false;
+    }
   }
   rewards_[index].taken = true;
   AddCatalogCard(rewards_[index].card_id);

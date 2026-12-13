@@ -121,10 +121,15 @@ void Battle::BeginPlayerTurn() {
       return;
     }
 
-    // Poison, freeze and fortify all skip the action. Poison was already
-    // consumed by TickPoison(), so it is captured above.
-    const bool skipped = poisoned || hero_.ConsumeSkipTurn();
-    hero_.set_poison_immune(poisoned);
+    // Poison (already consumed by TickPoison(), so captured above) and
+    // freeze only take the attack cards away; fortify still skips the whole
+    // turn.
+    const bool frozen = hero_.ConsumeFreeze();
+    const bool skipped = hero_.ConsumeFortify();
+    attack_locked_ = poisoned || frozen;
+    attack_lock_reason_ = poisoned && frozen ? "中毒和冰冻"
+                          : poisoned         ? "中毒"
+                                             : "冰冻";
     hero_.OnTurnStart();
     if (skipped) {
       log_.Add("第 " + std::to_string(turn_) + " 回合：" + hero_.name() +
@@ -144,6 +149,10 @@ void Battle::BeginPlayerTurn() {
              " 恢复能量至 " + std::to_string(hero_.energy()) + "，抽 " +
              std::to_string(drawn) + " 张牌");
     last_message_ = "第 " + std::to_string(turn_) + " 回合，轮到你了";
+    if (attack_locked_) {
+      log_.Add(hero_.name() + attack_lock_reason_ + "，本回合无法使用攻击牌");
+      last_message_ += "（" + attack_lock_reason_ + "：无法使用攻击牌）";
+    }
     Notify();
     return;
   }
@@ -194,6 +203,12 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
     last_message_ = "这个敌人已经不在场上";
     Notify();
     return PlayResult::kInvalidTarget;
+  }
+  if (attack_locked_ && card->kind() == CardKind::kAttack) {
+    last_message_ = attack_lock_reason_ + "中，本回合无法使用攻击牌「" +
+                    card->name() + "」";
+    Notify();
+    return PlayResult::kAttackLocked;
   }
   if (!hero_.CanAfford(card->cost())) {
     last_message_ = "能量不足：「" + card->name() + "」需要 " +

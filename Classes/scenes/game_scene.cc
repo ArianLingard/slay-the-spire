@@ -41,6 +41,11 @@ constexpr float kZoneHeight = 150.0f;
 constexpr float kHandY = 130.0f;
 constexpr float kSelectedCardLift = 26.0f;
 constexpr std::size_t kVisibleLogLines = 4;
+constexpr float kNoteX = 24.0f;
+constexpr float kNoteGap = 12.0f;
+constexpr float kNoteMinWidth = 150.0f;
+constexpr float kNoteMaxWidth = 280.0f;
+constexpr float kNoteRaise = 150.0f;
 
 std::string IntentText(const combat::Intent& intent) {
   switch (intent.kind) {
@@ -225,6 +230,10 @@ void GameScene::Refresh() {
   if (!hero_marks.empty()) {
     hero_status += "    " + hero_marks;
   }
+  if (battle_->attack_locked() &&
+      battle_->phase() == combat::BattlePhase::kPlayerTurn) {
+    hero_status += "\n无法使用攻击牌";
+  }
   hero_status_label_->setString(hero_status);
   RefreshEnemies(selected);
 
@@ -341,8 +350,10 @@ void GameScene::RefreshHand() {
   for (std::size_t i = 0; i < hand.size(); ++i) {
     const combat::Card& card = *hand[i];
     const bool selected = selected_index_.has_value() && *selected_index_ == i;
+    const bool locked = battle_->attack_locked() &&
+                        card.kind() == combat::CardKind::kAttack;
     auto* view = ui::CardView::Create(
-        card, battle_->hero().CanAfford(card.cost()), selected,
+        card, battle_->hero().CanAfford(card.cost()) && !locked, selected,
         [this, i]() { OnCardClicked(i); });
     if (view == nullptr) {
       continue;
@@ -350,6 +361,27 @@ void GameScene::RefreshHand() {
     view->setPosition(first_x + ui::kCardSpacing * i,
                       kHandY + (selected ? kSelectedCardLift : 0.0f));
     hand_layer_->addChild(view);
+  }
+
+  // The selected card's note goes to the left of the hand; a crowded hand
+  // leaves no room there, so the note moves above the hand's left end.
+  const combat::Card* picked =
+      selected_index_.has_value() ? battle_->deck().CardAt(*selected_index_)
+                                  : nullptr;
+  if (picked != nullptr && !picked->note().empty()) {
+    const float hand_left = first_x - ui::kCardWidth / 2.0f;
+    const bool beside = hand_left - kNoteX - kNoteGap >= kNoteMinWidth;
+    const float width =
+        beside ? std::min(kNoteMaxWidth, hand_left - kNoteX - kNoteGap)
+               : kNoteMaxWidth;
+    auto* note = ui::AddLeftLabel(
+        hand_layer_, picked->name() + "\n" + picked->note(),
+        ui::kSmallFontSize, ui::TextColor(),
+        cocos2d::Vec2(kNoteX, beside ? kHandY : kHandY + kNoteRaise));
+    if (note != nullptr) {
+      note->setMaxLineWidth(width);
+      note->setAlignment(cocos2d::TextHAlignment::LEFT);
+    }
   }
 }
 
@@ -425,9 +457,13 @@ void GameScene::BuildRewards() {
   }
   const float center_x = ui::kDesignWidth / 2.0f;
   ui::AddLabel(reward_layer_,
-               "选择要加入牌组的牌（可任意选取，进入下一关前有效）", 22.0f,
+               "选择一张加入牌组（最多一张，进入下一关前有效）", 22.0f,
                ui::MutedTextColor(), cocos2d::Vec2(center_x, 440.0f));
   const gallery::CardCatalog& catalog = gallery::CardCatalog::Default();
+  bool any_taken = false;
+  for (const run::RewardCard& reward : rewards) {
+    any_taken = any_taken || reward.taken;
+  }
   const float first_x =
       center_x - 170.0f * static_cast<float>(rewards.size() - 1) / 2.0f;
   for (std::size_t i = 0; i < rewards.size(); ++i) {
@@ -438,8 +474,8 @@ void GameScene::BuildRewards() {
     const float x = first_x + 170.0f * static_cast<float>(i);
     const bool taken = rewards[i].taken;
     auto* view = ui::CardView::Create(
-        entry->name, entry->cost, entry->kind, entry->description, !taken,
-        false, [this, i]() {
+        entry->name, entry->cost, entry->kind, entry->description,
+        !any_taken, false, [this, i]() {
           if (run_->TakeRewardCard(i)) {
             // The click comes from the card being replaced; rebuild later.
             scheduleOnce([this](float) { BuildRewards(); }, 0.0f,
@@ -450,9 +486,10 @@ void GameScene::BuildRewards() {
       view->setPosition(x, 320.0f);
       reward_layer_->addChild(view);
     }
-    ui::AddLabel(reward_layer_, taken ? "已加入牌组" : "点击加入",
+    ui::AddLabel(reward_layer_,
+                 taken ? "已加入牌组" : (any_taken ? "未选" : "点击加入"),
                  ui::kSmallFontSize,
-                 taken ? ui::MutedTextColor() : ui::TextColor(),
+                 any_taken ? ui::MutedTextColor() : ui::TextColor(),
                  cocos2d::Vec2(x, 212.0f));
   }
 }

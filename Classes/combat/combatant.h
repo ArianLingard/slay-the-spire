@@ -112,7 +112,8 @@ class Combatant {
   void AddVulnerable(int turns);
   void AddWeak(int turns);
   void AddFrail(int turns);
-  // Poison turns: each turn loses 2 hp and skips the action.
+  // Poison turns: each turn loses 2 hp. An enemy also skips its action; the
+  // hero instead cannot play attack cards that turn (see Battle).
   void AddPoison(int turns);
   void AddRegeneration(int stacks);
   // Permanent thorns, kept for the whole battle.
@@ -129,7 +130,8 @@ class Combatant {
   void AddWeakRetaliation(int stacks);
   // Burn turns: 1 hp loss at the start of each of the owner's turns.
   void AddBurn(int turns);
-  // Freeze: skip the owner's next action.
+  // Freeze: an enemy skips its next action; the hero cannot play attack cards
+  // on its next turn.
   void AddFreeze(int turns);
   // Fortify: skip the owner's next action (used by iron wall cards).
   void AddFortify(int turns);
@@ -149,6 +151,11 @@ class Combatant {
   int TickBurn();
   // Freeze/fortify skip the next action. Returns true when one was consumed.
   bool ConsumeSkipTurn();
+  // Consume only the freeze or only the fortify stack. The hero does not skip
+  // a turn for freeze (it only loses its attack cards), so Battle needs them
+  // apart.
+  bool ConsumeFreeze();
+  bool ConsumeFortify();
   // Stun ticks at the end of the opponent's turn. A stun applied during that
   // turn is skipped once so it covers the following turn.
   void TickStunEndOfOpponentTurn();

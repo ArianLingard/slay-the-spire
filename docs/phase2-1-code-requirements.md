@@ -67,7 +67,7 @@
 | `strength_`、`dexterity_` | 力量（每次攻击加伤害）、敏捷（每次获得护盾加数值） |
 | `vulnerable_`、`weak_`、`frail_` | 易伤（受伤 ×1.5）、虚弱（造成伤害 ×0.75）、脆弱（获得护盾 ×0.75），按回合数计 |
 | `poison_`、`burn_` | 中毒、灼烧：开始行动时扣生命 |
-| `freeze_`、`fortify_` | 冰冻、固守：跳过下一次行动 |
+| `freeze_`、`fortify_` | 冰冻、固守：敌人跳过下一次行动；英雄冰冻只是不能用攻击牌，固守仍跳过整回合 |
 | `stun_`、`focus_`、`flow_`、`dodge_next_attack_` | 眩晕（被攻击每次多 2 点）、专注（每次攻击 +3）、心流与闪避 |
 | `regeneration_`、`thorns_`、`turn_thorns_`、`thorn_armor_` | 再生、永久荆棘、本回合荆棘、藤甲荆棘 |
 | `damage_reduction_`、`evasion_`、`weak_retaliation_` | 只持续到自己下一回合的防御效果 |
@@ -86,7 +86,7 @@ struct DamageResult {              // 一次伤害结算的拆分结果，日志
 class Combatant {
  public:
   // 读取：name()、max_hp()、hp()、block()、IsAlive()，以及每个状态各一个只读函数。
-  bool HasSkipTurnStatus() const;                // 中毒、冰冻、固守之一
+  bool HasSkipTurnStatus() const;                // 中毒、冰冻、固守之一（敌人据此跳过行动）
 
   DamageResult TakeDamage(int amount);           // 非攻击来源（自伤、反伤），不吃力量、虚弱
   DamageResult TakeAttackDamage(int amount, Combatant& attacker, bool fire = false);
@@ -119,7 +119,7 @@ class Combatant {
 
 - 护盾在该单位**自己的回合开始时**清空（`OnTurnStart`）。
 - 易伤、虚弱、脆弱在持有者自己的行动阶段结束时各减一层；**本行动阶段内刚施加的层数不扣**（`*_added_in_action_`），这样刚施加的效果能完整作用于下一轮。英雄的易伤在敌人阶段之后才减（`BeginDefensePhase` 重置计数）。
-- 中毒：开始行动时扣 2 点生命并跳过本次行动，减 1 层。灼烧：开始行动时扣 1 点生命，减 1 层，不跳过行动。冰冻、固守：各跳过一次行动后消失（`ConsumeSkipTurn`）。
+- 中毒：开始行动时扣 2 点生命，减 1 层；敌人还会跳过本次行动，英雄则只是本回合不能使用攻击牌（见 `Battle`）。灼烧：开始行动时扣 1 点生命，减 1 层，不跳过行动。冰冻、固守：敌人各跳过一次行动后消失（`ConsumeSkipTurn`）；英雄用 `ConsumeFreeze` / `ConsumeFortify` 分开消耗。
 - 眩晕持续到对手的下一个回合结束（`TickStunEndOfOpponentTurn`，刚施加的第一次不扣）。专注持续自己的两个回合。
 - 再生在自己回合结束时回复层数点生命（不超过上限），再减 1 层。
 - 心流（`EnableFlow` / `ResolveFlow`）：记录出牌数；回合结束时出牌数没有增加，就给自己 `dodge_next_attack_`，下一次受到的攻击被完全闪避。
@@ -199,7 +199,7 @@ class Enemy : public Combatant {
 | `StoneGuard` | 防御、防御、攻击三回合一循环 | `max_hp, block, attack_damage, name` |
 | `Brute`（2.7） | 普通攻击与重击交替，从普通攻击开始；`heavy_stun > 0` 时重击命中后使英雄眩晕 | `max_hp, attack_damage, heavy_damage, name, heavy_stun` |
 
-英雄中毒会跳过下一个行动，所以 `Hero::poison_immune` 在英雄刚因中毒跳过一回合后的那个敌人阶段为真，`Slime` 此时不再下毒，避免被孢子花一直锁住。英雄被眩晕后，`Battle` 在敌人阶段结束时对英雄调用 `TickStunEndOfOpponentTurn`，与敌人被眩晕的计时一致。
+带毒的攻击只有真正打掉英雄的生命（`DamageResult::hp_lost > 0`）才使英雄中毒，被护盾完全挡住就不中毒。英雄被眩晕后，`Battle` 在敌人阶段结束时对英雄调用 `TickStunEndOfOpponentTurn`，与敌人被眩晕的计时一致。
 
 **敌人标签**：`EnemyTag { kMinion, kNormal, kElite, kBoss }`（杂鱼怪、普通怪、精英怪、Boss怪），`TagName` 给中文名，`GoldForTag` 给金币权重 1 / 2 / 5 / 20。`Enemy::tag()` 由 `MakeEnemy` 按 `EnemySpec::tag` 设置。
 
@@ -282,7 +282,7 @@ class Card {
 
 | 分组 | 字段 |
 | --- | --- |
-| 基本 | `kind`、`name`、`description`（卡面短文本，空则自动生成）、`cost`、`scope` |
+| 基本 | `kind`、`name`、`description`（卡面短文本，空则自动生成）、`note`（选中时显示的完整说明）、`cost`、`scope` |
 | 伤害与护盾 | `damage`、`hits`（段数）、`block` |
 | 对目标的状态 | `vulnerable`、`poison`、`burn`、`freeze`、`stun` |
 | 对自己的状态 | `focus`、`fortify`、`flow`、`thorn_armor`、`turn_thorns`、`damage_reduction`、`evasion`、`weak_retaliation` |
@@ -376,6 +376,7 @@ enum class PlayResult {
   kInvalidTarget,      // 目标与卡的 target() 不符，或敌人已不在场上
   kNotEnoughEnergy,
   kAwaitingRedraw,     // （2.7）正在等玩家选一张手牌重抽
+  kAttackLocked,       // （2.8）中毒或冰冻的回合不能打攻击牌
 };
 
 class Battle {
@@ -590,7 +591,7 @@ class Run {
   // （2.8）金币、战斗后选牌、休息点商店。
   int gold() const;
   const std::vector<RewardCard>& reward_cards() const;   // 最多 3 张，进下一关前有效
-  bool TakeRewardCard(std::size_t index);                // 加入牌组，每张只能拿一次
+  bool TakeRewardCard(std::size_t index);                // 加入牌组，三张里只能拿一张
   bool EnterRest(int id);          // 进入可选的休息点，开放 Buy；本关尚未通过
   PurchaseResult Buy(ShopItem item);
   bool LeaveRest();                // 通过休息点，开放后继
@@ -773,13 +774,13 @@ class DeckLibrary {                             // 玩家自建的卡组
 用一个循环实现，这样连续被跳过回合时不会递归：
 
 1. `phase_ = kPlayerTurn`，`++turn_`，清空 `play_context_`。
-2. 英雄中毒则 `TickPoison()` 扣 2 点生命并记下「中毒需跳过」；再 `TickBurn()` 扣 1 点。两步之后英雄死亡 → `kDefeat`，直接返回。
-3. 中毒，或 `ConsumeSkipTurn()` 消耗了冰冻、固守 → 本回合被跳过：`hero_.OnTurnStart()` 后立即走 `FinishPlayerActionPhase()` 和 `RunEnemyPhase()`，战斗没有结束就回到循环开头开始下一回合。
+2. 英雄中毒则 `TickPoison()` 扣 2 点生命并记下「中毒」；再 `TickBurn()` 扣 1 点。两步之后英雄死亡 → `kDefeat`，直接返回。
+3. `ConsumeFreeze()` 记下「冰冻」；中毒或冰冻 → `attack_locked_ = true`，本回合不能使用红色攻击牌，蓝色技能牌和绿色恢复牌照常，回合照常抽牌（日志写出原因）。`ConsumeFortify()` 消耗了固守 → 本回合被跳过：`hero_.OnTurnStart()` 后立即走 `FinishPlayerActionPhase()` 和 `RunEnemyPhase()`，战斗没有结束就回到循环开头开始下一回合。
 4. 否则 `hero_.OnTurnStart()`（清护盾与回合效果、回满能量），`deck_.Draw(kCardsPerTurn)` 抽 5 张，触发 `on_changed`。
 
 **`TryPlayCard(index, target)`**
 
-校验顺序固定为「战斗是否结束 → 回合 → 是否在等待重抽 → 索引 → 目标 → 能量」，任一步失败都**不扣能量、不弃牌、不改任何战斗数据**，只写 `last_message_`：
+校验顺序固定为「战斗是否结束 → 回合 → 是否在等待重抽 → 索引 → 目标 → 攻击牌是否被锁 → 能量」，任一步失败都**不扣能量、不弃牌、不改任何战斗数据**，只写 `last_message_`：
 
 1. 战斗已结束 → `kBattleEnded`；`phase_ != kPlayerTurn` → `kNotPlayerTurn`；`awaiting_redraw()` → `kAwaitingRedraw`。
 2. `CardAt(index) == nullptr` → `kInvalidHandIndex`。
@@ -807,7 +808,7 @@ class DeckLibrary {                             // 玩家自建的卡组
 
 1. （2.3）主菜单点「开始单机游戏」→ 选预设英雄，或点最右边的「自定义英雄」创建 → 选地图（沙盒里可玩的地图）→ 新建 `Run(seed, 英雄配置, 地图副本)` → 关卡地图：起点是固定入口，不是关卡，一开始可选的是第 1 层的所有分支。
 2. 点战斗类关卡 → `Run::EnterLevel(id)` → 进入战斗界面，`Battle::Start()`；点休息点 → `Run::EnterRest(id)` → 商店页，「离开休息点」调用 `LeaveRest`；点宝箱 / 特殊事件 → `Run::PassLevel(id)` 直接通过，回到地图。
-3. 战斗结束 → 界面调用 `Run::Settle()` → 显示结算（用时回合数、打出牌数、击败敌人数、剩余/损失生命、获得金币），胜利且还有后继时在结算下方列出 3 张可选新卡，点一张就 `TakeRewardCard`，已拿的变灰。
+3. 战斗结束 → 界面调用 `Run::Settle()` → 显示结算（用时回合数、打出牌数、击败敌人数、剩余/损失生命、获得金币），胜利且还有后继时在结算下方列出 3 张可选新卡，三张里最多拿一张，点一张就 `TakeRewardCard`，已拿的显示「已加入牌组」，其余变灰。
 4. 胜利且还有后继 →「选择下一关」回到地图，已通过的关卡变暗，只剩刚通过关卡的后继可点（汇合的关卡可以从任一前驱进入）；最后一关胜利显示「通关」；失败显示「失败」并可「重新开始」（用同一份英雄配置和同一张地图新建 `Run`，自定义英雄也保留自己的名称、属性和卡组）；最后一关是非战斗关卡时，通过后直接在地图页显示「通关」。
 
 ---
@@ -848,7 +849,7 @@ class DeckLibrary {                             // 玩家自建的卡组
 | --- | --- | --- |
 | 左侧英雄面板 | 名称、血条（含灰色护盾层与「（护盾 N）」）、「能量 当前/上限」，后面跟英雄身上的状态，如「易伤 2  中毒 1  心流」（`StatusText`，只列层数大于 0 的状态） | 每次 `on_changed` |
 | 右侧敌人面板 | （2.2）每个活着的敌人一个面板，按数量整体居中：名称、血条（同上）、各自的意图文字「意图：攻击 6」或「意图：防御 5」，下一行是该敌人的状态文字；死亡的敌人不再有面板。（2.3 修订）敌人一行最宽 860 像素：每个面板占 280 像素，敌人多到放不下时（如 4 个）所有面板按 `槽宽 / 280` 等比缩小，保证不超出页面 | 每次 `on_changed` |
-| 底部手牌区 | 每张牌一个 `CardView`：名称、费用角标、卡面短描述（如「4伤 冰冻」）；能量不足时变灰；选中的牌金色双框并上抬 | 每次 `on_changed` |
+| 底部手牌区 | 每张牌一个 `CardView`：名称、费用角标、卡面短描述（如「4伤 冰冻」）；能量不足、或攻击牌被锁时变灰；选中的牌金色双框并上抬；选中有注释的牌时，注释（`Card::note()`，来自图鉴的 `detail`）显示在手牌左侧，手牌太多放不下时移到手牌左上方 | 每次 `on_changed` |
 | 右下角 | 「结束回合」按钮 | 每次 `on_changed`；非玩家回合或战斗结束时禁用 |
 | 左上方日志区 | `BattleLog::Last(4)` | 每次 `on_changed` |
 | 屏幕中部 | 一句反馈：最近一次操作结果，或「已选择「X」，请点击…」的提示；等待重抽时提示「请点击一张手牌重抽」；拒绝用红字 | 每次 `on_changed` |

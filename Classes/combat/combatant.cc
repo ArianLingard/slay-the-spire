@@ -227,6 +227,22 @@ int Combatant::TickBurn() {
   return lost;
 }
 
+bool Combatant::ConsumeFreeze() {
+  if (freeze_ > 0) {
+    --freeze_;
+    return true;
+  }
+  return false;
+}
+
+bool Combatant::ConsumeFortify() {
+  if (fortify_ > 0) {
+    --fortify_;
+    return true;
+  }
+  return false;
+}
+
 bool Combatant::ConsumeSkipTurn() {
   if (freeze_ > 0) {
     --freeze_;
