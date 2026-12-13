@@ -17,7 +17,7 @@ namespace {
 
 constexpr LevelType kLevelTypes[kLevelTypeCount] = {
     LevelType::kNormalBattle, LevelType::kEliteBattle, LevelType::kBossBattle,
-    LevelType::kRest,         LevelType::kChest,       LevelType::kEvent};
+    LevelType::kShop,         LevelType::kChest,       LevelType::kEvent};
 
 constexpr ChestTemplate kChestTemplates[kChestTemplateCount] = {
     ChestTemplate::kWooden, ChestTemplate::kIron, ChestTemplate::kGolden};
@@ -39,8 +39,8 @@ const char* LevelTypeName(LevelType type) {
       return "精英战斗";
     case LevelType::kBossBattle:
       return "Boss 战";
-    case LevelType::kRest:
-      return "休息点";
+    case LevelType::kShop:
+      return "商店";
     case LevelType::kChest:
       return "宝箱";
     case LevelType::kEvent:
@@ -81,8 +81,8 @@ const char* LevelTypeToken(LevelType type) {
       return "elite";
     case LevelType::kBossBattle:
       return "boss";
-    case LevelType::kRest:
-      return "rest";
+    case LevelType::kShop:
+      return "shop";
     case LevelType::kChest:
       return "chest";
     case LevelType::kEvent:
@@ -92,6 +92,11 @@ const char* LevelTypeToken(LevelType type) {
 }
 
 bool ParseLevelType(const std::string& token, LevelType* type) {
+  // Old map files call the shop "rest".
+  if (token == "rest") {
+    *type = LevelType::kShop;
+    return true;
+  }
   for (LevelType candidate : kLevelTypes) {
     if (token == LevelTypeToken(candidate)) {
       *type = candidate;

@@ -123,17 +123,17 @@ class Run {
   bool TakeRewardCard(std::size_t index);
 
   // Steps into the rest point `id` (it must be available and of kind rest)
-  // so that Buy() works. The level is only cleared by LeaveRest().
-  bool EnterRest(int id);
+  // so that Buy() works. The level is only cleared by LeaveShop().
+  bool EnterShop(int id);
   // The rest point being visited, or -1.
-  int resting_level() const { return resting_level_; }
+  int shop_level() const { return shop_level_; }
   // True while a strength potion waits for the next battle.
   bool strength_potion_pending() const { return strength_potion_pending_; }
   // Buys `item` at the rest point being visited. Nothing is spent when the
   // purchase fails.
   PurchaseResult Buy(ShopItem item);
   // Leaves the rest point and clears it, like PassLevel().
-  bool LeaveRest();
+  bool LeaveShop();
 
   // The current battle, or nullptr when none was entered yet. It stays valid
   // until the next EnterLevel() call or the end of the run.
@@ -168,7 +168,7 @@ class Run {
   std::mt19937 rng_;
   int gold_ = 0;
   std::vector<RewardCard> rewards_;
-  int resting_level_ = -1;
+  int shop_level_ = -1;
   bool strength_potion_pending_ = false;
 };
 

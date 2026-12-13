@@ -56,6 +56,57 @@ const EnemyEntry* EnemyCatalog::Find(const std::string& id) const {
   return nullptr;
 }
 
+std::string AllowedEnemyHint(LevelType type) {
+  switch (type) {
+    case LevelType::kNormalBattle:
+      return "普通战斗只能添加杂鱼怪和普通怪";
+    case LevelType::kEliteBattle:
+      return "精英战斗可以添加杂鱼怪、普通怪和精英怪";
+    case LevelType::kBossBattle:
+      return "Boss 战斗可以添加所有敌人，其中 Boss怪最多一个";
+    case LevelType::kShop:
+    case LevelType::kChest:
+    case LevelType::kEvent:
+      break;
+  }
+  return "这种关卡没有敌人";
+}
+
+std::string EnemyPlacementProblem(LevelType type,
+                                  const std::vector<std::string>& current_ids,
+                                  const EnemyEntry& entry) {
+  const combat::EnemyTag tag = entry.spec.tag;
+  const std::string name = combat::TagName(tag);
+  switch (type) {
+    case LevelType::kNormalBattle:
+      if (tag == combat::EnemyTag::kElite || tag == combat::EnemyTag::kBoss) {
+        return "普通战斗不能添加" + name;
+      }
+      return "";
+    case LevelType::kEliteBattle:
+      if (tag == combat::EnemyTag::kBoss) {
+        return "精英战斗不能添加" + name;
+      }
+      return "";
+    case LevelType::kBossBattle:
+      if (tag == combat::EnemyTag::kBoss) {
+        const EnemyCatalog& catalog = EnemyCatalog::Default();
+        for (const std::string& id : current_ids) {
+          const EnemyEntry* held = catalog.Find(id);
+          if (held != nullptr && held->spec.tag == combat::EnemyTag::kBoss) {
+            return "Boss 战斗最多只能有一个Boss怪";
+          }
+        }
+      }
+      return "";
+    case LevelType::kShop:
+    case LevelType::kChest:
+    case LevelType::kEvent:
+      break;
+  }
+  return "这种关卡没有敌人";
+}
+
 std::string DescribeAction(const combat::EnemySpec& spec) {
   switch (spec.kind) {
     case combat::EnemyKind::kSlime:

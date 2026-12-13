@@ -828,7 +828,7 @@ void TestPlayProblems() {
   map.FindMutable(deep)->enemy_ids = {"dragon"};
   CHECK(!map.PlayProblem().empty());  // Unknown enemy.
   // Non-battle levels need no enemies.
-  map.FindMutable(deep)->type = LevelType::kRest;
+  map.FindMutable(deep)->type = LevelType::kShop;
   CHECK(map.PlayProblem().empty());
   // Two layer-1 levels are two branches, which is fine.
   const int other = map.AddNode("另一支", 1);
@@ -971,6 +971,34 @@ void TestEnemyCatalog() {
   }
 }
 
+void TestEnemyPlacementFollowsTheLevelType() {
+  using sts::combat::EnemyTag;
+  using sts::sandbox::EnemyPlacementProblem;
+  const auto& catalog = sts::sandbox::EnemyCatalog::Default();
+  const sts::sandbox::EnemyEntry* boss = nullptr;
+  for (const auto& entry : catalog.entries()) {
+    const EnemyTag tag = entry.spec.tag;
+    const bool low = tag == EnemyTag::kMinion || tag == EnemyTag::kNormal;
+    CHECK(EnemyPlacementProblem(LevelType::kNormalBattle, {}, entry).empty() ==
+          low);
+    CHECK(EnemyPlacementProblem(LevelType::kEliteBattle, {}, entry).empty() ==
+          (tag != EnemyTag::kBoss));
+    CHECK(EnemyPlacementProblem(LevelType::kBossBattle, {}, entry).empty());
+    CHECK(!EnemyPlacementProblem(LevelType::kShop, {}, entry).empty());
+    if (tag == EnemyTag::kBoss) {
+      boss = &entry;
+    }
+  }
+  CHECK(boss != nullptr);  // A boss level needs a boss to offer.
+  // One boss at most, but a replaced boss does not count (the caller leaves
+  // it out of the list).
+  CHECK(!EnemyPlacementProblem(LevelType::kBossBattle, {boss->id}, *boss)
+             .empty());
+  CHECK(EnemyPlacementProblem(LevelType::kBossBattle, {"slime"}, *boss)
+            .empty());
+  CHECK(!sts::sandbox::AllowedEnemyHint(LevelType::kNormalBattle).empty());
+}
+
 // ---- Run -------------------------------------------------------------
 
 void TestRunStartsWithTheFirstLayer() {
@@ -1081,8 +1109,8 @@ void TestRunLostWhenHeroDies() {
 
 void TestNonBattleLevelsArePassedThrough() {
   MapDef map = SingleLevelMap();
-  const int rest = map.AddNode("休息", 2);
-  map.FindMutable(rest)->type = LevelType::kRest;
+  const int rest = map.AddNode("商店", 2);
+  map.FindMutable(rest)->type = LevelType::kShop;
   const int event = map.AddNode("事件", 3);
   map.FindMutable(event)->type = LevelType::kEvent;
   map.AddEdge(0, rest);
@@ -1104,12 +1132,12 @@ void TestNonBattleLevelsArePassedThrough() {
   CHECK(run.cleared_levels().size() == 3);
 }
 
-// A battle level, a rest point and a last battle, with a settled first win.
-std::unique_ptr<Run> RunAtRestPoint(std::uint32_t seed, int* rest_id) {
+// A battle level, a shop and a last battle, with a settled first win.
+std::unique_ptr<Run> RunAtShop(std::uint32_t seed, int* rest_id) {
   MapDef map = SingleLevelMap();
   map.FindMutable(0)->enemy_ids = {"small_slime", "slime"};
-  *rest_id = map.AddNode("休息", 2);
-  map.FindMutable(*rest_id)->type = LevelType::kRest;
+  *rest_id = map.AddNode("商店", 2);
+  map.FindMutable(*rest_id)->type = LevelType::kShop;
   const int last = map.AddNode("终点", 3);
   map.FindMutable(last)->enemy_ids = {"small_slime"};
   map.AddEdge(0, *rest_id);
@@ -1123,7 +1151,7 @@ std::unique_ptr<Run> RunAtRestPoint(std::uint32_t seed, int* rest_id) {
 
 void TestVictoryPaysGoldByEnemyTag() {
   int rest = 0;
-  auto run = RunAtRestPoint(7, &rest);
+  auto run = RunAtShop(7, &rest);
   const auto* settlement = run->Settle();
   CHECK(settlement->won);
   CHECK(settlement->gold_earned == 3);  // 杂鱼怪 1 + 普通怪 2.
@@ -1133,7 +1161,7 @@ void TestVictoryPaysGoldByEnemyTag() {
 
 void TestRewardCardsAreNewAndTakenOnce() {
   int rest = 0;
-  auto run = RunAtRestPoint(7, &rest);
+  auto run = RunAtShop(7, &rest);
   CHECK(run->reward_cards().size() == 3);
   const auto names = run->deck().AllCardNames();
   for (const auto& reward : run->reward_cards()) {
@@ -1150,17 +1178,17 @@ void TestRewardCardsAreNewAndTakenOnce() {
   CHECK(!run->TakeRewardCard(0));  // But only one.
   CHECK(run->deck().total_cards() == before + 1);
   // Entering the next level closes the offer.
-  CHECK(run->EnterRest(rest));
+  CHECK(run->EnterShop(rest));
   CHECK(run->reward_cards().empty());
 }
 
 void TestShopNeedsARestPointAndGold() {
   int rest = 0;
-  auto run = RunAtRestPoint(7, &rest);
+  auto run = RunAtShop(7, &rest);
   CHECK(!run->Buy(sts::run::ShopItem::kHealPotion).ok);  // Not at a rest.
-  CHECK(!run->EnterRest(0));  // A battle level is no rest point.
-  CHECK(run->EnterRest(rest));
-  CHECK(run->resting_level() == rest);
+  CHECK(!run->EnterShop(0));  // A battle level is no shop.
+  CHECK(run->EnterShop(rest));
+  CHECK(run->shop_level() == rest);
   const auto poor = run->Buy(sts::run::ShopItem::kRattanArmor);
   CHECK(!poor.ok);  // 3 gold, the armor costs 6.
   CHECK(run->gold() == 3);
@@ -1168,15 +1196,15 @@ void TestShopNeedsARestPointAndGold() {
   CHECK(sts::run::ShopPrice(sts::run::ShopItem::kStrengthPotion) == 8);
   CHECK(sts::run::ShopPrice(sts::run::ShopItem::kMagicPotion) == 8);
   CHECK(sts::run::ShopPrice(sts::run::ShopItem::kRattanArmor) == 6);
-  CHECK(run->LeaveRest());
-  CHECK(run->resting_level() == -1);
+  CHECK(run->LeaveShop());
+  CHECK(run->shop_level() == -1);
   CHECK(run->cleared_levels().size() == 2);
 }
 
 void TestShopItemsWork() {
   int rest = 0;
-  auto run = RunAtRestPoint(7, &rest);
-  CHECK(run->EnterRest(rest));
+  auto run = RunAtShop(7, &rest);
+  CHECK(run->EnterShop(rest));
   run->AddGold(40);
   const int gold = run->gold();
 
@@ -1214,7 +1242,7 @@ void TestShopItemsWork() {
   CHECK(run->strength_potion_pending());
   CHECK(!run->Buy(sts::run::ShopItem::kStrengthPotion).ok);
   CHECK(run->gold() == gold2 - 22);
-  CHECK(run->LeaveRest());
+  CHECK(run->LeaveShop());
   const int strength_before = run->hero().strength();
   auto* battle = run->EnterLevel(2);
   CHECK(battle != nullptr);
@@ -2623,6 +2651,8 @@ int main() {
       {"shop needs a rest point and gold", TestShopNeedsARestPointAndGold},
       {"shop items work", TestShopItemsWork},
       {"strength potion lasts five turns", TestStrengthPotionLastsFiveTurns},
+      {"enemy placement follows the level type",
+       TestEnemyPlacementFollowsTheLevelType},
       {"log order", TestLogOrder},
       {"legacy shortcut", TestLegacyShortcut},
       {"edge rules", TestEdgeRules},

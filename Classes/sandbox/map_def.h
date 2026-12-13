@@ -15,7 +15,7 @@ enum class LevelType {
   kNormalBattle,
   kEliteBattle,
   kBossBattle,
-  kRest,
+  kShop,
   kChest,
   kEvent,
 };
