@@ -17,8 +17,8 @@ class TextInput;
 namespace sts::scenes {
 
 // The custom deck editor: a name box and every card of the gallery. Clicking
-// a card cycles its count (0/1/2/3); saving stores the deck in the session's
-// deck library and returns to the deck page.
+// a card adds one copy, up to the total card limit; saving stores the deck in
+// the session's deck library and returns to the deck page.
 class CustomDeckScene : public RebuildableScene {
  public:
   // Returns an autoreleased scene, or nullptr if initialization fails.

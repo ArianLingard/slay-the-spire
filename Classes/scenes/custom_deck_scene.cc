@@ -23,7 +23,6 @@ namespace sts::scenes {
 namespace {
 
 constexpr int kMaxCards = 20;
-constexpr int kMaxCopies = 3;
 
 constexpr std::size_t kColumns = 7;
 constexpr float kFirstColumnX = 250.0f;
@@ -122,9 +121,7 @@ void CustomDeckScene::Rebuild() {
         entry.name, entry.cost, entry.kind, entry.description, true, picked,
         [this, i]() {
           CaptureName();
-          if (counts_[i] >= kMaxCopies) {
-            error_ = "每种卡最多选择 " + std::to_string(kMaxCopies) + " 张";
-          } else if (TotalCards() >= kMaxCards) {
+          if (TotalCards() >= kMaxCards) {
             error_ = "最多只能选择 " + std::to_string(kMaxCards) + " 张牌";
           } else {
             ++counts_[i];
