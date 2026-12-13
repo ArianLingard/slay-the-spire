@@ -168,7 +168,7 @@ std::string DescribeAction(const combat::EnemySpec& spec) {
     case combat::EnemyKind::kOrc:
       text = "三回合一循环：攻击，造成 " + attack + " 点伤害；防御，获得 " +
              std::to_string(spec.block) + " 点护盾；重击，造成 " + special +
-             " 点伤害" + (spec.special_stun > 0 ? "并使英雄眩晕" : "");
+             " 点伤害" + (spec.special_stun > 0 ? "，扣血时使英雄眩晕" : "");
       break;
     case combat::EnemyKind::kSporeling:
       text = "每回合攻击，造成 " + attack + " 点伤害；也可能毒攻，造成 " +
@@ -176,7 +176,8 @@ std::string DescribeAction(const combat::EnemySpec& spec) {
       break;
     case combat::EnemyKind::kDragon:
       text = "每回合攻击，造成 " + attack + " 点伤害；也可能火攻，造成 " +
-             special + " 点伤害，会烧掉藤甲";
+             special + " 点伤害，扣血时烧毁藤甲并施加 " +
+             std::to_string(combat::kFireBurnTurns) + " 回合灼烧";
       break;
   }
   if (spec.special_attacker && spec.kind != combat::EnemyKind::kOrc) {

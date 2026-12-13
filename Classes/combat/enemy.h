@@ -17,6 +17,8 @@
 
 namespace sts::combat {
 
+inline constexpr int kFireBurnTurns = 2;
+
 // The weight class of an enemy. It decides the gold a cleared level pays and
 // which levels the enemy may appear in.
 enum class EnemyTag { kMinion, kNormal, kElite, kBoss };

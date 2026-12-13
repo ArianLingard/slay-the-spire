@@ -76,7 +76,7 @@ void Combatant::ResolveDamage(int amount, Combatant* attacker, bool fire,
   if (attacker == nullptr || !attacker->IsAlive()) {
     return;
   }
-  if (fire && thorn_armor_ > 0) {
+  if (fire && result->hp_lost > 0 && thorn_armor_ > 0) {
     thorn_armor_ = 0;
     result->armor_burned = true;
   }

@@ -228,8 +228,10 @@ void Orc::ExecuteIntent(Hero& hero, BattleLog& log) {
     log.Add(name() + " 举盾防御，获得 " + std::to_string(planned.value) +
             " 点护盾");
   } else if (planned.kind == IntentKind::kAttack) {
-    AttackHero(*this, planned.value, hero, log, false, planned.special);
-    if (!planned.special.empty() && heavy_stun_ > 0 && hero.IsAlive()) {
+    const auto result =
+        AttackHero(*this, planned.value, hero, log, false, planned.special);
+    if (!planned.special.empty() && heavy_stun_ > 0 && hero.IsAlive() &&
+        result.hp_lost > 0) {
       hero.AddStun(heavy_stun_);
       log.Add(hero.name() + " 被重击震晕了");
     }
@@ -267,9 +269,15 @@ void SpecialAttacker::ExecuteIntent(Hero& hero, BattleLog& log) {
   const DamageResult result = AttackHero(*this, planned.value, hero, log,
                                          special_.fire, planned.special);
   cooldown_ = kCooldownTurns;
-  // A poisonous hit that was blocked or dodged does not poison.
-  if (special_.poison > 0 && hero.IsAlive() && !result.dodged &&
-      result.hp_lost > 0) {
+  if (result.hp_lost == 0 || !hero.IsAlive()) {
+    return;
+  }
+  if (special_.fire) {
+    hero.AddBurn(kFireBurnTurns);
+    log.Add(hero.name() + " 被灼烧了（" + std::to_string(hero.burn()) +
+            " 层）");
+  }
+  if (special_.poison > 0) {
     hero.AddPoison(special_.poison);
     log.Add(hero.name() + " 中毒了（" + std::to_string(hero.poison()) +
             " 层）");
