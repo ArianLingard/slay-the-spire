@@ -482,6 +482,46 @@ void TestDragonFireAttackBurnsRattanArmor() {
   dragon->TakeTurn(hero, log);
   CHECK(hero.hp() == 65);
   CHECK(hero.thorn_armor() == 0);  // Fire burns the rattan armor away.
+  CHECK(hero.burn() == 2);
+}
+
+void TestSpecialHitNeedsHpLoss() {
+  for (int mode = 0; mode < 5; ++mode) {
+    Hero hero("测试", 80, 3);
+    BattleLog log;
+    SpecialAttacker fire(40, 5, {"火攻", 5, 0, true}, "火龙");
+    CHECK(SeedForIntent(fire, hero, true));
+    hero.AddThornArmor(2);
+    if (mode == 0) hero.GainBlock(4);
+    if (mode == 1) hero.GainBlock(5);
+    if (mode == 2) hero.GainBlock(6);
+    if (mode == 3) hero.EnableDodgeNextAttack();
+    if (mode == 4) hero.EnableInvincible();
+    fire.TakeTurn(hero, log);
+    CHECK(hero.hp() == (mode == 0 ? 79 : 80));
+    CHECK(hero.thorn_armor() == (mode == 0 ? 0 : 2));
+    CHECK(hero.burn() == (mode == 0 ? 2 : 0));
+    CHECK(hero.TickBurn() == (mode == 0 ? 1 : 0));
+    CHECK(hero.TickBurn() == (mode == 0 ? 1 : 0));
+    CHECK(hero.TickBurn() == 0);
+  }
+  for (int block : {4, 5}) {
+    Hero hero("测试", 80, 3);
+    BattleLog log;
+    sts::combat::Orc orc(40, 1, 1, 5, 1);
+    for (int turn = 0; turn < 3; ++turn) {
+      orc.ChooseNextIntent(hero);
+      if (turn == 2) hero.GainBlock(block);
+      orc.TakeTurn(hero, log);
+    }
+    CHECK(hero.stun() == (block == 4 ? 1 : 0));
+    SpecialAttacker spore(12, 5, {"毒攻", 5, 1, false}, "孢子花");
+    Hero target("测试", 80, 3);
+    CHECK(SeedForIntent(spore, target, true));
+    target.GainBlock(block);
+    spore.TakeTurn(target, log);
+    CHECK(target.poison() == (block == 4 ? 1 : 0));
+  }
 }
 
 void TestFlyingEnemiesDodgeHalfTheAttacks() {
@@ -2875,6 +2915,7 @@ int main() {
        TestSpecialAttackCoolsDownForTwoTurns},
       {"dragon fire attack burns rattan armor",
        TestDragonFireAttackBurnsRattanArmor},
+      {"special effects require HP loss", TestSpecialHitNeedsHpLoss},
       {"flying enemies dodge half the attacks",
        TestFlyingEnemiesDodgeHalfTheAttacks},
       {"dodged attack does nothing and is reported",
