@@ -46,9 +46,20 @@ bool CardView::Init(const std::string& name, int cost,
   setContentSize(size);
   setAnchorPoint(cocos2d::Vec2(0.5f, 0.5f));
 
-  cocos2d::Color4B body = kind == combat::CardKind::kAttack
-                              ? AttackCardColor()
-                              : SkillCardColor();
+  cocos2d::Color4B body = SkillCardColor();
+  switch (kind) {
+    case combat::CardKind::kAttack:
+      body = AttackCardColor();
+      break;
+    case combat::CardKind::kSkill:
+      break;
+    case combat::CardKind::kRecovery:
+      body = RecoveryCardColor();
+      break;
+    case combat::CardKind::kEquipment:
+      body = EquipmentCardColor();
+      break;
+  }
   if (!affordable) {
     body = ButtonDisabledColor();
   }

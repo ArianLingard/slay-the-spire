@@ -37,7 +37,9 @@ constexpr float kPlusBottomGap = 20.0f;
 
 constexpr std::size_t kColumns = 7;
 constexpr std::size_t kMaxShownCards = 21;
-constexpr float kFirstColumnX = 250.0f;
+constexpr float kFirstColumnX = 420.0f;
+constexpr float kNoteX = 30.0f;
+constexpr float kNoteWidth = 290.0f;
 constexpr float kColumnStep = 130.0f;
 constexpr float kFirstRowY = 480.0f;
 constexpr float kRowYStep = 190.0f;
@@ -116,6 +118,22 @@ void AddCreateCard(cocos2d::Node* parent, float y) {
   cocos2d::Director::getInstance()
       ->getEventDispatcher()
       ->addEventListenerWithSceneGraphPriority(touch, card);
+}
+
+// The note panel left of the card grid: the full effect text of the picked
+// card. A card whose short text already says everything has no note.
+void AddCardNote(cocos2d::Node* parent, const gallery::CardEntry& entry) {
+  ui::AddLeftLabel(parent, entry.name, 30.0f, ui::TitleColor(),
+                   cocos2d::Vec2(kNoteX, 500.0f));
+  const bool has_note = entry.detail != entry.description;
+  auto* text = ui::AddLeftLabel(
+      parent, has_note ? entry.detail : "这张卡牌没有特殊注释",
+      ui::kSmallFontSize, has_note ? ui::TextColor() : ui::MutedTextColor(),
+      cocos2d::Vec2(kNoteX, 455.0f));
+  if (text != nullptr) {
+    text->setMaxLineWidth(kNoteWidth);
+    text->setAnchorPoint(cocos2d::Vec2(0.0f, 1.0f));
+  }
 }
 
 }  // namespace
@@ -198,6 +216,7 @@ void DeckScene::BuildList(cocos2d::Node* parent,
         cocos2d::Vec2(560.0f, y),
         [this, i]() {
           selected_ = static_cast<int>(i);
+          selected_card_ = -1;
           pending_delete_id_ = -1;
           RequestRebuild();
         },
@@ -229,6 +248,7 @@ void DeckScene::BuildDetail(cocos2d::Node* parent,
                      cocos2d::Vec2(130.0f, 665.0f),
                      [this]() {
                        selected_ = -1;
+                       selected_card_ = -1;
                        pending_delete_id_ = -1;
                        RequestRebuild();
                      },
@@ -251,6 +271,7 @@ void DeckScene::BuildDetail(cocos2d::Node* parent,
             }
             pending_delete_id_ = -1;
             selected_ = -1;
+            selected_card_ = -1;
           } else {
             pending_delete_id_ = deck_id;
           }
@@ -286,12 +307,19 @@ void DeckScene::BuildDetail(cocos2d::Node* parent,
         kFirstColumnX + kColumnStep * static_cast<float>(drawn % kColumns);
     const float y =
         kFirstRowY - kRowYStep * static_cast<float>(drawn / kColumns);
-    auto* view = ui::CardView::Create(entry->name, entry->cost, entry->kind,
-                                      entry->description, true, false,
-                                      []() {});
+    const int position = static_cast<int>(drawn);
+    auto* view = ui::CardView::Create(
+        entry->name, entry->cost, entry->kind, entry->description, true,
+        position == selected_card_, [this, position]() {
+          selected_card_ = selected_card_ == position ? -1 : position;
+          RequestRebuild();
+        });
     if (view != nullptr) {
       view->setPosition(x, y);
       parent->addChild(view);
+    }
+    if (position == selected_card_) {
+      AddCardNote(parent, *entry);
     }
     ++drawn;
   }

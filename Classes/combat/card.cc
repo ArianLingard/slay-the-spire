@@ -31,7 +31,7 @@ bool ConditionMet(CardCondition condition, const Hero& hero,
       return context.skills_played_this_turn > 0;
     case CardCondition::kHandHasSkill:
       for (const std::unique_ptr<Card>& card : deck.hand()) {
-        if (card->kind() == CardKind::kSkill) {
+        if (card->kind() != CardKind::kAttack) {
           return true;
         }
       }
@@ -150,9 +150,15 @@ EffectCard::EffectCard(const CardSpec& spec)
     : Card(spec.name, spec.cost, spec.kind,
            spec.kind == CardKind::kAttack ? TargetSide::kEnemy
                                           : TargetSide::kHero,
-           spec.scope, spec.description, spec.exhaust, spec.redraw_choice,
-           spec.fire),
-      spec_(spec) {}
+           spec.scope, spec.description,
+           spec.exhaust || spec.kind == CardKind::kEquipment,
+           spec.redraw_choice, spec.fire),
+      spec_(spec) {
+  // Equipment can only be used once per battle.
+  if (spec_.kind == CardKind::kEquipment) {
+    spec_.exhaust = true;
+  }
+}
 
 void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
                       Deck& deck, BattleLog& log,

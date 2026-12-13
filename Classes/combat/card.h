@@ -17,7 +17,10 @@ namespace sts::combat {
 
 class Deck;
 
-enum class CardKind { kAttack, kSkill };
+// kRecovery (heal and cleanse cards) and kEquipment (always exhausted) are
+// skills for every rule; the kinds only differ in colour and in equipment's
+// forced exhaust.
+enum class CardKind { kAttack, kSkill, kRecovery, kEquipment };
 
 // Who a card may be played on. Attack cards need an enemy; defend cards need
 // the hero (the player's own side).
