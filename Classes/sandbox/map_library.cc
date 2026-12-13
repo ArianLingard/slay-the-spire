@@ -231,13 +231,21 @@ bool MapLibrary::Parse(const std::string& text, MapLibrary* out) {
     if (old_format && !AssignLayersFromEdges(&current, edges)) {
       return false;
     }
+    current.CompactLayers();  // Normalize gaps before checking adjacency.
     for (const auto& edge : edges) {
-      if (current.AddEdge(edge.first, edge.second) != EdgeResult::kOk) {
+      const auto result = current.AddEdge(edge.first, edge.second);
+      if (result == EdgeResult::kSkippedLayer) {
+        // Keep old shortcuts editable without allowing the map to start.
+        auto& next = current.FindMutable(edge.first)->next;
+        if (std::find(next.begin(), next.end(), edge.second) != next.end()) {
+          return false;
+        }
+        next.push_back(edge.second);
+      } else if (result != EdgeResult::kOk) {
         return false;
       }
     }
     edges.clear();
-    current.CompactLayers();  // Files written by hand may skip layers.
     max_map_id = std::max(max_map_id, current.id());
     result.maps_.push_back(std::move(current));
     have_map = false;

@@ -329,6 +329,9 @@ EdgeResult MapDef::AddEdge(int from, int to) {
   if (source->layer > target->layer) {
     return EdgeResult::kBackward;
   }
+  if (target->layer != source->layer + 1) {
+    return EdgeResult::kSkippedLayer;
+  }
   if (std::find(source->next.begin(), source->next.end(), to) !=
       source->next.end()) {
     return EdgeResult::kDuplicate;
@@ -369,6 +372,12 @@ std::string MapDef::PlayProblem() const {
   }
   const EnemyCatalog& catalog = EnemyCatalog::Default();
   for (const NodeDef& node : nodes_) {
+    for (int id : node.next) {
+      const auto* next = Find(id);
+      if (!next || next->layer != node.layer + 1) {
+        return "「" + node.title + "」存在跳层连线，请反向拖动断开";
+      }
+    }
     if (node.layer > 1 && ParentsOf(node.id).empty()) {
       return "「" + node.title + "」没有前驱，走不到这一关";
     }

@@ -510,16 +510,19 @@ void TestFitCrossings() {
   map.AddEdge(b, c);
   CHECK(!map.ReduceCrossings(250, 170));
   CHECK(map.Find(c)->layout_y == 50);
-  MapDef skip = EmptyMap();
-  int x = skip.AddNode("x", 1), y = skip.AddNode("y", 1);
-  int middle = skip.AddNode("中间层", 2);
-  int u = skip.AddNode("u", 3), v = skip.AddNode("v", 3);
-  for (int id : {x, v}) skip.FindMutable(id)->layout_y = 50;
-  for (int id : {y, u, middle}) skip.FindMutable(id)->layout_y = 150;
-  skip.AddEdge(x, u);
-  skip.AddEdge(y, v);
-  CHECK(skip.ReduceCrossings(250, 170));
-  CHECK(skip.Find(u)->layout_y == 50);
+}
+
+void TestLegacyShortcut() {
+  MapLibrary loaded;
+  CHECK(MapLibrary::Parse(
+      "STS-MAPS 2\nmap=1\nnode=0\nlayer=1\ntype=rest\nnext=1\nnext=2\n"
+      "node=1\nlayer=2\ntype=rest\nnext=2\nnode=2\nlayer=3\ntype=rest\n", &loaded));
+  auto* map = loaded.FindMutable(1);
+  CHECK(map->PlayProblem().find("跳层") != std::string::npos);
+  CHECK(map->RemoveEdge(0, 2));
+  CHECK(map->PlayProblem().empty());
+  CHECK(map->AddEdge(0, 2) == EdgeResult::kSkippedLayer);
+  CHECK(map->Find(0)->next.size() == 1);
 }
 
 void TestEdgeRules() {
@@ -531,7 +534,7 @@ void TestEdgeRules() {
   CHECK(map.AddEdge(a, c) == EdgeResult::kOk);
   CHECK(map.AddEdge(b, c) == EdgeResult::kOk);  // Several predecessors.
   CHECK(map.AddEdge(c, d) == EdgeResult::kOk);
-  CHECK(map.AddEdge(a, d) == EdgeResult::kOk);  // Skipping a layer is fine.
+  CHECK(map.AddEdge(a, d) == EdgeResult::kSkippedLayer);
   CHECK(map.AddEdge(a, a) == EdgeResult::kSameNode);
   CHECK(map.AddEdge(a, b) == EdgeResult::kSameLayer);
   CHECK(map.AddEdge(c, a) == EdgeResult::kBackward);
@@ -540,7 +543,7 @@ void TestEdgeRules() {
   CHECK(map.AddEdge(a, 99) == EdgeResult::kMissingNode);
   CHECK(map.AddEdge(99, a) == EdgeResult::kMissingNode);
   // Rejected connections change nothing.
-  CHECK(map.Find(a)->next.size() == 2);
+  CHECK(map.Find(a)->next.size() == 1);
   CHECK(map.ParentsOf(c).size() == 2);
   CHECK(map.ParentsOf(a).empty());
   CHECK(map.FirstLayer().size() == 2);
@@ -568,12 +571,12 @@ void TestRemoveNodeDropsItsEdges() {
   const int c = map.AddNode("丙", 3);
   map.AddEdge(a, b);
   map.AddEdge(b, c);
-  map.AddEdge(a, c);
+  CHECK(map.AddEdge(a, c) == EdgeResult::kSkippedLayer);
   CHECK(map.RemoveNode(b));
   CHECK(!map.RemoveNode(b));
   CHECK(map.Find(b) == nullptr);
-  CHECK(map.Find(a)->next.size() == 1);
-  CHECK(map.ParentsOf(c).size() == 1);
+  CHECK(map.Find(a)->next.empty());
+  CHECK(map.ParentsOf(c).empty());
   CHECK(map.AddNode("新", 2) != b);  // Ids are not reused.
 }
 
@@ -586,7 +589,6 @@ void TestDeletingALayerRenumbersTheRest() {
   map.AddEdge(a, b);
   map.AddEdge(b, c);
   map.AddEdge(c, d);
-  map.AddEdge(a, d);
   CHECK(map.LayerCount() == 4);
   CHECK(map.RemoveNode(b));  // The only level of layer 2.
   CHECK(map.LayerCount() == 3);
@@ -691,7 +693,7 @@ void TestLibraryRoundTrip() {
   map->FindMutable(chest)->chest = sts::sandbox::ChestTemplate::kGolden;
   map->AddEdge(0, event);
   map->AddEdge(event, chest);
-  map->AddEdge(0, chest);
+  CHECK(map->AddEdge(0, chest) == EdgeResult::kSkippedLayer);
 
   const std::string text = library.Serialize();
   MapLibrary loaded;
@@ -711,7 +713,7 @@ void TestLibraryRoundTrip() {
   CHECK(!MapLibrary::Parse("STS-MAPS 2\nmap=1\nnode=0\nlayout_y=1\n", &invalid));
   CHECK(copy->Find(chest)->layer == 3);
   CHECK(copy->Find(chest)->chest == sts::sandbox::ChestTemplate::kGolden);
-  CHECK(copy->ParentsOf(chest).size() == 2);
+  CHECK(copy->ParentsOf(chest).size() == 1);
   CHECK(copy->PlayProblem().empty());
   // New maps get ids that are still free after loading.
   CHECK(loaded.Find(loaded.AddMap("再加")) != nullptr);
@@ -951,6 +953,7 @@ int main() {
       {"summary counts the battle", TestSummaryCountsTheBattle},
       {"same seed same shuffle", TestSameSeedSameShuffle},
       {"log order", TestLogOrder},
+      {"legacy shortcut", TestLegacyShortcut},
       {"edge rules", TestEdgeRules},
       {"swap rows", TestSwapRows},
       {"fit crossings", TestFitCrossings},
