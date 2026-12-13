@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <string>
+#include <utility>
 
 #include "cocos2d.h"
 #include "sandbox/map_def.h"
@@ -37,6 +38,8 @@ class MapEditorScene : public RebuildableScene {
   void OnStartClicked();
   void OnNodeClicked(int id);
   void OnRemoveNode(int id);
+  void Disconnect(int from, int to);
+  void SelectNode(int id);
   void OnViewNode();
   void Connect(int from, int to);
 
@@ -47,6 +50,10 @@ class MapEditorScene : public RebuildableScene {
   cocos2d::Vec2 drag_center_;
   int map_id_ = -1;
   int selected_ = -1;
+  std::pair<int, int> selected_edge_{-1, -1};
+  bool edge_pressed_ = false;
+  int pressed_index_ = -1;
+  float pressed_position_ = 0;
   std::string status_;
   bool status_is_warning_ = false;
   cocos2d::Node* content_ = nullptr;  // Owned by this scene's children.

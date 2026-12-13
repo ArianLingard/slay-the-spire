@@ -7,6 +7,7 @@
 #include <cmath>
 #include <new>
 #include <string>
+#include <vector>
 
 #include "cocos2d.h"
 #include "scenes/map_layout.h"
@@ -70,6 +71,20 @@ bool MapEditorScene::Init() {
     name_input->setPosition(450.0f, 670.0f);
     addChild(name_input, 2);
   }
+  auto* keys = cocos2d::EventListenerKeyboard::create();
+  keys->onKeyPressed = [this, name_input](cocos2d::EventKeyboard::KeyCode key,
+                                         cocos2d::Event*) {
+    using Key = cocos2d::EventKeyboard::KeyCode;
+    if ((key != Key::KEY_DELETE && key != Key::KEY_KP_DELETE) ||
+        (name_input && name_input->editing()) || edge_pressed_ ||
+        drag_from_ >= 0 || palette_index_ >= 0) return;
+    if (selected_ >= 0) {
+      OnRemoveNode(selected_);
+    } else if (selected_edge_.first >= 0) {
+      Disconnect(selected_edge_.first, selected_edge_.second);
+    }
+  };
+  _eventDispatcher->addEventListenerWithSceneGraphPriority(keys, this);
   ui::AddSizedButton(this, "返回沙盒", cocos2d::Size(200.0f, 48.0f),
                      cocos2d::Vec2(1150.0f, 670.0f),
                      []() { GoTo(SceneId::kSandbox); }, 24.0f);
@@ -83,6 +98,7 @@ void MapEditorScene::SetStatus(const std::string& text, bool warning) {
 }
 
 void MapEditorScene::Rebuild() {
+  edge_pressed_ = false;
   palette_index_ = -1;
   drag_from_ = -1;
   if (content_ != nullptr) {
@@ -137,18 +153,32 @@ void MapEditorScene::Rebuild() {
   canvas->addChild(lines);
   const cocos2d::Color4F line_color(0.74f, 0.63f, 0.35f, 1.0f);
   const cocos2d::Vec2 half_width(kNodeWidth / 2.0f, 0.0f);
-  auto draw_edge = [&](const cocos2d::Vec2& from, const cocos2d::Vec2& to) {
-    lines->drawLine(from + half_width, to - half_width, line_color);
-    lines->drawSolidCircle(to - half_width, 5.0f, 0.0f, 12, line_color);
+  using Point = cocos2d::Vec2;
+  struct Edge {
+    std::pair<int, int> ids;
+    Point a, b;
+  };
+  std::vector<Edge> edges;
+  auto draw_edge = [&](int from, int to) {
+    const Point a = (from < 0 ? layout.start_center : find_center(from)) + half_width;
+    const Point b = find_center(to) - half_width;
+    edges.push_back({{from, to}, a, b});
+    const bool selected = edges.back().ids == selected_edge_;
+    const auto color = selected ? cocos2d::Color4F(0.2f, 0.85f, 1, 1) : line_color;
+    lines->drawSegment(a, b, selected ? 3.5f : 1.4f, color);
+    if (from >= 0) {
+      // Inset handles separate branches which share the same endpoint.
+      for (float t : {0.18f, 0.82f}) {
+        lines->drawSolidCircle(a + (b - a) * t, selected ? 7 : 5, 0, 16, color);
+      }
+    }
   };
   for (int id : current->FirstLayer()) {
-    draw_edge(layout.start_center, find_center(id));
+    draw_edge(-1, id);
   }
   for (const sandbox::NodeDef& node : current->nodes()) {
     for (int next_id : node.next) {
-      const auto a = find_center(node.id);
-      const auto b = find_center(next_id);
-      draw_edge(a, b);
+      draw_edge(node.id, next_id);
     }
   }
 
@@ -226,6 +256,102 @@ void MapEditorScene::Rebuild() {
     }
     return nullptr;
   };
+  // Node gestures (z=2) and the close button (z=3) take precedence.
+  auto* wire = cocos2d::DrawNode::create();
+  canvas->addChild(wire, 1);
+  struct WireHit {
+    int index = -1;
+    float position = 0;
+  };
+  auto nearest = [canvas, edges](Point world) {
+    WireHit result;
+    float best = 8.0f;
+    for (int i = 0; i < static_cast<int>(edges.size()); ++i) {
+      const auto a = canvas->convertToWorldSpace(edges[i].a);
+      const auto ab = canvas->convertToWorldSpace(edges[i].b) - a;
+      if (ab.lengthSquared() == 0) continue;
+      const float t = std::clamp((world - a).dot(ab) / ab.lengthSquared(), 0.f, 1.f);
+      const float distance = world.distance(a + ab * t);
+      if (distance < best) {
+        best = distance;
+        result = {i, t};
+      }
+    }
+    return result;
+  };
+  auto blank = [canvas, viewport, hit, nearest, layout](Point p) {
+    const auto local = viewport->convertToNodeSpace(p);
+    if (ui::MapViewport::IsClippedOut(canvas, p) ||
+        (local.x > 815 && local.y > 410) || hit(p) || nearest(p).index >= 0) {
+      return false;
+    }
+    const auto point = canvas->convertToNodeSpace(p);
+    if (std::abs(point.y - layout.header_y) < 16) return false;
+    auto on_node = [point](Point center) {
+      const auto d = point - center;
+      return std::abs(d.x) <= kNodeWidth / 2 + 10 && d.y >= -50 && d.y <= 35;
+    };
+    if (on_node(layout.start_center)) return false;
+    for (const auto& node : layout.placements) {
+      if (on_node(node.center)) return false;
+    }
+    return true;
+  };
+  auto* edge_touch = cocos2d::EventListenerTouchOneByOne::create();
+  edge_touch->setSwallowTouches(true);
+  edge_touch->onTouchBegan = [this, canvas, nearest, edges](cocos2d::Touch* t,
+                                                           cocos2d::Event*) {
+    const auto p = t->getLocation();
+    if (ui::MapViewport::IsClippedOut(canvas, p) || edge_pressed_) return false;
+    const auto h = nearest(p);
+    if (h.index < 0 || edges[h.index].ids.first < 0) return false;
+    pressed_index_ = h.index;
+    pressed_position_ = h.position;
+    edge_pressed_ = true;
+    last_click_id_ = -1;
+    return true;
+  };
+  auto handle_wire = [this, canvas, wire, edges, blank](cocos2d::Touch* t,
+                                                                  bool release) {
+    wire->clear();
+    if (release) edge_pressed_ = false;
+    const WireHit h{pressed_index_, pressed_position_};
+    if (h.index < 0) return;
+    const auto& edge = edges[h.index];
+    if (edge.ids.first < 0) return;
+    const auto p = t->getLocation();
+    const bool moved = p.distance(t->getStartLocation()) > 7;
+    const bool endpoint = h.position <= 0.32f || h.position >= 0.68f;
+    const bool detach = moved && endpoint && blank(p);
+    if (release) {
+      if (detach) {
+        Disconnect(edge.ids.first, edge.ids.second);
+      } else if (!moved) {
+        selected_ = -1;
+        selected_edge_ = edge.ids;
+        SetStatus("", false);
+        RequestRebuild();
+      }
+      return;
+    }
+    if (moved && endpoint) {
+      const auto fixed = h.position < 0.5f ? edge.b : edge.a;
+      wire->drawSegment(fixed, canvas->convertToNodeSpace(p), 3,
+                        detach ? cocos2d::Color4F::RED : cocos2d::Color4F(0.65f, 0.65f, 0.65f, 1));
+    }
+  };
+  edge_touch->onTouchMoved = [handle_wire](cocos2d::Touch* t, cocos2d::Event*) {
+    handle_wire(t, false);
+  };
+  edge_touch->onTouchEnded = [handle_wire](cocos2d::Touch* t, cocos2d::Event*) {
+    handle_wire(t, true);
+  };
+  edge_touch->onTouchCancelled = [this, wire](cocos2d::Touch*, cocos2d::Event*) {
+    edge_pressed_ = false;
+    wire->clear();
+  };
+  _eventDispatcher->addEventListenerWithSceneGraphPriority(edge_touch, wire);
+
   // Keep legacy auto-layout nodes in place when editing one row.
   auto pin_rows = [nodes = layout.placements](sandbox::MapDef* edited) {
     for (const auto& node : nodes) {
@@ -297,7 +423,7 @@ void MapEditorScene::Rebuild() {
     if (swap) {
       pin_rows(edited);
       if (edited->SwapRows(drag_from_, swap->id)) {
-        selected_ = drag_from_;
+        SelectNode(drag_from_);
         SaveMaps();
         SetStatus("已交换 " + Quote(source) + " 和 " +
                       Quote(edited->Find(swap->id)) + " 的位置", false);
@@ -305,7 +431,7 @@ void MapEditorScene::Rebuild() {
     } else if (valid) {
       pin_rows(edited);
       source->layout_y = y;
-      selected_ = drag_from_;
+      SelectNode(drag_from_);
       SaveMaps();
       SetStatus("已调整 " + Quote(source) + " 的位置", false);
     } else {
@@ -456,7 +582,7 @@ void MapEditorScene::Rebuild() {
       return;
     }
     pin_rows(edited);
-    selected_ = edited->AddNode(title, layer);
+    SelectNode(edited->AddNode(title, layer));
     edited->FindMutable(selected_)->type = type;
     edited->FindMutable(selected_)->layout_y = y;
     SetStatus("已新增" + title, false);
@@ -489,7 +615,24 @@ void MapEditorScene::Rebuild() {
 
 }
 
+void MapEditorScene::SelectNode(int id) {
+  selected_ = id;
+  selected_edge_ = {-1, -1};
+}
+
+void MapEditorScene::Disconnect(int from, int to) {
+  auto* current = map();
+  if (current && current->RemoveEdge(from, to)) {
+    SelectNode(-1);
+    last_click_id_ = -1;
+    SetStatus("", false);
+    SaveMaps();
+    RequestRebuild();
+  }
+}
+
 void MapEditorScene::OnStartClicked() {
+  SelectNode(-1);
   last_click_id_ = -1;
   SetStatus("起点是固定的入口，只通向第 1 层的关卡，不能设置前驱", false);
   RequestRebuild();
@@ -500,7 +643,7 @@ void MapEditorScene::OnNodeClicked(int id) {
   if (current == nullptr) {
     return;
   }
-  selected_ = id;
+  SelectNode(id);
   const auto now = std::chrono::steady_clock::now();
   if (last_click_id_ == id && now - last_click_ <= std::chrono::milliseconds(400)) {
     last_click_id_ = -1;
@@ -519,7 +662,7 @@ void MapEditorScene::Connect(int from, int to) {
   if (!current) {
     return;
   }
-  selected_ = from;
+  SelectNode(from);
   const auto* source = current->Find(from);
   const auto* clicked = current->Find(to);
   if (source && clicked && source->layer > clicked->layer) {
@@ -571,7 +714,7 @@ void MapEditorScene::OnRemoveNode(int id) {
   } else {
     const std::string name = Quote(node);
     current->RemoveNode(id);
-    selected_ = -1;
+    SelectNode(-1);
     SetStatus("已删除 " + name + " 和它的连接", false);
     SaveMaps();
   }

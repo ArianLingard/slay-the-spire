@@ -525,6 +525,32 @@ void TestLegacyShortcut() {
   CHECK(map->Find(0)->next.size() == 1);
 }
 
+void TestEditorDeletion() {
+  MapLibrary library;
+  const int id = library.AddMap("分支删除");
+  auto* map = library.FindMutable(id);
+  const int a = map->FirstLayer().front();
+  const int b = map->AddNode("乙", 1);
+  const int c = map->AddNode("丙", 2);
+  const int d = map->AddNode("丁", 2);
+  const int e = map->AddNode("戊", 3);
+  map->AddEdge(a, c);
+  map->AddEdge(a, d);
+  map->AddEdge(b, c);
+  map->AddEdge(c, e);
+  map->AddEdge(d, e);
+  CHECK(map->RemoveEdge(a, c));
+  CHECK(map->ParentsOf(c) == std::vector<int>{b});
+  CHECK(map->Find(a)->next == std::vector<int>{d});
+  CHECK(map->RemoveNode(c));
+  MapLibrary loaded;
+  CHECK(MapLibrary::Parse(library.Serialize(), &loaded));
+  const auto* copy = loaded.Find(id);
+  CHECK(!copy->Find(c));
+  CHECK(copy->Find(b)->next.empty());
+  CHECK(copy->ParentsOf(e) == std::vector<int>{d});
+}
+
 void TestEdgeRules() {
   MapDef map = EmptyMap();
   const int a = map.AddNode("甲", 1);
@@ -955,6 +981,7 @@ int main() {
       {"log order", TestLogOrder},
       {"legacy shortcut", TestLegacyShortcut},
       {"edge rules", TestEdgeRules},
+      {"editor deletion", TestEditorDeletion},
       {"swap rows", TestSwapRows},
       {"fit crossings", TestFitCrossings},
       {"layer limits", TestLayerLimits},
