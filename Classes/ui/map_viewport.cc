@@ -139,7 +139,10 @@ void MapViewport::AddControls() {
     }
   };
   add("适应", cocos2d::Size(76.0f, 34.0f), right - 48.0f,
-      [this]() { FitAll(); });
+      [this]() {
+        FitAll();
+        if (on_fit_) on_fit_();
+      });
   const cocos2d::Vec2 middle(window_size_.width / 2.0f,
                              window_size_.height / 2.0f);
   add("＋", cocos2d::Size(40.0f, 34.0f), right - 116.0f,
@@ -147,6 +150,7 @@ void MapViewport::AddControls() {
   add("－", cocos2d::Size(40.0f, 34.0f), right - 164.0f,
       [this, middle]() { ZoomAt(1.0f / kButtonZoomStep, middle); });
 
+  if (!state_->show_hint) return;
   auto* hint = cocos2d::Label::createWithTTF(
       "滚轮缩放 · 拖动空白处或用方向键平移 · 适应=显示全部", kFontPath, 16.0f);
   if (hint != nullptr) {
