@@ -131,7 +131,7 @@ bool LevelMapScene::Init() {
           }
           if (current->EnterLevel(id) != nullptr) {
             GoTo(SceneId::kGame);
-          } else if (current->EnterRest(id)) {
+          } else if (current->EnterShop(id)) {
             GoTo(SceneId::kShop);
           } else if (current->PassLevel(id)) {
             GoTo(SceneId::kLevelMap);  // Show the updated map.

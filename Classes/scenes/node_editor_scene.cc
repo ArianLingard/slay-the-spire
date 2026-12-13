@@ -118,8 +118,8 @@ void NodeEditorScene::Rebuild() {
     BuildBattlePanel(current);
   } else if (current->type == sandbox::LevelType::kChest) {
     BuildChestPanel(current);
-  } else if (current->type == sandbox::LevelType::kRest) {
-    ui::AddLabel(content_, "休息点：无需进一步设置", ui::kBodyFontSize,
+  } else if (current->type == sandbox::LevelType::kShop) {
+    ui::AddLabel(content_, "商店：无需进一步设置", ui::kBodyFontSize,
                  ui::MutedTextColor(), cocos2d::Vec2(640.0f, 380.0f));
   } else {
     BuildEventPanel(current);
@@ -239,13 +239,34 @@ void NodeEditorScene::ShowEnemyPicker(int replace_index) {
   ui::AddLabel(overlay, replace_index < 0 ? "新增敌人：从图册里选一个"
                                           : "修改敌人：从图册里选一个",
                36.0f, ui::TitleColor(), cocos2d::Vec2(640.0f, 600.0f));
-  const auto& entries = sandbox::EnemyCatalog::Default().entries();
+  // Only the enemies this kind of level accepts are listed. When replacing
+  // an enemy, the replaced one does not count against the rules.
+  const sandbox::NodeDef* held = node();
+  std::vector<std::string> others;
+  sandbox::LevelType level_type = sandbox::LevelType::kNormalBattle;
+  if (held != nullptr) {
+    level_type = held->type;
+    for (std::size_t i = 0; i < held->enemy_ids.size(); ++i) {
+      if (static_cast<int>(i) != replace_index) {
+        others.push_back(held->enemy_ids[i]);
+      }
+    }
+  }
+  std::vector<const sandbox::EnemyEntry*> entries;
+  for (const sandbox::EnemyEntry& entry :
+       sandbox::EnemyCatalog::Default().entries()) {
+    if (sandbox::EnemyPlacementProblem(level_type, others, entry).empty()) {
+      entries.push_back(&entry);
+    }
+  }
+  ui::AddLabel(overlay, sandbox::AllowedEnemyHint(level_type), 22.0f,
+               ui::MutedTextColor(), cocos2d::Vec2(640.0f, 560.0f));
   // Up to four entries per column, so the list never reaches the cancel
   // button as the catalog grows.
   const bool split = entries.size() > 4;
   const std::size_t rows = split ? 4 : entries.size();
   for (std::size_t i = 0; i < entries.size(); ++i) {
-    const std::string id = entries[i].id;
+    const std::string id = entries[i]->id;
     const std::size_t column = i / rows;
     const std::size_t row = i % rows;
     const float x = split ? (column == 0 ? 430.0f : 860.0f) : 640.0f;

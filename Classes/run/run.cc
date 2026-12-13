@@ -286,19 +286,19 @@ bool Run::TakeRewardCard(std::size_t index) {
   return true;
 }
 
-bool Run::EnterRest(int id) {
-  if (!CanEnter(id) || map_.Find(id)->type != sandbox::LevelType::kRest) {
+bool Run::EnterShop(int id) {
+  if (!CanEnter(id) || map_.Find(id)->type != sandbox::LevelType::kShop) {
     return false;
   }
   rewards_.clear();
-  resting_level_ = id;
+  shop_level_ = id;
   return true;
 }
 
 PurchaseResult Run::Buy(ShopItem item) {
   PurchaseResult result;
-  if (resting_level_ < 0) {
-    result.message = "只有在休息点才能购买";
+  if (shop_level_ < 0) {
+    result.message = "只有在商店才能购买";
     return result;
   }
   const int price = ShopPrice(item);
@@ -349,12 +349,12 @@ PurchaseResult Run::Buy(ShopItem item) {
   return result;
 }
 
-bool Run::LeaveRest() {
-  if (resting_level_ < 0) {
+bool Run::LeaveShop() {
+  if (shop_level_ < 0) {
     return false;
   }
-  const int id = resting_level_;
-  resting_level_ = -1;
+  const int id = shop_level_;
+  shop_level_ = -1;
   return PassLevel(id);
 }
 

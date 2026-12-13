@@ -37,7 +37,7 @@ constexpr float kRowStep = 78.0f;
 
 ShopScene* ShopScene::Create() {
   const std::shared_ptr<run::Run> run = CurrentRun();
-  if (run == nullptr || run->resting_level() < 0) {
+  if (run == nullptr || run->shop_level() < 0) {
     return nullptr;
   }
   auto* scene = new (std::nothrow) ShopScene();
@@ -54,7 +54,7 @@ bool ShopScene::Init() {
     return false;
   }
   ui::AddBackground(this);
-  ui::AddHeading(this, "休息点商店");
+  ui::AddHeading(this, "商店");
   Rebuild();
   return true;
 }
@@ -82,7 +82,7 @@ void ShopScene::Rebuild() {
   ui::AddLabel(content_,
                run->strength_potion_pending()
                    ? "力量药水已备好，将在下一场战斗生效"
-                   : "在休息点可以用金币购买补给",
+                   : "在商店可以用金币购买补给",
                ui::kSmallFontSize, ui::MutedTextColor(),
                cocos2d::Vec2(center_x, 555.0f));
 
@@ -117,12 +117,12 @@ void ShopScene::Rebuild() {
                  message_ok_ ? ui::TitleColor() : ui::WarningColor(),
                  cocos2d::Vec2(center_x, 160.0f));
   }
-  ui::AddSizedButton(content_, "离开休息点", cocos2d::Size(260.0f, 56.0f),
+  ui::AddSizedButton(content_, "离开商店", cocos2d::Size(260.0f, 56.0f),
                      cocos2d::Vec2(center_x, 70.0f),
                      []() {
                        const std::shared_ptr<run::Run> current = CurrentRun();
                        if (current != nullptr) {
-                         current->LeaveRest();
+                         current->LeaveShop();
                        }
                        GoTo(SceneId::kLevelMap);
                      },

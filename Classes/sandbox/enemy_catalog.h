@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "combat/enemy.h"
+#include "sandbox/map_def.h"
 
 namespace sts::sandbox {
 
@@ -35,6 +36,17 @@ class EnemyCatalog {
 
   std::vector<EnemyEntry> entries_;
 };
+
+// Why `entry` cannot be added to a level of `type` that already holds the
+// enemies `current_ids`; empty when it can. A normal battle takes minions and
+// normal enemies, an elite battle also elites, and a boss battle also bosses,
+// at most one.
+std::string EnemyPlacementProblem(LevelType type,
+                                  const std::vector<std::string>& current_ids,
+                                  const EnemyEntry& entry);
+
+// One line naming the enemy tags a level of `type` accepts.
+std::string AllowedEnemyHint(LevelType type);
 
 // A one-line description of how the enemy acts, e.g. "每回合攻击，造成 6 点
 // 伤害".
