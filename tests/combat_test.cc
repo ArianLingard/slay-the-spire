@@ -2116,6 +2116,7 @@ void TestCatalogCarriesNewStatuses() {
   const auto* regroup = catalog.Find("regroup");
   CHECK(regroup != nullptr);
   CHECK(regroup->purify);
+  CHECK(regroup->cost == 1);
 
   const auto* adrenaline = catalog.Find("adrenaline");
   CHECK(adrenaline != nullptr);
@@ -2127,6 +2128,7 @@ void TestCatalogCarriesNewStatuses() {
   CHECK(net->kind == CardKind::kAttack);
   CHECK(net->cost == 2 && net->damage == 6 && net->stun == 1);
   CHECK(net->ignores_flying_dodge);
+  CHECK(net->description.find("飞行怪无法躲闪") != std::string::npos);
 
   const auto* feast = catalog.Find("blood_feast");
   CHECK(feast != nullptr);
@@ -2717,22 +2719,14 @@ void TestIronWallSkipsTheNextHeroTurn() {
 }
 
 void TestRegroupClearsNegativeStatuses() {
-  CardSpec regroup;
-  regroup.kind = CardKind::kSkill;
-  regroup.name = "重整旗鼓";
-  regroup.cost = 3;
-  regroup.purify = true;
-  Cards cards;
-  for (int i = 0; i < 5; ++i) {
-    cards.push_back(MakeCard(regroup));
-  }
-  Fixture f(std::move(cards), Slimes(1, 20, 0));
+  Fixture f(CopiesFromCatalog("regroup"), Slimes(1, 20, 0));
   f.battle.Start();
   f.hero.AddPoison(2);
   f.hero.AddBurn(2);
   f.hero.AddWeak(2);
   f.hero.AddFreeze(1);
   CHECK(f.battle.TryPlayCard(0, Target::OnHero()) == PlayResult::kOk);
+  CHECK(f.hero.energy() == 2);
   CHECK(f.hero.poison() == 0);
   CHECK(f.hero.burn() == 0);
   CHECK(f.hero.weak() == 0);

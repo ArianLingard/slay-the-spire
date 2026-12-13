@@ -9,6 +9,7 @@
 
 #include "cocos2d.h"
 #include "combat/card.h"
+#include "ui/scroll_area.h"
 #include "ui/ui_theme.h"
 
 namespace sts::ui {
@@ -60,6 +61,11 @@ bool CardView::Init(const std::string& name, int cost,
       body = EquipmentCardColor();
       break;
   }
+  const bool yellow = affordable && kind == combat::CardKind::kSkill &&
+                      (name == "疾走" || name == "狂袭");
+  if (yellow) {
+    body = cocos2d::Color4B(244, 202, 76, 255);
+  }
   if (!affordable) {
     body = ButtonDisabledColor();
   }
@@ -82,14 +88,17 @@ bool CardView::Init(const std::string& name, int cost,
                 cocos2d::Color4F(cocos2d::Color4B(30, 30, 40, 255)));
   addChild(draw);
 
-  const cocos2d::Color4B text_color = affordable ? TextColor()
-                                                 : MutedTextColor();
+  const auto text_color = yellow ? cocos2d::Color4B(42, 32, 12, 255)
+                                 : (affordable ? TextColor() : MutedTextColor());
   auto* cost_label = cocos2d::Label::createWithTTF(
       std::to_string(cost), kFontPath, kBodyFontSize);
   auto* name_label = cocos2d::Label::createWithTTF(name, kFontPath,
                                                    kButtonFontSize - 6.0f);
+  // Leave room for seven Chinese characters on an explicit detail line.
+  const float description_size = description.find('\n') == std::string::npos
+                                     ? kSmallFontSize - 3.0f : 14.0f;
   auto* description_label = cocos2d::Label::createWithTTF(
-      description, kFontPath, kSmallFontSize - 3.0f,
+      description, kFontPath, description_size,
       cocos2d::Size(size.width - 12.0f, 84.0f), cocos2d::TextHAlignment::CENTER,
       cocos2d::TextVAlignment::TOP);
   if (cost_label == nullptr || name_label == nullptr ||
@@ -121,6 +130,7 @@ bool CardView::Init(const std::string& name, int cost,
 }
 
 bool CardView::ContainsWorldPoint(const cocos2d::Vec2& world_point) const {
+  if (ScrollArea::IsClippedOut(this, world_point)) return false;
   const cocos2d::Vec2 local = convertToNodeSpace(world_point);
   const cocos2d::Size size = getContentSize();
   const cocos2d::Rect bounds(0.0f, 0.0f, size.width, size.height);
