@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.6)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
 set(APP_NAME SpireEchoes)
 project(${APP_NAME})
@@ -62,10 +63,18 @@ set(GAME_SOURCE
     Classes/scenes/game_scene.cc
     Classes/scenes/level_map_scene.cc
     Classes/scenes/settings_scene.cc
-    Classes/scenes/shop_scene.cc
-    Classes/scenes/multiplayer_scene.cc
-    proj.linux/main.cc
-    compat/finite_math_compat.c)
+       Classes/scenes/shop_scene.cc
+    Classes/scenes/multiplayer_scene.cc)
+
+if(WIN32)
+  list(APPEND GAME_SOURCE proj.win32/main.cc)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  list(APPEND GAME_SOURCE
+      proj.linux/main.cc
+      compat/finite_math_compat.c)
+else()
+  message(FATAL_ERROR "This project currently supports Windows and Linux.")
+endif()
 
 add_executable(${APP_NAME} ${GAME_SOURCE})
 
@@ -78,8 +87,12 @@ set_target_properties(${APP_NAME} PROPERTIES
                       CXX_STANDARD 17
                       CXX_STANDARD_REQUIRED ON
                       CXX_EXTENSIONS OFF)
-
+if(MSVC)
+  target_compile_options(${APP_NAME} PRIVATE /utf-8)
+endif()
 setup_cocos_app_config(${APP_NAME})
-
+if(WIN32)
+  cocos_copy_target_dll(${APP_NAME})
+endif()
 set(APP_RES_DIR "$<TARGET_FILE_DIR:${APP_NAME}>/Resources")
 cocos_copy_target_res(${APP_NAME} COPY_TO ${APP_RES_DIR} FOLDERS ${GAME_RES_FOLDER})
