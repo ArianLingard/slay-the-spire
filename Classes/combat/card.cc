@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "combat/deck.h"
+#include "combat/enemy.h"
 
 namespace sts::combat {
 
@@ -57,6 +58,20 @@ std::string ConditionText(CardCondition condition) {
   return "";
 }
 
+// Rolls the dodge of a flying enemy against an attack and logs a success.
+// Anything that is not an enemy never dodges this way.
+bool DodgedByFlyer(const Hero& hero, Combatant* target,
+                   bool ignores_flying_dodge, const std::string& card_name,
+                   BattleLog& log) {
+  Enemy* enemy = dynamic_cast<Enemy*>(target);
+  if (enemy == nullptr || !enemy->TryDodgeAttack(ignores_flying_dodge)) {
+    return false;
+  }
+  log.Add(hero.name() + " 使用「" + card_name + "」，" + enemy->name() +
+          " 闪避了攻击！");
+  return true;
+}
+
 std::string JoinedNames(const std::vector<std::string>& names) {
   std::string joined;
   for (const std::string& name : names) {
@@ -95,6 +110,9 @@ void AttackCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
     return;
   }
   Combatant& target = *targets.front();
+  if (DodgedByFlyer(hero, &target, false, name(), log)) {
+    return;
+  }
   const DamageResult result = target.TakeAttackDamage(damage_, hero);
   std::string line = hero.name() + " 使用「" + name() + "」，对 " +
                      target.name() + " 造成 " +
@@ -189,6 +207,8 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
     log.Add(line);
   }
 
+  // Targets that dodged the attack take no damage and no status from it.
+  std::vector<const Combatant*> dodgers;
   if (spec_.damage > 0 || bonus_damage > 0) {
     for (Combatant* target : targets) {
       // Thorns can kill the hero in the middle of a multi-target card.
@@ -196,6 +216,11 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
         break;
       }
       if (target == nullptr || !target->IsAlive()) {
+        continue;
+      }
+      if (DodgedByFlyer(hero, target, spec_.ignores_flying_dodge, name(),
+                        log)) {
+        dodgers.push_back(target);
         continue;
       }
       int total = 0;
@@ -306,7 +331,8 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
     log.Add(hero.name() + " 能量回满至 " + std::to_string(hero.energy()));
   }
   for (Combatant* target : targets) {
-    if (target == nullptr || !target->IsAlive()) {
+    if (target == nullptr || !target->IsAlive() ||
+        std::find(dodgers.begin(), dodgers.end(), target) != dodgers.end()) {
       continue;
     }
     if (spec_.vulnerable > 0) {
@@ -487,7 +513,7 @@ std::unique_ptr<Card> MakeCard(const CardSpec& spec) {
       spec.fortify != 0 || spec.focus != 0 || spec.flow || spec.heal != 0 ||
       spec.self_damage != 0 || spec.thorn_armor != 0 || spec.purify ||
       spec.refill_energy || spec.refresh_hand || spec.redraw_choice ||
-      spec.exhaust || spec.fire;
+      spec.exhaust || spec.fire || spec.ignores_flying_dodge;
   const bool plain_attack =
       spec.kind == CardKind::kAttack && std::max(1, spec.hits) == 1 &&
       spec.scope == TargetScope::kSingle && spec.block == 0 &&

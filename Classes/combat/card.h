@@ -108,6 +108,8 @@ struct CardSpec {
   bool redraw_choice = false;
   bool exhaust = false;
   bool fire = false;
+  // The attack cannot be dodged by flying enemies.
+  bool ignores_flying_dodge = false;
 };
 
 // Abstract card. A deck stores cards through this interface and calls Play()

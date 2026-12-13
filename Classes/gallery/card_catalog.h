@@ -57,6 +57,7 @@ struct CardEntry {
   bool redraw_choice = false;
   bool exhaust = false;
   bool fire = false;
+  bool ignores_flying_dodge = false;
 };
 
 // Converts a catalog entry to the plain data the combat layer needs.

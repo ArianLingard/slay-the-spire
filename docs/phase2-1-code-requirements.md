@@ -4,7 +4,7 @@
 > - 2.1 最小轮次模板：一个英雄 + 一个敌人 + 两种卡牌 + 一个回合循环。
 > - 2.2 完整多关卡战斗流程：在 2.1 之上扩展为多敌人、多关卡，英雄生命与卡组跨关卡保留。
 > - 2.3 沙盒系统：地图沙盒（地图是以「起点」为唯一源点、只连相邻层的分层有向无环图，每个关卡可设置模板与敌人）、敌人图册，以及进入游戏后「先选英雄、再选地图」。
-> - 2.4–2.7 卡牌与英雄：19 张图鉴卡牌与 4 套预设卡组、自定义卡组；状态系统（易伤、虚弱、中毒、灼烧、冰冻、眩晕、固守、专注、心流、荆棘等）；四名预设英雄与自定义英雄；敌人图册扩充到 7 种并新增敌人卡组；沙盒地图编辑器改为拖放建点、拖线连接、同层换位。
+> - 2.4–2.7 卡牌与英雄：19 张图鉴卡牌与 4 套预设卡组、自定义卡组；状态系统（易伤、虚弱、中毒、灼烧、冰冻、眩晕、固守、专注、心流、荆棘等）；四名预设英雄与自定义英雄；敌人图册扩充到 7 种；沙盒地图编辑器改为拖放建点、拖线连接、同层换位。
 > - 2.8 闯关精进：选中卡牌在卡组页显示注释，恢复牌（绿）与装备牌（灰）两种新颜色；敌人分杂鱼怪、普通怪、精英怪、Boss怪四种标签并调整数值；战斗胜利后按标签发金币、给 3 张新卡可选，商店（原休息点）可用金币买补给。
 > 不涉及遗物、联机。文中凡标注「（2.2）」「（2.3）」「（2.7）」等的是该阶段新增或改动的部分。
 > 代码标准与命名遵循 `AGENTS.md` 指向的 Google C++ Style Guide（C++17）。所有新代码放在 `sts` 命名空间下，文件后缀 `.cc`/`.h`。
@@ -21,7 +21,7 @@
 |  ui/hp_bar、card_view、target_zone   血条、卡牌图、目标区                       |
 |  scenes/level_map_scene  关卡地图：显示流程、选择进入的关卡                     |
 |  scenes/sandbox_scene、map_editor_scene、node_editor_scene  沙盒三级页面        |
-|  scenes/enemy_gallery_scene、enemy_deck_scene、map_select_scene  敌人图册等     |
+|  scenes/enemy_gallery_scene、map_select_scene  敌人图册、选地图                  |
 |  scenes/character_select_scene、custom_hero_scene  （2.7）选英雄、自定义英雄    |
 |  scenes/card_gallery_scene、deck_scene、custom_deck_scene  （2.7）卡牌与卡组    |
 |  ui/map_viewport、scroll_area、horizontal_scroll_area、text_input  通用控件     |
@@ -34,10 +34,10 @@
 |  run/hero_roster     英雄栏位：4 个预设英雄（战士、护卫、刺客、法师）            |
 |  gallery/card_catalog、deck_library  （2.7）图鉴卡牌、预设与自定义卡组          |
 |  sandbox/map_def、map_library  地图数据（分层有向无环图）与全部地图的文本存取    |
-|  sandbox/enemy_catalog、enemy_deck  敌人图册、敌人卡组（预设阵容）              |
+|  sandbox/enemy_catalog  敌人图册，以及每种关卡能放哪些敌人的规则                |
 |  combat/battle       战斗门面：借用英雄与卡组，持有敌人，驱动回合状态机          |
 |  combat/hero         英雄（能量；护盾与状态继承自 Combatant）                    |
-|  combat/enemy        敌人基类（意图、标签）与 Slime、Shellback、StoneGuard、Brute                |
+|  combat/enemy        敌人基类（意图、标签、闪避）与 Slime、Shellback、Orc、SpecialAttacker |
 |  combat/combatant    战斗单位抽象基类（生命、护盾、状态、伤害结算）              |
 |  combat/card         卡牌抽象基类与 AttackCard、DefendCard、EffectCard           |
 |  combat/deck         抽牌堆、手牌、弃牌堆、消耗堆与洗牌、抽牌算法                |
@@ -174,7 +174,8 @@ class Enemy : public Combatant {
 
  protected:
   Enemy(std::string name, int max_hp);
-  virtual Intent ChooseIntent(const Hero& hero) const = 0;
+  virtual Intent ChooseIntent(const Hero& hero) = 0;   // 非 const：可以掷骰子
+  bool Chance(int percent);                            // 种子固定的随机数
   virtual void ExecuteIntent(Hero& hero, BattleLog& log) = 0;
   void SetIntent(Intent intent);            // 允许子类临时改写意图
 };
@@ -194,14 +195,20 @@ class Enemy : public Combatant {
 
 | 类 | 行动 | 构造参数 |
 | --- | --- | --- |
-| `Slime` | 每回合攻击固定伤害；`poison_on_hit > 0` 时每次攻击都使英雄中毒 | `max_hp, attack_damage, name, poison_on_hit` |
+| `Slime` | 每回合攻击固定伤害（小史莱姆、史莱姆、洞穴蝙蝠、史莱姆之王共用） | `max_hp, attack_damage, name` |
 | `Shellback` | 防御、攻击交替，从防御开始；护盾保留到它下一次行动前 | `max_hp, block, attack_damage, name` |
-| `StoneGuard` | 防御、防御、攻击三回合一循环 | `max_hp, block, attack_damage, name` |
-| `Brute`（2.7） | 普通攻击与重击交替，从普通攻击开始；`heavy_stun > 0` 时重击命中后使英雄眩晕 | `max_hp, attack_damage, heavy_damage, name, heavy_stun` |
+| `Orc` | 攻击、防御、重击三回合一循环；重击在意图里标「重击」，命中后使英雄眩晕 | `max_hp, attack_damage, block, heavy_damage, heavy_stun, name` |
+| `SpecialAttacker` | 每回合普通攻击，或用一次特殊攻击（毒攻、火攻）；特殊攻击用过后冷却 2 回合，之后每回合 50% 概率再次出现 | `max_hp, attack_damage, Special{name, damage, poison, fire}, name` |
 
-带毒的攻击只有真正打掉英雄的生命（`DamageResult::hp_lost > 0`）才使英雄中毒，被护盾完全挡住就不中毒。英雄被眩晕后，`Battle` 在敌人阶段结束时对英雄调用 `TickStunEndOfOpponentTurn`，与敌人被眩晕的计时一致。
+`SpecialAttacker::ChooseIntent` 的算法：冷却计数大于 0 就减 1 并选普通攻击；否则 `Chance(50)` 成立选特殊攻击。执行特殊攻击后冷却设为 2，所以之后连续两次规划都只能是普通攻击。毒攻只有真正打掉英雄的生命（`DamageResult::hp_lost > 0`）才使英雄中毒，被护盾完全挡住或被闪避都不中毒；火攻用 `fire = true` 打出，会烧掉藤甲。`Intent::special` 保存特殊攻击的名字（空字符串表示普通行动），界面据此显示「意图：毒攻 5」而不是「意图：攻击 5」。
 
-**敌人标签**：`EnemyTag { kMinion, kNormal, kElite, kBoss }`（杂鱼怪、普通怪、精英怪、Boss怪），`TagName` 给中文名，`GoldForTag` 给金币权重 1 / 2 / 5 / 20。`Enemy::tag()` 由 `MakeEnemy` 按 `EnemySpec::tag` 设置。
+英雄被眩晕后，`Battle` 在敌人阶段结束时对英雄调用 `TickStunEndOfOpponentTurn`，与敌人被眩晕的计时一致。
+
+**敌人标签**：主标签 `EnemyTag { kMinion, kNormal, kElite, kBoss }`（杂鱼怪、普通怪、精英怪、Boss怪），`TagName` 给中文名，`GoldForTag` 给金币权重 1 / 2 / 5 / 20。另有两个附加标签：飞行怪（`flying`）和特攻怪（`special_attacker`），`TagLine(spec)` 把它们连成「【Boss怪】【飞行怪】【特攻怪】」。`MakeEnemy` 把这些设到 `Enemy` 上。
+
+**飞行怪的闪避**：`Enemy::TryDodgeAttack(ignores_flying_dodge)` 在 `flying` 的敌人被攻击牌打中时掷 50%；眩晕、冰冻、中毒中不能闪避，`ignores_flying_dodge` 的牌（猎网）也无法被闪避。闪避成功时 `DodgedByFlyer`（`card.cc`）写日志「X 闪避了攻击！」，这张牌对该目标的伤害和状态都不生效；`Battle::TryPlayCard` 比较出牌前后每个敌人的 `dodges()`，把「X 闪避了「卡名」！」放进反馈行。
+
+**死亡分裂**：`EnemySpec::on_death` 列出敌人被击败后补位的新敌人（史莱姆之王分成两个史莱姆，它们的 `on_death` 为空，不再分裂）。`Battle::SpawnReplacements` 造出它们、写日志、规划意图；`RemoveDeadEnemies` 把它们放在死者原来的位置，`RunEnemyPhase` 里被毒死的敌人也一样，但新敌人在当前敌人阶段不行动。有分裂体时战斗不会胜利。
 
 敌人用统一的函数 `AttackHero` 攻击英雄：走 `TakeAttackDamage`，日志里写出伤害、护盾吸收、扣血、反伤和反击虚弱。
 
@@ -209,23 +216,27 @@ class Enemy : public Combatant {
 
 ```cpp
 // 行动模板：多种敌人可以共用一种行为。
-enum class EnemyKind { kSlime, kShellback, kBat, kSporeling, kStoneGuard, kSlimeKing };
+enum class EnemyKind { kSlime, kShellback, kBat, kSporeling, kOrc, kSlimeKing, kDragon };
 
 struct EnemySpec {                // 纯数据
   EnemyKind kind = EnemyKind::kSlime;
   std::string name;
   int max_hp = 10;
   int value = 5;                  // 普通攻击伤害
-  int block = 0;                  // 仅 kShellback、kStoneGuard
-  int heavy_damage = 0;           // 仅 kSlimeKing
+  int block = 0;                  // 仅 kShellback、kOrc
+  int special_damage = 0;         // kOrc 的重击、kSporeling / kDragon 的特殊攻击
   EnemyTag tag = EnemyTag::kNormal;
-  int poison_on_hit = 0;          // 攻击使英雄中毒的回合数（kSlime 系）
-  int heavy_stun = 0;             // 重击使英雄眩晕的回合数（kSlimeKing）
+  bool flying = false;            // 飞行怪：50% 闪避
+  bool special_attacker = false;  // 特攻怪
+  int special_poison = 0;         // 特殊攻击使英雄中毒的回合数
+  int special_stun = 0;           // 重击使英雄眩晕的回合数
+  bool special_fire = false;
+  std::vector<EnemySpec> on_death;   // 被击败后补位的敌人
 };
 
-std::unique_ptr<Enemy> MakeEnemy(const EnemySpec& spec);
-// kSlime / kBat / kSporeling -> Slime；kShellback -> Shellback；
-// kStoneGuard -> StoneGuard；kSlimeKing -> Brute
+std::unique_ptr<Enemy> MakeEnemy(const EnemySpec& spec, std::uint32_t seed = 12345u);
+// kSlime / kBat / kSlimeKing -> Slime；kShellback -> Shellback；kOrc -> Orc；
+// kSporeling / kDragon -> SpecialAttacker。seed 是该敌人骰子的种子，Run 给每个敌人一个。
 ```
 
 ### 2.4 `Card`——卡牌抽象基类（`combat/card.h/.cc`）
@@ -475,7 +486,7 @@ class MapDef {
 
 **关卡模板的实现程度**：6 种模板都能在沙盒里选择和设置；战斗类（普通、精英、Boss）在游戏里按战斗处理；商店有补给可买（见 2.11 的 `EnterShop` / `Buy`）；宝箱、特殊事件目前只是占位，游戏里到达后点击直接通过（见 2.11 的 `PassLevel`）。
 
-### 2.9 `EnemyCatalog` 与 `EnemyDeckCatalog`——敌人图册与敌人卡组（`sandbox/enemy_catalog.h/.cc`、`enemy_deck.h/.cc`，2.3；2.7 扩充）
+### 2.9 `EnemyCatalog`——敌人图册（`sandbox/enemy_catalog.h/.cc`，2.3；2.7、2.8 扩充）
 
 ```cpp
 struct EnemyEntry { std::string id; combat::EnemySpec spec; };
@@ -487,23 +498,29 @@ class EnemyCatalog {
   const EnemyEntry* Find(const std::string& id) const;
 };
 std::string DescribeAction(const combat::EnemySpec& spec);   // 行动模式文字
+// 某种关卡能不能再放这个敌人；空字符串表示可以，否则是原因。
+std::string EnemyPlacementProblem(LevelType type, const std::vector<std::string>& current_ids, const EnemyEntry& entry);
+std::string AllowedEnemyHint(LevelType type);                // 节点设置页的提示文字
 ```
 
-关卡只保存敌人的 `id`，战斗开始时再由 `MakeEnemy(spec)` 造出对象。图册里现有 7 种敌人，前三种是内置地图用的小号敌人，后四种按第一幕的数值预算设计：
+关卡只保存敌人的 `id`，战斗开始时再由 `MakeEnemy(spec)` 造出对象。图册里现有 8 种敌人（敌人卡组这套预设阵容已删除，只保留图册）。`id` 一旦发布就不改，所以半兽人仍用 `stone_guard`，旧地图文件照常可用：
 
 | id | 名称 | 标签 | 行动模板 | 生命 | 普通攻击 | 其他 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `slime` | 史莱姆 | 普通怪 | `kSlime` | 15 | 6 | |
 | `small_slime` | 小史莱姆 | 杂鱼怪 | `kSlime` | 8 | 4 | |
 | `shellback` | 甲壳虫 | 普通怪 | `kShellback` | 18 | 4 | 防御 6 |
-| `bat` | 洞穴蝙蝠 | 普通怪 | `kBat`（同 `Slime`） | 15 | 7 | |
-| `sporeling` | 孢子花 | 普通怪 | `kSporeling`（同 `Slime`） | 12 | 5 | 攻击使英雄中毒 |
-| `stone_guard` | 石甲卫 | 精英怪 | `kStoneGuard` | 78 | 10 | 防御 5、防御 5、攻击 10，无重击 |
-| `slime_king` | 史莱姆之王 | Boss怪 | `kSlimeKing`（`Brute`） | 140 | 12 | 重击 16，并使英雄眩晕 |
+| `bat` | 洞穴蝙蝠 | 普通怪、飞行怪 | `kBat`（同 `Slime`） | 15 | 7 | 50% 闪避 |
+| `sporeling` | 孢子花 | 普通怪、特攻怪 | `kSporeling` | 12 | 5 | 毒攻 5，打掉生命时使英雄中毒 |
+| `stone_guard` | 半兽人 | 精英怪 | `kOrc` | 40 | 8 | 攻击 8、防御 5、重击 12 并眩晕 |
+| `slime_king` | 史莱姆之王 | 精英怪 | `kSlimeKing`（同 `Slime`） | 50 | 8 | 被击败后分裂成 2 个史莱姆 |
+| `fire_dragon` | 火龙 | Boss怪、飞行怪、特攻怪 | `kDragon` | 70 | 15 | 火攻 15，烧掉藤甲；50% 闪避 |
+
+火龙没有在需求里写主标签，按「Boss 关需要 Boss怪」定为 Boss怪。
 
 `DescribeAction` 按 `EnemyKind` 生成行动文字，新增敌人种类时只在这里加一个分支，图册页面不用改。
 
-**敌人卡组**（2.7）：`EnemyDeckCatalog::Default()` 给出 7 套预设阵容（双小史莱姆、甲壳双卫、史莱姆群、满编小队、独行史莱姆、石卫哨卡、史莱姆王庭），每套是图册 id 的列表，最多 4 个，与关卡编辑器的敌人上限一致。`DescribeEnemyDeck` 把阵容写成一行，重复的合并为「小史莱姆×2」。节点设置页的「套用敌人卡组」用它一次性替换当前关卡的全部敌人。
+**每种关卡能放的敌人**（2.8）：普通战斗只能放杂鱼怪和普通怪；精英战斗再加精英怪；Boss 战斗再加 Boss怪，并且最多一个。`EnemyPlacementProblem(type, current_ids, entry)` 给出规则，节点设置页的敌人列表只列出通过规则的敌人；换掉某个敌人时，被换的那个不算在 `current_ids` 里。已经存在的旧地图不会被这条规则拒绝。
 
 ### 2.10 `MapLibrary`——沙盒里的全部地图（`sandbox/map_library.h/.cc`，2.3）
 
@@ -818,7 +835,7 @@ class DeckLibrary {                             // 玩家自建的卡组
 | 基类 | 派生类 | 虚函数 | 为什么这样设计 |
 | --- | --- | --- | --- |
 | `Combatant`（抽象） | `Hero`、`Enemy` 及其子类 | `OnTurnStart`（纯虚） | 生命、护盾、状态、伤害结算只实现一次，规则不可能在英雄和敌人之间漂移 |
-| `Enemy`（抽象） | `Slime`、`Shellback`、`StoneGuard`、`Brute` | `ChooseIntent`、`ExecuteIntent`（均纯虚） | `Battle` 通过 `Enemy&` 驱动一组敌人；`TakeTurn` 固定「中毒、灼烧、清护盾、跳过判断、执行、再生」的顺序，新增敌人只写子类 |
+| `Enemy`（抽象） | `Slime`、`Shellback`、`Orc`、`SpecialAttacker` | `ChooseIntent`、`ExecuteIntent`（均纯虚） | `Battle` 通过 `Enemy&` 驱动一组敌人；`TakeTurn` 固定「中毒、灼烧、清护盾、跳过判断、执行、再生」的顺序，新增敌人只写子类 |
 | `Card`（抽象） | `AttackCard`、`DefendCard`、`EffectCard` | `Play`、`Description`（纯虚）、`target`（构造时固定的数据） | 牌堆只保管 `unique_ptr<Card>`，出牌时不写 `if (kind == attack)` 分支；新效果只在 `EffectCard` 里加一段，不动 `Deck` 与 `Battle` |
 
 写作要求：
@@ -830,7 +847,7 @@ class DeckLibrary {                             // 玩家自建的卡组
 
 **要满足的 C++ 特性（答辩可写）**
 
-1. **类与继承、多态**：`Combatant → Hero/Enemy → Slime/Shellback/StoneGuard/Brute`、`Card → AttackCard/DefendCard/EffectCard`，严格按上表。
+1. **类与继承、多态**：`Combatant → Hero/Enemy → Slime/Shellback/Orc/SpecialAttacker`、`Card → AttackCard/DefendCard/EffectCard`，严格按上表。
 2. **STL 容器与智能指针**：`std::vector<std::unique_ptr<Card>>` 管理四个牌堆，所有权单一且随 `Deck` 析构自动释放；`std::vector<std::string>` 保存日志。
 3. **函数对象**：`Battle::SetOnChanged(std::function<void()>)` 用于状态变化通知，界面不必继承 `Battle`。
 4. **枚举类**：`BattlePhase`、`PlayResult`、`CardKind`、`IntentKind`、`TargetSide` 全部用 `enum class`，避免裸 `int` 状态码。
@@ -885,12 +902,12 @@ class DeckLibrary {                             // 玩家自建的卡组
 主菜单 ─开始单机游戏─> 选英雄 ─选预设英雄─────────> 选地图 ─选可玩的地图─> 关卡地图 ─> 战斗
   │                       └最右「自定义英雄」─> 自定义英雄 ─下一步─> 选地图
   ├────地图沙盒───────> 沙盒（地图列表）─点地图─> 地图页面 ─双击节点/查看─> 关卡节点设置页面
-  ├────敌人图册───────> 图册（敌人列表 + 详情）─敌人卡组─> 敌人卡组页
+  ├────敌人图册───────> 图册（敌人列表 + 详情）
   └────卡组图册───────> 卡牌图册 ─右侧卡组图标─> 卡组页 ─新建─> 自定义卡组编辑
 各页面左下或底部有返回按钮；地图页面返回沙盒，节点设置页面返回地图页面。
 ```
 
-- **敌人图册** `scenes/enemy_gallery_scene`：左侧列出图册里的敌人，被选中的用「【】」标出；右侧显示名称、标签（杂鱼怪、普通怪、精英怪、Boss怪）、满血的血条（直接复用 `HpBar`）、生命值上限和「行动模式」文字（`DescribeAction`）。右上角「敌人卡组」进入 `scenes/enemy_deck_scene`：左边是 7 套预设阵容，右边是选中阵容的成员，只读。
+- **敌人图册** `scenes/enemy_gallery_scene`：左侧列出图册里的敌人，被选中的用「【】」标出；右侧显示名称、标签行（`TagLine`，如「【Boss怪】【飞行怪】【特攻怪】」）、满血的血条（直接复用 `HpBar`）、生命值上限和「行动模式」文字（`DescribeAction`）。列表里每行 50 像素高，8 个敌人放得下。
 - **选英雄** `scenes/character_select_scene`：放在 `HorizontalScrollArea` 里，并排 4 个 260×400 的英雄卡片和最右侧虚线加号的「自定义英雄」模块。卡片显示栏位、名称、生命、能量、定位、预设卡组名称与构成（如「打击×4 防御×4 …」）、张数；点击记下英雄（`SetSelectedHero`）并进入选地图。
 - **自定义英雄** `scenes/custom_hero_scene`：名称和定位用 `TextInput`，生命（20–200，步长 10）和能量（1–5）用「－」「＋」调整，下方 `ScrollArea` 列出所有预设与自定义卡组供选一套。自定义卡组行有「删除」，要点两次确认，预设卡组不能删。名称为空或没选卡组时在页面上红字提示；确认后 `SetSelectedHero` 并进入选地图。自定义英雄只存在于本次会话，不写文件。
 - **商店** `scenes/shop_scene`（2.8）：顶部显示金币、生命和牌组张数，四行按钮对应恢复药水（4 金币，恢复 10% 生命上限）、力量药水（8，下一场战斗前 5 回合伤害 +1）、魔法药水（8，随机加入冰霜、火花或雷击，提示里写出是哪张）、藤甲（6）。点击调用 `Run::Buy`，成功与失败（金币不足、生命已满、已有力量药水）都在下方用一行字说明；「离开商店」调用 `LeaveShop` 回到地图。
@@ -908,7 +925,7 @@ class DeckLibrary {                             // 玩家自建的卡组
   - **查看节点**：双击节点进入节点设置页面；点「起点」只会提示它是固定入口。
   - **适应**：点「适应」显示全图，并用 `ReduceCrossings` 整理连线，交叉减少才保存。
   - 每次修改立即保存。名称输入框下方显示这张地图能不能玩（`PlayProblem()`），出错时红字提示。
-- **关卡节点设置页面** `scenes/node_editor_scene`：关卡名称（输入框，旁边显示所在层，建好后不能改层）；关卡类型（只读文字，拖入时已确定）；随模板变化的下半部分：战斗类显示敌人列表，每行有「修改」「删除」，下面有「新增敌人」（最多 4 个），修改和新增都弹出图册列表让玩家选，列表只包含这种关卡能放的敌人（普通战斗只有杂鱼怪和普通怪，精英战斗再加精英怪，Boss 战斗再加 Boss怪且最多一个，规则在 `EnemyPlacementProblem`），右上角「套用敌人卡组」弹出预设阵容列表，选中后整组替换当前敌人；宝箱类显示 3 个宝箱模板按钮；商店显示「无需进一步设置」；特殊事件显示一个多行输入框（最多 80 字）。每次修改立即保存。
+- **关卡节点设置页面** `scenes/node_editor_scene`：关卡名称（输入框，旁边显示所在层，建好后不能改层）；关卡类型（只读文字，拖入时已确定）；随模板变化的下半部分：战斗类显示敌人列表，每行有「修改」「删除」，下面有「新增敌人」（最多 4 个），修改和新增都弹出图册列表让玩家选，列表只包含这种关卡能放的敌人（普通战斗只有杂鱼怪和普通怪，精英战斗再加精英怪，Boss 战斗再加 Boss怪且最多一个，规则在 `EnemyPlacementProblem`），每行敌人和弹出的图册列表都带标签；宝箱类显示 3 个宝箱模板按钮；商店显示「无需进一步设置」；特殊事件显示一个多行输入框（最多 80 字）。每次修改立即保存。
 - **输入框** `ui/text_input`：基于引擎的 `TextFieldTTF`（使用游戏自己的字体，能显示中文）；点击框内开始输入，点击框外或按回车结束，结束时回调带出文字；限制最大字数、不接受换行。
 
 所有会重建界面的页面都继承 `RebuildableScene`：按钮点击只改数据并 `RequestRebuild()`，下一帧再重画，避免在按钮自己的触摸回调里销毁它。

@@ -165,6 +165,7 @@ combat::CardSpec ToCardSpec(const CardEntry& entry) {
   spec.redraw_choice = entry.redraw_choice;
   spec.exhaust = entry.exhaust;
   spec.fire = entry.fire;
+  spec.ignores_flying_dodge = entry.ignores_flying_dodge;
   return spec;
 }
 

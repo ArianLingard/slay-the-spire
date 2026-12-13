@@ -12,38 +12,78 @@ namespace sts::sandbox {
 EnemyCatalog::EnemyCatalog(std::vector<EnemyEntry> entries)
     : entries_(std::move(entries)) {}
 
+namespace {
+
+using combat::EnemyKind;
+using combat::EnemySpec;
+using combat::EnemyTag;
+
+EnemySpec Basic(EnemyKind kind, const std::string& name, int max_hp,
+                int attack, EnemyTag tag) {
+  EnemySpec spec;
+  spec.kind = kind;
+  spec.name = name;
+  spec.max_hp = max_hp;
+  spec.value = attack;
+  spec.tag = tag;
+  return spec;
+}
+
+std::vector<EnemyEntry> BuildEntries() {
+  // The ids never change, so saved maps keep working when a name does.
+  EnemySpec slime = Basic(EnemyKind::kSlime, "史莱姆", 15, 6,
+                          EnemyTag::kNormal);
+  EnemySpec small_slime = Basic(EnemyKind::kSlime, "小史莱姆", 8, 4,
+                                EnemyTag::kMinion);
+  EnemySpec shellback = Basic(EnemyKind::kShellback, "甲壳虫", 18, 4,
+                              EnemyTag::kNormal);
+  shellback.block = 6;
+  EnemySpec bat = Basic(EnemyKind::kBat, "洞穴蝙蝠", 15, 7,
+                        EnemyTag::kNormal);
+  bat.flying = true;
+  // 孢子花: 5 damage normally, or a 5 damage poisonous attack.
+  EnemySpec sporeling = Basic(EnemyKind::kSporeling, "孢子花", 12, 5,
+                              EnemyTag::kNormal);
+  sporeling.special_attacker = true;
+  sporeling.special_damage = 5;
+  sporeling.special_poison = 1;
+  // 半兽人 (id stone_guard): attack 8, guard 5, heavy attack 12 with stun.
+  EnemySpec orc = Basic(EnemyKind::kOrc, "半兽人", 40, 8, EnemyTag::kElite);
+  orc.block = 5;
+  orc.special_damage = 12;
+  orc.special_stun = 1;
+  // 史莱姆之王: attacks for 8 and splits into two slimes when defeated.
+  EnemySpec king = Basic(EnemyKind::kSlimeKing, "史莱姆之王", 50, 8,
+                         EnemyTag::kElite);
+  EnemySpec half_a = slime;
+  half_a.name = "史莱姆甲";
+  EnemySpec half_b = slime;
+  half_b.name = "史莱姆乙";
+  king.on_death = {half_a, half_b};
+  // 火龙: 15 damage normally, or a 15 damage fire attack.
+  EnemySpec dragon = Basic(EnemyKind::kDragon, "火龙", 70, 15,
+                           EnemyTag::kBoss);
+  dragon.flying = true;
+  dragon.special_attacker = true;
+  dragon.special_damage = 15;
+
+  return {
+      EnemyEntry{"slime", slime},
+      EnemyEntry{"small_slime", small_slime},
+      EnemyEntry{"shellback", shellback},
+      EnemyEntry{"bat", bat},
+      EnemyEntry{"sporeling", sporeling},
+      EnemyEntry{"stone_guard", orc},
+      EnemyEntry{"slime_king", king},
+      EnemyEntry{"fire_dragon", dragon},
+  };
+}
+
+}  // namespace
+
 const EnemyCatalog& EnemyCatalog::Default() {
-  using combat::EnemyKind;
-  using combat::EnemySpec;
-  using combat::EnemyTag;
-  // The first three are the small test-sized enemies of the built-in map.
-  // The rest follow the first-act budget table: single 24-36 HP / 6-9
-  // damage, pair 14-20 HP / 4-6 damage, elite 70-85 HP / 10-12 damage and
-  // boss 130-150 HP / 12-14 damage.
   // Allocated once and never freed, so no static destructor runs.
-  static const EnemyCatalog* catalog = new EnemyCatalog({
-      EnemyEntry{"slime",
-                 EnemySpec{EnemyKind::kSlime, "史莱姆", 15, 6, 0, 0,
-                           EnemyTag::kNormal}},
-      EnemyEntry{"small_slime",
-                 EnemySpec{EnemyKind::kSlime, "小史莱姆", 8, 4, 0, 0,
-                           EnemyTag::kMinion}},
-      EnemyEntry{"shellback",
-                 EnemySpec{EnemyKind::kShellback, "甲壳虫", 18, 4, 6, 0,
-                           EnemyTag::kNormal}},
-      EnemyEntry{"bat",
-                 EnemySpec{EnemyKind::kBat, "洞穴蝙蝠", 15, 7, 0, 0,
-                           EnemyTag::kNormal}},
-      EnemyEntry{"sporeling",
-                 EnemySpec{EnemyKind::kSporeling, "孢子花", 12, 5, 0, 0,
-                           EnemyTag::kNormal, 1}},
-      EnemyEntry{"stone_guard",
-                 EnemySpec{EnemyKind::kStoneGuard, "石甲卫", 78, 10, 5, 0,
-                           EnemyTag::kElite}},
-      EnemyEntry{"slime_king",
-                 EnemySpec{EnemyKind::kSlimeKing, "史莱姆之王", 140, 12, 0,
-                           16, EnemyTag::kBoss, 0, 1}},
-  });
+  static const EnemyCatalog* catalog = new EnemyCatalog(BuildEntries());
   return *catalog;
 }
 
@@ -108,32 +148,45 @@ std::string EnemyPlacementProblem(LevelType type,
 }
 
 std::string DescribeAction(const combat::EnemySpec& spec) {
+  const std::string attack = std::to_string(spec.value);
+  const std::string special = std::to_string(spec.special_damage);
+  std::string text;
   switch (spec.kind) {
     case combat::EnemyKind::kSlime:
     case combat::EnemyKind::kBat:
-    case combat::EnemyKind::kSporeling: {
-      std::string text =
-          "每回合攻击，造成 " + std::to_string(spec.value) + " 点伤害";
-      if (spec.poison_on_hit > 0) {
-        text += "，并使英雄中毒";
-      }
-      return text;
-    }
-    case combat::EnemyKind::kShellback:
-      return "两回合一循环：先防御，获得 " + std::to_string(spec.block) +
-             " 点护盾；再攻击，造成 " + std::to_string(spec.value) +
-             " 点伤害";
-    case combat::EnemyKind::kStoneGuard:
-      return "三回合一循环：防御，获得 " + std::to_string(spec.block) +
-             " 点护盾；再防御一次；然后攻击，造成 " +
-             std::to_string(spec.value) + " 点伤害";
+      text = "每回合攻击，造成 " + attack + " 点伤害";
+      break;
     case combat::EnemyKind::kSlimeKing:
-      return "两回合一循环：先攻击，造成 " + std::to_string(spec.value) +
-             " 点伤害；再重击，造成 " +
-             std::to_string(spec.heavy_damage) + " 点伤害" +
-             (spec.heavy_stun > 0 ? "，并使英雄眩晕" : "");
+      text = "每回合攻击，造成 " + attack +
+             " 点伤害；被击败后分裂成 " +
+             std::to_string(spec.on_death.size()) + " 个普通史莱姆";
+      break;
+    case combat::EnemyKind::kShellback:
+      text = "两回合一循环：先防御，获得 " + std::to_string(spec.block) +
+             " 点护盾；再攻击，造成 " + attack + " 点伤害";
+      break;
+    case combat::EnemyKind::kOrc:
+      text = "三回合一循环：攻击，造成 " + attack + " 点伤害；防御，获得 " +
+             std::to_string(spec.block) + " 点护盾；重击，造成 " + special +
+             " 点伤害" + (spec.special_stun > 0 ? "并使英雄眩晕" : "");
+      break;
+    case combat::EnemyKind::kSporeling:
+      text = "每回合攻击，造成 " + attack + " 点伤害；也可能毒攻，造成 " +
+             special + " 点伤害，打掉生命时使英雄中毒";
+      break;
+    case combat::EnemyKind::kDragon:
+      text = "每回合攻击，造成 " + attack + " 点伤害；也可能火攻，造成 " +
+             special + " 点伤害，会烧掉藤甲";
+      break;
   }
-  return "";
+  if (spec.special_attacker && spec.kind != combat::EnemyKind::kOrc) {
+    text += "。特殊攻击在意图里单独标出，用后冷却 2 回合，之后每回合 50% "
+            "概率再次出现";
+  }
+  if (spec.flying) {
+    text += "。飞行：50% 概率闪避攻击，眩晕、冰冻、中毒时不能闪避";
+  }
+  return text;
 }
 
 }  // namespace sts::sandbox

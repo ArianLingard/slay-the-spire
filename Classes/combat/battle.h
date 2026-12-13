@@ -5,6 +5,7 @@
 #define STS_COMBAT_BATTLE_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -123,6 +124,9 @@ class Battle {
   // Lets every living enemy act, then ticks stun and picks next intents.
   void RunEnemyPhase();
   void RemoveDeadEnemies();
+  // Builds the enemies that replace `dead` (a slime king splits in two),
+  // logs them and plans their first intent.
+  std::vector<std::unique_ptr<Enemy>> SpawnReplacements(const Enemy& dead);
   void Notify() const;
 
   Hero& hero_;
@@ -131,6 +135,7 @@ class Battle {
   BattleLog log_;
   BattlePhase phase_ = BattlePhase::kSetup;
   int turn_ = 0;
+  std::uint32_t spawn_seed_ = 1000;
   bool attack_locked_ = false;
   std::string attack_lock_reason_;
   int bonus_strength_ = 0;

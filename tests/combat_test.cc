@@ -28,7 +28,6 @@ using sts::combat::AttackCard;
 using sts::combat::Battle;
 using sts::combat::BattleLog;
 using sts::combat::BattlePhase;
-using sts::combat::Brute;
 using sts::combat::Card;
 using sts::combat::CardCondition;
 using sts::combat::CardKind;
@@ -42,9 +41,11 @@ using sts::combat::EnemySpec;
 using sts::combat::Hero;
 using sts::combat::IntentKind;
 using sts::combat::MakeCard;
+using sts::combat::Orc;
 using sts::combat::PlayResult;
 using sts::combat::Shellback;
 using sts::combat::Slime;
+using sts::combat::SpecialAttacker;
 using sts::combat::Target;
 using sts::combat::TargetScope;
 using sts::run::DeckRecipeForHero;
@@ -385,50 +386,173 @@ void TestShellbackAlternatesGuardAndAttack() {
   CHECK(shell.intent().kind == IntentKind::kDefend);
 }
 
-void TestStoneGuardGuardsTwiceThenAttacks() {
+void TestOrcCyclesAttackGuardAndHeavyAttack() {
   Enemies enemies;
-  enemies.push_back(std::make_unique<sts::combat::StoneGuard>(78, 5, 10));
+  enemies.push_back(std::make_unique<Orc>(40, 8, 5, 12, 1));
   Fixture f(Repeat(10, 1, 1), std::move(enemies));
   f.battle.Start();
-  const Enemy& guard = *f.battle.enemies()[0];
-  CHECK(guard.intent().kind == IntentKind::kDefend);
-  f.battle.EndPlayerTurn();
-  CHECK(guard.block() == 5);
-  CHECK(f.hero.hp() == 80);
-  f.battle.EndPlayerTurn();  // Second guard: block is cleared and regained.
-  CHECK(guard.block() == 5);
-  CHECK(guard.intent().kind == IntentKind::kAttack);
-  CHECK(guard.intent().value == 10);
-  f.battle.EndPlayerTurn();
-  CHECK(f.hero.hp() == 70);
-  CHECK(guard.intent().kind == IntentKind::kDefend);
+  const Enemy& orc = *f.battle.enemies()[0];
+  CHECK(orc.intent().kind == IntentKind::kAttack);
+  CHECK(orc.intent().value == 8);
+  f.battle.EndPlayerTurn();  // Attack.
+  CHECK(f.hero.hp() == 72);
+  CHECK(orc.intent().kind == IntentKind::kDefend);
+  f.battle.EndPlayerTurn();  // Guard.
+  CHECK(orc.block() == 5);
+  CHECK(f.hero.hp() == 72);
+  CHECK(orc.intent().kind == IntentKind::kAttack);
+  CHECK(orc.intent().value == 12);
+  CHECK(orc.intent().special == "重击");  // Shown in the intent.
+  CHECK(f.hero.stun() == 0);
+  f.battle.EndPlayerTurn();  // Heavy attack stuns the hero.
+  CHECK(f.hero.hp() == 60);
+  CHECK(f.hero.stun() == 1);
+  CHECK(orc.intent().special.empty());
+  f.battle.EndPlayerTurn();  // Back to the plain attack, stun adds 2.
+  CHECK(f.hero.hp() == 50);
+  CHECK(f.hero.stun() == 0);
 }
 
-void TestSporelingAttackPoisonsTheHero() {
-  Enemies enemies;
-  enemies.push_back(std::make_unique<Slime>(12, 5, "孢子花", 1));
-  Fixture f(Repeat(10, 1, 1), std::move(enemies));
-  f.battle.Start();
-  f.battle.EndPlayerTurn();
-  // The hit costs 5 hp and poisons; the poison ticks at the next turn start.
-  CHECK(f.hero.hp() == 73);
-  CHECK(f.hero.poison() == 0);
-  CHECK(f.battle.attack_locked());
-  CHECK(f.battle.phase() == sts::combat::BattlePhase::kPlayerTurn);
+// Seeds `enemy` until its planned intent is (not) a special attack. The
+// dice are seeded, so this finds a seed within a few tries.
+bool SeedForIntent(Enemy& enemy, const Hero& hero, bool want_special) {
+  for (std::uint32_t seed = 1; seed < 500; ++seed) {
+    enemy.SeedRandom(seed);
+    enemy.ChooseNextIntent(hero);
+    if (enemy.intent().special.empty() != want_special) {
+      return true;
+    }
+  }
+  return false;
 }
 
+void TestSporelingSpecialAttackPoisons() {
+  Hero hero("测试", 80, 3);
+  BattleLog log;
+  SpecialAttacker spore(12, 5, {"毒攻", 5, 1, false}, "孢子花");
+  CHECK(SeedForIntent(spore, hero, true));
+  CHECK(spore.intent().special == "毒攻");
+  CHECK(spore.intent().value == 5);
+  spore.TakeTurn(hero, log);
+  CHECK(hero.hp() == 75);
+  CHECK(hero.poison() == 1);
+}
 void TestBlockedPoisonHitDoesNotPoison() {
-  Enemies enemies;
-  enemies.push_back(std::make_unique<Slime>(12, 5, "孢子花", 1));
-  Fixture f(Repeat(10, 1, 1), std::move(enemies));
-  f.battle.Start();
-  f.hero.GainBlock(10);
-  f.battle.EndPlayerTurn();
-  CHECK(f.hero.hp() == 80);  // The block took the whole hit.
-  CHECK(f.hero.poison() == 0);
-  CHECK(!f.battle.attack_locked());
+  Hero hero("测试", 80, 3);
+  BattleLog log;
+  SpecialAttacker spore(12, 5, {"毒攻", 5, 1, false}, "孢子花");
+  CHECK(SeedForIntent(spore, hero, true));
+  hero.GainBlock(10);
+  spore.TakeTurn(hero, log);
+  CHECK(hero.hp() == 80);  // The block took the whole hit.
+  CHECK(hero.poison() == 0);
 }
 
+void TestSpecialAttackCoolsDownForTwoTurns() {
+  Hero hero("测试", 200, 3);
+  BattleLog log;
+  int specials = 0;
+  for (std::uint32_t seed = 1; seed < 40; ++seed) {
+    SpecialAttacker spore(12, 5, {"毒攻", 5, 1, false}, "孢子花");
+    spore.SeedRandom(seed);
+    spore.ChooseNextIntent(hero);
+    if (spore.intent().special.empty()) {
+      continue;
+    }
+    ++specials;
+    spore.TakeTurn(hero, log);
+    // The next two plans are normal attacks whatever the dice say.
+    spore.ChooseNextIntent(hero);
+    CHECK(spore.intent().special.empty());
+    spore.ChooseNextIntent(hero);
+    CHECK(spore.intent().special.empty());
+  }
+  CHECK(specials > 5);  // About half of the seeds open with a special.
+}
+
+void TestDragonFireAttackBurnsRattanArmor() {
+  Hero hero("测试", 80, 3);
+  BattleLog log;
+  const auto* entry = sts::sandbox::EnemyCatalog::Default().Find("fire_dragon");
+  CHECK(entry != nullptr);
+  auto dragon = sts::combat::MakeEnemy(entry->spec);
+  CHECK(SeedForIntent(*dragon, hero, true));
+  CHECK(dragon->intent().special == "火攻");
+  hero.AddThornArmor(2);
+  dragon->TakeTurn(hero, log);
+  CHECK(hero.hp() == 65);
+  CHECK(hero.thorn_armor() == 0);  // Fire burns the rattan armor away.
+}
+
+void TestFlyingEnemiesDodgeHalfTheAttacks() {
+  const auto& catalog = sts::sandbox::EnemyCatalog::Default();
+  auto bat = sts::combat::MakeEnemy(catalog.Find("bat")->spec, 7);
+  int dodged = 0;
+  for (int i = 0; i < 400; ++i) {
+    if (bat->TryDodgeAttack(false)) {
+      ++dodged;
+    }
+  }
+  CHECK(dodged > 120 && dodged < 280);
+  CHECK(bat->dodges() == dodged);
+  // An attack that ignores flying dodge always lands.
+  for (int i = 0; i < 100; ++i) {
+    CHECK(!bat->TryDodgeAttack(true));
+  }
+  // Stun, freeze and poison take the dodge away.
+  bat->AddStun(1);
+  for (int i = 0; i < 100; ++i) {
+    CHECK(!bat->TryDodgeAttack(false));
+  }
+  auto slime = sts::combat::MakeEnemy(catalog.Find("slime")->spec, 7);
+  for (int i = 0; i < 100; ++i) {
+    CHECK(!slime->TryDodgeAttack(false));  // Not a flyer.
+  }
+}
+
+void TestDodgedAttackDoesNothingAndIsReported() {
+  const auto& catalog = sts::sandbox::EnemyCatalog::Default();
+  bool saw_dodge = false;
+  bool saw_hit = false;
+  for (std::uint32_t seed = 1; seed < 60 && !(saw_dodge && saw_hit); ++seed) {
+    Enemies enemies;
+    enemies.push_back(sts::combat::MakeEnemy(catalog.Find("bat")->spec, seed));
+    Fixture f(Repeat(10, 1, 6), std::move(enemies));
+    f.battle.Start();
+    f.battle.TryPlayCard(0, Target::OnEnemy(0));
+    const int hp = f.battle.enemies()[0]->hp();
+    if (hp == 15) {
+      saw_dodge = true;
+      CHECK(f.battle.last_message().find("闪避") != std::string::npos);
+      CHECK(f.battle.enemies()[0]->dodges() == 1);
+    } else {
+      saw_hit = true;
+      CHECK(hp == 9);
+    }
+  }
+  CHECK(saw_dodge && saw_hit);
+}
+
+void TestSlimeKingSplitsIntoTwoSlimes() {
+  const auto& catalog = sts::sandbox::EnemyCatalog::Default();
+  Enemies enemies;
+  enemies.push_back(sts::combat::MakeEnemy(catalog.Find("slime_king")->spec));
+  Fixture f(Repeat(10, 1, 60), std::move(enemies));
+  f.battle.Start();
+  CHECK(f.battle.enemies()[0]->intent().value == 8);
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.phase() == BattlePhase::kPlayerTurn);  // Not won yet.
+  CHECK(f.battle.enemies().size() == 2);
+  CHECK(f.battle.enemies()[0]->name() == "史莱姆甲");
+  CHECK(f.battle.enemies()[1]->name() == "史莱姆乙");
+  CHECK(f.battle.enemies()[0]->hp() == 15);
+  CHECK(f.battle.enemies()[0]->on_death().empty());  // No further split.
+  CHECK(f.battle.enemies()[0]->intent().value == 6);
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.phase() == BattlePhase::kVictory);
+  CHECK(f.battle.summary().enemies_defeated == 3);
+}
 void TestPoisonedHeroCannotPlayAttackCards() {
   Cards cards;
   for (int i = 0; i < 3; ++i) {
@@ -459,22 +583,6 @@ void TestPoisonedHeroCannotPlayAttackCards() {
   CHECK(!f.battle.attack_locked());
 }
 
-void TestSlimeKingHeavyAttackStunsTheHero() {
-  Enemies enemies;
-  enemies.push_back(
-      std::make_unique<sts::combat::Brute>(140, 12, 16, "史莱姆之王", 1));
-  Fixture f(Repeat(10, 1, 1), std::move(enemies));
-  f.battle.Start();
-  f.battle.EndPlayerTurn();  // Normal attack, no stun.
-  CHECK(f.hero.hp() == 68);
-  CHECK(f.hero.stun() == 0);
-  f.battle.EndPlayerTurn();  // Heavy attack stuns after it lands.
-  CHECK(f.hero.hp() == 52);
-  CHECK(f.hero.stun() == 1);
-  f.battle.EndPlayerTurn();  // The stunned hero takes 2 extra damage.
-  CHECK(f.hero.hp() == 38);
-  CHECK(f.hero.stun() == 0);
-}
 
 void TestEnemyTagsAndGold() {
   CHECK(sts::combat::GoldForTag(sts::combat::EnemyTag::kMinion) == 1);
@@ -486,9 +594,18 @@ void TestEnemyTagsAndGold() {
         sts::combat::EnemyTag::kMinion);
   CHECK(catalog.Find("stone_guard")->spec.tag ==
         sts::combat::EnemyTag::kElite);
-  CHECK(catalog.Find("slime_king")->spec.tag == sts::combat::EnemyTag::kBoss);
-  CHECK(sts::combat::MakeEnemy(catalog.Find("slime_king")->spec)->tag() ==
+  CHECK(catalog.Find("slime_king")->spec.tag ==
+        sts::combat::EnemyTag::kElite);
+  CHECK(catalog.Find("fire_dragon")->spec.tag ==
         sts::combat::EnemyTag::kBoss);
+  CHECK(sts::combat::MakeEnemy(catalog.Find("fire_dragon")->spec)->tag() ==
+        sts::combat::EnemyTag::kBoss);
+  const std::string line =
+      sts::combat::TagLine(catalog.Find("fire_dragon")->spec);
+  CHECK(line.find("Boss怪") != std::string::npos);
+  CHECK(line.find("飞行怪") != std::string::npos);
+  CHECK(line.find("特攻怪") != std::string::npos);
+  CHECK(sts::combat::TagLine(catalog.Find("slime")->spec) == "【普通怪】");
   CHECK(sts::combat::TagName(sts::combat::EnemyTag::kBoss) == "Boss怪");
 }
 
@@ -503,19 +620,6 @@ void TestShellbackBlockAbsorbsHeroAttack() {
   CHECK(f.battle.enemies()[0]->hp() == 20);
 }
 
-void TestBruteAlternatesNormalAndHeavyAttack() {
-  Enemies enemies;
-  enemies.push_back(std::make_unique<Brute>(50, 12, 16, "史莱姆之王"));
-  Fixture f(RepeatDefend(5), std::move(enemies));
-  f.battle.Start();
-  CHECK(f.battle.enemies()[0]->intent().value == 12);
-  f.battle.EndPlayerTurn();  // Turn 1: normal attack.
-  CHECK(f.hero.hp() == 68);
-  CHECK(f.battle.enemies()[0]->intent().value == 16);
-  f.battle.EndPlayerTurn();  // Turn 2: heavy attack.
-  CHECK(f.hero.hp() == 52);
-  CHECK(f.battle.enemies()[0]->intent().value == 12);
-}
 
 // ---- Death, victory, defeat ------------------------------------------
 
@@ -953,7 +1057,7 @@ void TestOldTreeFormatGainsLayers() {
 
 void TestEnemyCatalog() {
   const auto& catalog = sts::sandbox::EnemyCatalog::Default();
-  CHECK(catalog.entries().size() == 7);
+  CHECK(catalog.entries().size() == 8);
   CHECK(catalog.Find("slime") != nullptr);
   CHECK(catalog.Find("small_slime")->spec.max_hp == 8);
   CHECK(catalog.Find("shellback")->spec.kind == EnemyKind::kShellback);
@@ -962,8 +1066,22 @@ void TestEnemyCatalog() {
   CHECK(catalog.Find("sporeling")->spec.name == "孢子花");
   CHECK(catalog.Find("bat")->spec.max_hp == 15);
   CHECK(catalog.Find("shellback")->spec.value == 4);
-  CHECK(catalog.Find("stone_guard")->spec.kind == EnemyKind::kStoneGuard);
-  CHECK(catalog.Find("slime_king")->spec.heavy_damage == 16);
+  const auto& orc = catalog.Find("stone_guard")->spec;
+  CHECK(orc.kind == EnemyKind::kOrc);
+  CHECK(orc.name == "半兽人");
+  CHECK(orc.max_hp == 40);
+  CHECK(orc.value == 8 && orc.block == 5 && orc.special_damage == 12);
+  CHECK(orc.special_stun == 1);
+  const auto& king = catalog.Find("slime_king")->spec;
+  CHECK(king.max_hp == 50 && king.value == 8);
+  CHECK(king.on_death.size() == 2);
+  const auto& dragon = catalog.Find("fire_dragon")->spec;
+  CHECK(dragon.name == "火龙" && dragon.max_hp == 70);
+  CHECK(dragon.value == 15 && dragon.special_damage == 15);
+  CHECK(dragon.flying && dragon.special_attacker);
+  CHECK(catalog.Find("bat")->spec.flying);
+  CHECK(catalog.Find("sporeling")->spec.special_attacker);
+  CHECK(!catalog.Find("slime")->spec.flying);
   CHECK(catalog.Find("dragon") == nullptr);
   for (const auto& entry : catalog.entries()) {
     CHECK(!sts::sandbox::DescribeAction(entry.spec).empty());
@@ -2627,23 +2745,28 @@ int main() {
        TestShellbackAlternatesGuardAndAttack},
       {"shellback block absorbs hero attack",
        TestShellbackBlockAbsorbsHeroAttack},
-      {"brute alternates normal and heavy attack",
-       TestBruteAlternatesNormalAndHeavyAttack},
       {"dead enemy is removed, battle goes on",
        TestDeadEnemyIsRemovedAndBattleContinues},
       {"victory when all enemies dead", TestVictoryWhenAllEnemiesDead},
       {"defeat stops remaining enemies", TestDefeatStopsRemainingEnemies},
       {"summary counts the battle", TestSummaryCountsTheBattle},
       {"same seed same shuffle", TestSameSeedSameShuffle},
-      {"stone guard guards twice then attacks",
-       TestStoneGuardGuardsTwiceThenAttacks},
-      {"sporeling poisons the hero", TestSporelingAttackPoisonsTheHero},
+      {"orc cycles attack, guard and heavy attack",
+       TestOrcCyclesAttackGuardAndHeavyAttack},
+      {"sporeling special attack poisons", TestSporelingSpecialAttackPoisons},
+      {"special attack cools down for two turns",
+       TestSpecialAttackCoolsDownForTwoTurns},
+      {"dragon fire attack burns rattan armor",
+       TestDragonFireAttackBurnsRattanArmor},
+      {"flying enemies dodge half the attacks",
+       TestFlyingEnemiesDodgeHalfTheAttacks},
+      {"dodged attack does nothing and is reported",
+       TestDodgedAttackDoesNothingAndIsReported},
+      {"slime king splits into two slimes", TestSlimeKingSplitsIntoTwoSlimes},
       {"blocked poison hit does not poison",
        TestBlockedPoisonHitDoesNotPoison},
       {"poisoned hero cannot play attack cards",
        TestPoisonedHeroCannotPlayAttackCards},
-      {"slime king heavy attack stuns the hero",
-       TestSlimeKingHeavyAttackStunsTheHero},
       {"enemy tags and gold", TestEnemyTagsAndGold},
       {"victory pays gold by enemy tag", TestVictoryPaysGoldByEnemyTag},
       {"reward cards are new and taken once",

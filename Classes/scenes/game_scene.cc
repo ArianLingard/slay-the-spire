@@ -50,7 +50,10 @@ constexpr float kNoteRaise = 150.0f;
 std::string IntentText(const combat::Intent& intent) {
   switch (intent.kind) {
     case combat::IntentKind::kAttack:
-      return "意图：攻击 " + std::to_string(intent.value);
+      // A special attack names itself instead of the plain "attack".
+      return "意图：" + (intent.special.empty() ? std::string("攻击")
+                                                 : intent.special) +
+             " " + std::to_string(intent.value);
     case combat::IntentKind::kDefend:
       return "意图：防御 " + std::to_string(intent.value);
     case combat::IntentKind::kUnknown:
