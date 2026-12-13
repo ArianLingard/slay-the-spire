@@ -191,6 +191,9 @@ std::string MapLibrary::Serialize() const {
       AddLine(&out, "node", std::to_string(node.id));
       AddLine(&out, "title", node.title);
       AddLine(&out, "layer", std::to_string(node.layer));
+      if (node.layout_y >= 0) {
+        AddLine(&out, "layout_y", std::to_string(node.layout_y));
+      }
       AddLine(&out, "type", LevelTypeToken(node.type));
       AddLine(&out, "chest", ChestTemplateToken(node.chest));
       AddLine(&out, "text", node.text);
@@ -281,6 +284,11 @@ bool MapLibrary::Parse(const std::string& text, MapLibrary* out) {
           return false;
         }
         node->layer = number;
+      } else if (key == "layout_y") {
+        if (!ParseInt(value, &number) || number < 50 || number > 100000) {
+          return false;
+        }
+        node->layout_y = number;
       } else if (key == "type") {
         if (!ParseLevelType(value, &node->type)) {
           return false;
