@@ -106,6 +106,7 @@ void ShopScene::Rebuild() {
             return;
           }
           const run::PurchaseResult result = current->Buy(item);
+          if (result.ok) SaveProgress();
           message_ = result.message;
           message_ok_ = result.ok;
           RequestRebuild();

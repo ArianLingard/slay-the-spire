@@ -410,6 +410,7 @@ void GameScene::ShowResultOverlay() {
   if (settlement == nullptr) {
     return;
   }
+  SaveProgress();
   const float center_x = ui::kDesignWidth / 2.0f;
   auto* overlay = cocos2d::LayerColor::create(cocos2d::Color4B(0, 0, 0, 190));
 
@@ -506,6 +507,7 @@ void GameScene::BuildRewards() {
                          cocos2d::Vec2(1010, 320), [this, i, refresh]() {
                            if (pending_reward_ == static_cast<int>(i) &&
                                run_->TakeRewardCard(i)) {
+                             SaveProgress();
                              pending_reward_ = -1;
                              refresh();
                            }

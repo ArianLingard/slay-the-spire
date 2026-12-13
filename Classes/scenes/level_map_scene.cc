@@ -124,6 +124,8 @@ bool LevelMapScene::Init() {
     const bool cleared = Contains(run->cleared_levels(), id);
     const bool available =
         choosing && Contains(run->available_levels(), id);
+    const bool marked = available && (id == run->resume_level() ||
+        (run->resume_level() < 0 && run->available_levels().size() == 1));
     auto* button = ui::AddSizedButton(
         canvas, ui::Shorten(node->title, 8), node_size, placement.center,
         [id]() {
@@ -131,6 +133,7 @@ bool LevelMapScene::Init() {
           if (current == nullptr) {
             return;
           }
+          SaveProgress(id);
           if (current->EnterLevel(id) != nullptr) {
             GoTo(SceneId::kGame);
           } else if (current->EnterShop(id)) {
@@ -147,8 +150,10 @@ bool LevelMapScene::Init() {
     // Only the level's name and kind; the enemies stay a surprise.
     ui::AddLabel(canvas,
                  std::string(sandbox::LevelTypeName(node->type)) +
-                     (here ? "（当前战斗）" : cleared ? "（已通过）" : ""),
-                 18.0f, here ? ui::TitleColor() :
+                     (here ? "（当前战斗）" : marked ? "（当前关卡）" :
+                      cleared ? "（已通过）" : available && run->resume_level() < 0
+                          ? "（可进入）" : ""),
+                 18.0f, (here || marked) ? ui::TitleColor() :
                      (available ? ui::TextColor() : ui::MutedTextColor()),
                  placement.center - cocos2d::Vec2(0.0f, 44.0f));
   }
@@ -167,7 +172,13 @@ bool LevelMapScene::Init() {
     return true;
   }
   if (choosing) {
-    ui::AddLabel(this, "请选择一个可进入的关卡", ui::kBodyFontSize,
+    const auto* pending = map.Find(run->resume_level());
+    const auto* next = map.Find(run->available_levels().front());
+    const std::string hint = pending
+        ? "当前关卡：第 " + std::to_string(pending->layer) + " 层 · " +
+              ui::Shorten(pending->title, 16)
+        : "第 " + std::to_string(next->layer) + " 层 · 请选择可进入的关卡";
+    ui::AddLabel(this, hint, ui::kBodyFontSize,
                  ui::TitleColor(), cocos2d::Vec2(center_x, 125.0f));
   } else if (run->state() == run::RunState::kWon) {
     ui::AddLabel(this, "通关！", ui::kHeadingFontSize, ui::TitleColor(),

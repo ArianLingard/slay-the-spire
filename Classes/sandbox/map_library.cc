@@ -182,6 +182,12 @@ bool MapLibrary::RemoveMap(int id) {
   return true;
 }
 
+std::string MapLibrary::SerializeMap(const MapDef& map) {
+  MapLibrary snapshot;
+  snapshot.maps_.push_back(map);
+  return snapshot.Serialize();
+}
+
 std::string MapLibrary::Serialize() const {
   std::string out = std::string(kHeader) + "\n";
   for (const MapDef& map : maps_) {

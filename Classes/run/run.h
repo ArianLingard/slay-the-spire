@@ -134,6 +134,10 @@ class Run {
   // until the next EnterLevel() call or the end of the run.
   combat::Battle* battle() { return battle_.get(); }
   int current_level() const { return current_level_; }
+  // Checkpoints are map positions, never partially executed battles.
+  std::string Checkpoint(int pending = -1) const;
+  static std::shared_ptr<Run> Restore(const std::string& data, std::uint32_t seed);
+  int resume_level() const { return resume_level_; }
 
   // Settles the finished battle: records the result, moves to the next state
   // and resets the hero's block and energy. The hero's hp is kept as it is.
@@ -158,6 +162,7 @@ class Run {
   std::vector<int> cleared_;
   std::unique_ptr<combat::Battle> battle_;
   int current_level_ = -1;
+  int resume_level_ = -1;
   bool settled_ = false;
   Settlement settlement_;
   std::mt19937 rng_;
