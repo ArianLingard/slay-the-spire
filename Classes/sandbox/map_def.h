@@ -51,6 +51,7 @@ struct NodeDef {
   std::string text;                    // Event kind only.
   int layer = 1;                       // 1..kMaxLayers.
   std::vector<int> next;               // Ids of the levels that follow.
+  int layout_y = -1;  // Hundredths of a row from the bottom, -1 = automatic.
 };
 
 enum class EdgeResult {
@@ -60,6 +61,7 @@ enum class EdgeResult {
   kSameLayer,  // Both levels are in the same layer.
   kBackward,   // `to` is in an earlier layer than `from`.
   kDuplicate,
+  kSkippedLayer,
 };
 
 // A level map: a directed acyclic graph of levels, like an activity-on-vertex
@@ -69,7 +71,7 @@ enum class EdgeResult {
 // source, the start, which is not a level but a sentinel in front of layer 1:
 // every layer-1 level follows it, and it can have no predecessor. A level can
 // have several predecessors and successors, but a connection always leads to
-// a later layer, so there are no cycles and no connections within a layer.
+// the next layer. Legacy shortcuts must be removed before playing.
 //
 // A map can be played when layer 1 is not empty, every level of a later
 // layer has a predecessor (so it can be reached) and every battle level has
@@ -99,6 +101,10 @@ class MapDef {
   // Removes the node and every connection to or from it, then closes the gap
   // if its layer became empty. Returns false when there is no such node.
   bool RemoveNode(int id);
+  // Both nodes must have explicit positions in the same layer.
+  bool SwapRows(int a, int b);
+  // Reorder explicit heights in layers 2+ only if fewer segments cross.
+  bool ReduceCrossings(int column_pitch, int node_width);
 
   // The number of layers in use, which is also the number of the last one.
   int LayerCount() const;
@@ -106,7 +112,7 @@ class MapDef {
   // connection stays a connection to a later layer.
   void CompactLayers();
 
-  // Connects `from` to `to`. Only a connection to a later layer is allowed,
+  // Connects `from` to `to`. Only a connection to the next layer is allowed,
   // which also rules out cycles; the map is unchanged on any other result.
   EdgeResult AddEdge(int from, int to);
   // Returns false when there is no connection from `from` to `to`.
