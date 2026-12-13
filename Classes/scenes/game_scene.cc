@@ -503,17 +503,12 @@ void GameScene::BuildRewards() {
         });
     if (pending) {
       ui::AddSizedButton(reward_layer_, "确认加入", cocos2d::Size(180, 50),
-                         cocos2d::Vec2(1010, 355), [this, i, refresh]() {
+                         cocos2d::Vec2(1010, 320), [this, i, refresh]() {
                            if (pending_reward_ == static_cast<int>(i) &&
                                run_->TakeRewardCard(i)) {
                              pending_reward_ = -1;
                              refresh();
                            }
-                         }, 24);
-      ui::AddSizedButton(reward_layer_, "取消预选", cocos2d::Size(180, 50),
-                         cocos2d::Vec2(1010, 285), [this, refresh]() {
-                           pending_reward_ = -1;
-                           refresh();
                          }, 24);
     }
     if (view != nullptr) {
