@@ -16,15 +16,46 @@ Combatant::Combatant(std::string name, int max_hp)
 
 DamageResult Combatant::TakeDamage(int amount) {
   DamageResult result;
-  amount = std::max(0, amount);
-  result.blocked = std::min(block_, amount);
+  int damage = std::max(0, amount);
+  if (vulnerable_ > 0) {
+    damage = damage * 3 / 2;
+  }
+  result.damage = damage;
+  result.blocked = std::min(block_, damage);
   block_ -= result.blocked;
-  amount -= result.blocked;
-  result.hp_lost = std::min(hp_, amount);
+  damage -= result.blocked;
+  result.hp_lost = std::min(hp_, damage);
   hp_ -= result.hp_lost;
   return result;
 }
 
 void Combatant::GainBlock(int amount) { block_ += std::max(0, amount); }
+
+void Combatant::AddVulnerable(int turns) {
+  vulnerable_ += std::max(0, turns);
+}
+
+void Combatant::AddPoison(int stacks) { poison_ += std::max(0, stacks); }
+
+int Combatant::TickPoison() {
+  if (poison_ <= 0) {
+    return 0;
+  }
+  const int lost = std::min(poison_, hp_);
+  hp_ -= lost;
+  --poison_;
+  return lost;
+}
+
+void Combatant::TickVulnerable() {
+  if (vulnerable_ > 0) {
+    --vulnerable_;
+  }
+}
+
+void Combatant::ClearStatuses() {
+  vulnerable_ = 0;
+  poison_ = 0;
+}
 
 }  // namespace sts::combat

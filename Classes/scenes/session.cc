@@ -17,6 +17,12 @@ constexpr char kDecksFileName[] = "deck_library.txt";
 int g_selected_hero_slot = 0;
 EditorTarget g_editing;
 
+// Allocated once and never freed, so no static destructor runs.
+run::HeroTemplate& SelectedHeroHolder() {
+  static auto* hero = new run::HeroTemplate(run::HeroForSlot(0));
+  return *hero;
+}
+
 std::string MapsPath() {
   return cocos2d::FileUtils::getInstance()->getWritablePath() + kMapsFileName;
 }
@@ -53,9 +59,19 @@ gallery::DeckLibrary LoadDecks() {
 
 }  // namespace
 
+const run::HeroTemplate& SelectedHero() { return SelectedHeroHolder(); }
+
+void SetSelectedHero(const run::HeroTemplate& hero) {
+  g_selected_hero_slot = -1;
+  SelectedHeroHolder() = hero;
+}
+
 int SelectedHeroSlot() { return g_selected_hero_slot; }
 
-void SetSelectedHeroSlot(int slot) { g_selected_hero_slot = slot; }
+void SetSelectedHeroSlot(int slot) {
+  g_selected_hero_slot = slot;
+  SelectedHeroHolder() = run::HeroForSlot(slot);
+}
 
 sandbox::MapLibrary& Maps() {
   // Allocated once and never freed, so no static destructor runs.

@@ -37,6 +37,7 @@ set(GAME_SOURCE
     Classes/sandbox/map_def.cc
     Classes/sandbox/map_library.cc
     Classes/ui/card_view.cc
+    Classes/ui/horizontal_scroll_area.cc
     Classes/ui/hp_bar.cc
     Classes/ui/map_viewport.cc
     Classes/ui/menu_button.cc
@@ -46,6 +47,7 @@ set(GAME_SOURCE
     Classes/ui/scroll_area.cc
     Classes/scenes/card_gallery_scene.cc
     Classes/scenes/custom_deck_scene.cc
+    Classes/scenes/custom_hero_scene.cc
     Classes/scenes/deck_scene.cc
     Classes/scenes/enemy_deck_scene.cc
     Classes/scenes/enemy_gallery_scene.cc

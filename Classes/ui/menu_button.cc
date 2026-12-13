@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "cocos2d.h"
+#include "ui/horizontal_scroll_area.h"
 #include "ui/map_viewport.h"
 #include "ui/scroll_area.h"
 #include "ui/ui_theme.h"
@@ -55,7 +56,8 @@ bool MenuButton::Init(const std::string& text, const cocos2d::Size& size,
     if (!enabled_ || !isVisible() ||
         !ContainsWorldPoint(t->getLocation()) ||
         MapViewport::IsClippedOut(this, t->getLocation()) ||
-        ScrollArea::IsClippedOut(this, t->getLocation())) {
+        ScrollArea::IsClippedOut(this, t->getLocation()) ||
+        HorizontalScrollArea::IsClippedOut(this, t->getLocation())) {
       return false;
     }
     SetState(State::kPressed);
@@ -83,6 +85,8 @@ bool MenuButton::Init(const std::string& text, const cocos2d::Size& size,
                         !MapViewport::IsClippedOut(
                             this, e->getLocationInView()) &&
                         !ScrollArea::IsClippedOut(
+                            this, e->getLocationInView()) &&
+                        !HorizontalScrollArea::IsClippedOut(
                             this, e->getLocationInView());
     SetState(inside ? State::kHover : State::kNormal);
   };

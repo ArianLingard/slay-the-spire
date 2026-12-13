@@ -34,8 +34,18 @@ void Enemy::ChooseNextIntent(const Hero& hero) {
 }
 
 void Enemy::TakeTurn(Hero& hero, BattleLog& log) {
+  const int poison_damage = TickPoison();
+  if (poison_damage > 0) {
+    log.Add(name() + " 受到 " + std::to_string(poison_damage) +
+            " 点中毒伤害（剩余 " + std::to_string(poison()) + " 层）");
+  }
+  if (!IsAlive()) {
+    log.Add(name() + " 被毒倒了");
+    return;
+  }
   OnTurnStart();
   ExecuteIntent(hero, log);
+  TickVulnerable();
 }
 
 Slime::Slime(int max_hp, int attack_damage, std::string name)

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <random>
+#include <string>
 #include <vector>
 
 #include "combat/battle_log.h"
@@ -52,6 +53,10 @@ class Deck {
 
   // Moves the whole hand to the discard pile, keeping its order.
   void DiscardHand();
+
+  // Moves up to `count` random hand cards to the discard pile and returns
+  // their names, in discard order.
+  std::vector<std::string> DiscardRandom(int count);
 
   const std::vector<std::unique_ptr<Card>>& hand() const { return hand_; }
   int draw_pile_size() const { return static_cast<int>(draw_pile_.size()); }

@@ -21,7 +21,19 @@ struct CardEntry {
   int cost = 1;
   std::string description;
   std::string detail;
+  // Values used to build the battle card. Zero means the card has no such
+  // effect; `hits` is at least 1 for a card that deals damage.
+  int damage = 0;
+  int hits = 1;
+  int block = 0;
+  int vulnerable = 0;
+  int poison = 0;
+  int draw = 0;
+  int discard = 0;
 };
+
+// Converts a catalog entry to the plain data the combat layer needs.
+combat::CardSpec ToCardSpec(const CardEntry& entry);
 
 // Every card of the design, in display order. Read-only.
 class CardCatalog {

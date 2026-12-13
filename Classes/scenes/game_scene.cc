@@ -52,6 +52,21 @@ std::string IntentText(const combat::Intent& intent) {
   return "意图：未知";
 }
 
+// "易伤 2    中毒 3" for the battle units that have statuses.
+std::string StatusText(const combat::Combatant& unit) {
+  std::string text;
+  if (unit.vulnerable() > 0) {
+    text += "易伤 " + std::to_string(unit.vulnerable());
+  }
+  if (unit.poison() > 0) {
+    if (!text.empty()) {
+      text += "    ";
+    }
+    text += "中毒 " + std::to_string(unit.poison());
+  }
+  return text;
+}
+
 }  // namespace
 
 GameScene* GameScene::Create() {
@@ -109,6 +124,8 @@ void GameScene::BuildHud() {
   hero_status_label_ = ui::AddLabel(
       this, "", ui::kBodyFontSize, ui::EnergyColor(),
       cocos2d::Vec2(kHeroPanelX, kPanelStatusY));
+  hero_status_label_->setLineBreakWithoutSpace(true);
+  hero_status_label_->setMaxLineWidth(320.0f);
 
   enemy_layer_ = cocos2d::Node::create();
   addChild(enemy_layer_);
@@ -174,8 +191,13 @@ void GameScene::Refresh() {
                                   : nullptr;
 
   hero_hp_bar_->SetValue(hero.hp(), hero.max_hp(), hero.block());
-  hero_status_label_->setString("能量 " + std::to_string(hero.energy()) + "/" +
-                                std::to_string(hero.base_energy()));
+  std::string hero_status = "能量 " + std::to_string(hero.energy()) + "/" +
+                            std::to_string(hero.base_energy());
+  const std::string hero_marks = StatusText(hero);
+  if (!hero_marks.empty()) {
+    hero_status += "    " + hero_marks;
+  }
+  hero_status_label_->setString(hero_status);
   RefreshEnemies(selected);
 
   std::string log_text;
@@ -262,9 +284,19 @@ void GameScene::RefreshEnemies(const combat::Card* selected) {
       bar->SetValue(enemy.hp(), enemy.max_hp(), enemy.block());
       panel->addChild(bar);
     }
-    ui::AddLabel(panel, battle_->IsOver() ? "" : IntentText(enemy.intent()),
-                 24.0f, ui::WarningColor(),
-                 cocos2d::Vec2(0.0f, kPanelStatusY - kPanelBarY));
+    std::string enemy_status = IntentText(enemy.intent());
+    const std::string enemy_marks = StatusText(enemy);
+    if (!enemy_marks.empty()) {
+      enemy_status += "\n" + enemy_marks;
+    }
+    cocos2d::Label* intent_label =
+        ui::AddLabel(panel, battle_->IsOver() ? "" : enemy_status, 22.0f,
+                     ui::WarningColor(),
+                     cocos2d::Vec2(0.0f, kPanelStatusY - kPanelBarY));
+    if (intent_label != nullptr) {
+      intent_label->setLineBreakWithoutSpace(true);
+      intent_label->setMaxLineWidth(kEnemyZoneWidth);
+    }
   }
 }
 
@@ -330,7 +362,7 @@ void GameScene::ShowResultOverlay() {
     // The lambda keeps the run alive while it starts the next one.
     ui::AddButton(overlay, "重新开始", cocos2d::Vec2(center_x, button_y),
                   [run = run_]() {
-                    StartNewRun(run->hero_slot(), run->map());
+                    StartNewRun(run->hero_template(), run->map());
                     GoTo(SceneId::kLevelMap);
                   });
     button_y -= 80.0f;

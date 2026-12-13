@@ -84,7 +84,7 @@ void MapSelectScene::Rebuild() {
         [id]() {
           const sandbox::MapDef* chosen = Maps().Find(id);
           if (chosen != nullptr && chosen->PlayProblem().empty()) {
-            StartNewRun(SelectedHeroSlot(), *chosen);
+            StartNewRun(SelectedHero(), *chosen);
             GoTo(SceneId::kLevelMap);
           }
         },

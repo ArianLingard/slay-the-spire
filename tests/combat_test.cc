@@ -14,6 +14,10 @@
 #include <vector>
 
 #include "combat/battle.h"
+#include "combat/card.h"
+#include "gallery/card_catalog.h"
+#include "gallery/deck_library.h"
+#include "run/hero_roster.h"
 #include "run/run.h"
 #include "sandbox/enemy_catalog.h"
 #include "sandbox/map_library.h"
@@ -26,17 +30,24 @@ using sts::combat::BattleLog;
 using sts::combat::BattlePhase;
 using sts::combat::Brute;
 using sts::combat::Card;
+using sts::combat::CardKind;
+using sts::combat::CardSpec;
 using sts::combat::DefendCard;
 using sts::combat::Deck;
+using sts::combat::EffectCard;
 using sts::combat::Enemy;
 using sts::combat::EnemyKind;
 using sts::combat::EnemySpec;
 using sts::combat::Hero;
 using sts::combat::IntentKind;
+using sts::combat::MakeCard;
 using sts::combat::PlayResult;
 using sts::combat::Shellback;
 using sts::combat::Slime;
 using sts::combat::Target;
+using sts::run::DeckRecipeForHero;
+using sts::run::DeckRecipeForSlot;
+using sts::run::HeroForSlot;
 using sts::run::Run;
 using sts::run::RunState;
 using sts::sandbox::EdgeResult;
@@ -126,6 +137,16 @@ MapDef DefaultMap() { return MapLibrary::CreateDefault().maps().front(); }
 
 std::unique_ptr<Run> MakeRun(std::uint32_t seed) {
   return std::make_unique<Run>(seed, 0, DefaultMap());
+}
+
+int CountName(const std::vector<CardSpec>& recipe, const std::string& name) {
+  int count = 0;
+  for (const CardSpec& spec : recipe) {
+    if (spec.name == name) {
+      ++count;
+    }
+  }
+  return count;
 }
 
 // ---- Combatant rules -------------------------------------------------
@@ -869,6 +890,376 @@ void TestNonBattleLevelsArePassedThrough() {
   CHECK(run.cleared_levels().size() == 3);
 }
 
+// ---- Heroes and preset decks ----------------------------------------
+
+void TestHeroRoster() {
+  const char* const names[] = {"铁卫", "守誓者", "游侠", "咒术师", "影刃"};
+  const int max_hp[] = {80, 90, 70, 65, 60};
+  CHECK(sts::run::kHeroSlotCount == 5);
+  for (int slot = 0; slot < sts::run::kHeroSlotCount; ++slot) {
+    const sts::run::HeroTemplate hero = HeroForSlot(slot);
+    CHECK(hero.name == names[slot]);
+    CHECK(hero.max_hp == max_hp[slot]);
+    CHECK(hero.base_energy == 3);
+    CHECK(hero.deck_id == slot + 1);
+    CHECK(!hero.role.empty());
+  }
+  // Out-of-range slots fall back to the first hero.
+  CHECK(HeroForSlot(-1).name == "铁卫");
+  CHECK(HeroForSlot(99).name == "铁卫");
+}
+
+void TestPresetDecksMatchHeroes() {
+  const auto& decks = sts::gallery::PresetDecks();
+  CHECK(decks.size() == 5);
+  for (std::size_t i = 0; i < decks.size(); ++i) {
+    CHECK(decks[i].id == static_cast<int>(i) + 1);
+    CHECK(decks[i].name == HeroForSlot(static_cast<int>(i)).name);
+    CHECK(decks[i].card_ids.size() == 10);
+  }
+}
+
+void TestDeckRecipes() {
+  CHECK(DeckRecipeForSlot(0).size() == 10);
+  CHECK(CountName(DeckRecipeForSlot(0), "打击") == 5);
+  CHECK(CountName(DeckRecipeForSlot(0), "防御") == 4);
+  CHECK(CountName(DeckRecipeForSlot(0), "重击") == 1);
+
+  CHECK(DeckRecipeForSlot(1).size() == 10);
+  CHECK(CountName(DeckRecipeForSlot(1), "防御") == 5);
+  CHECK(CountName(DeckRecipeForSlot(1), "盾击") == 1);
+
+  CHECK(DeckRecipeForSlot(2).size() == 10);
+  CHECK(CountName(DeckRecipeForSlot(2), "双射") == 1);
+
+  CHECK(DeckRecipeForSlot(3).size() == 10);
+  CHECK(CountName(DeckRecipeForSlot(3), "打击") == 4);
+  CHECK(CountName(DeckRecipeForSlot(3), "火花") == 2);
+
+  CHECK(DeckRecipeForSlot(4).size() == 10);
+  CHECK(CountName(DeckRecipeForSlot(4), "防御") == 3);
+  CHECK(CountName(DeckRecipeForSlot(4), "毒刃") == 1);
+  CHECK(CountName(DeckRecipeForSlot(4), "疾走") == 1);
+}
+
+void TestCardCatalogCarriesNumbers() {
+  const auto* entry = sts::gallery::CardCatalog::Default().Find("heavy_blade");
+  CHECK(entry != nullptr);
+  CHECK(entry->cost == 2);
+  CHECK(entry->damage == 8);
+  CHECK(entry->vulnerable == 2);
+  const CardSpec spec = sts::gallery::ToCardSpec(*entry);
+  CHECK(spec.name == "重击");
+  CHECK(spec.damage == 8);
+  CHECK(spec.vulnerable == 2);
+}
+
+void TestMakeCardChoosesTheRightClass() {
+  CardSpec plain;
+  plain.kind = CardKind::kAttack;
+  plain.name = "打击";
+  plain.cost = 1;
+  plain.damage = 6;
+  CHECK(dynamic_cast<AttackCard*>(MakeCard(plain).get()) != nullptr);
+
+  CardSpec defend;
+  defend.kind = CardKind::kSkill;
+  defend.name = "防御";
+  defend.cost = 1;
+  defend.block = 5;
+  CHECK(dynamic_cast<DefendCard*>(MakeCard(defend).get()) != nullptr);
+
+  CardSpec heavy;
+  heavy.kind = CardKind::kAttack;
+  heavy.name = "重击";
+  heavy.cost = 2;
+  heavy.damage = 8;
+  heavy.vulnerable = 2;
+  CHECK(dynamic_cast<EffectCard*>(MakeCard(heavy).get()) != nullptr);
+}
+
+void TestRunBuildsTheSelectedHero() {
+  Run guard(9, 1, DefaultMap());
+  CHECK(guard.hero().name() == "守誓者");
+  CHECK(guard.hero().max_hp() == 90);
+  CHECK(guard.hero().hp() == 90);
+  CHECK(guard.hero().energy() == 3);
+  CHECK(guard.deck().total_cards() == 10);
+
+  Run ranger(9, 2, DefaultMap());
+  CHECK(ranger.hero().name() == "游侠");
+  CHECK(ranger.hero().max_hp() == 70);
+  CHECK(ranger.deck().total_cards() == 10);
+
+  Run rogue(9, 4, DefaultMap());
+  CHECK(rogue.hero().name() == "影刃");
+  CHECK(rogue.hero().max_hp() == 60);
+}
+
+void TestDeckRecipeForCustomHero() {
+  sts::run::HeroTemplate hero;
+  hero.name = "测试者";
+  hero.card_ids = {"strike", "strike", "defend", "spark", "quick_step"};
+  const std::vector<CardSpec> recipe = DeckRecipeForHero(hero);
+  CHECK(recipe.size() == 5);
+  CHECK(CountName(recipe, "打击") == 2);
+  CHECK(CountName(recipe, "防御") == 1);
+  CHECK(CountName(recipe, "火花") == 1);
+  CHECK(CountName(recipe, "疾走") == 1);
+
+  // A card list with only unknown ids falls back to the warrior deck.
+  sts::run::HeroTemplate broken;
+  broken.card_ids = {"missing"};
+  CHECK(DeckRecipeForHero(broken).size() == 10);
+
+  // Without a card list the preset deck of deck_id is used.
+  sts::run::HeroTemplate preset;
+  preset.deck_id = 2;
+  CHECK(CountName(DeckRecipeForHero(preset), "盾击") == 1);
+}
+
+void TestRunBuildsACustomHero() {
+  sts::run::HeroTemplate hero;
+  hero.name = "旅人";
+  hero.role = "测试定位";
+  hero.max_hp = 120;
+  hero.base_energy = 4;
+  hero.card_ids = {"strike", "strike", "defend"};
+  Run custom(7, hero, DefaultMap());
+  CHECK(custom.hero().name() == "旅人");
+  CHECK(custom.hero().max_hp() == 120);
+  CHECK(custom.hero().hp() == 120);
+  CHECK(custom.hero().energy() == 4);
+  CHECK(custom.deck().total_cards() == 3);
+  CHECK(custom.hero_slot() == -1);
+  CHECK(custom.hero_template().name == "旅人");
+  CHECK(custom.hero_template().card_ids.size() == 3);
+
+  Run preset(7, 0, DefaultMap());
+  CHECK(preset.hero_template().name == "铁卫");
+  CHECK(preset.hero_slot() == 0);
+}
+
+// ---- Vulnerable and poison ------------------------------------------
+
+void TestVulnerableAmplifiesDamage() {
+  Hero hero("测试", 30, 3);
+  hero.AddVulnerable(1);
+  const auto boosted = hero.TakeDamage(5);  // floor(5 * 1.5) = 7.
+  CHECK(boosted.damage == 7);
+  CHECK(boosted.blocked == 0);
+  CHECK(boosted.hp_lost == 7);
+  CHECK(hero.hp() == 23);
+
+  hero.TickVulnerable();
+  CHECK(hero.vulnerable() == 0);
+  const auto normal = hero.TakeDamage(5);
+  CHECK(normal.damage == 5);
+  CHECK(hero.hp() == 18);
+}
+
+void TestVulnerableAppliesBeforeBlock() {
+  Hero hero("测试", 30, 3);
+  hero.AddVulnerable(2);
+  hero.GainBlock(4);
+  const auto result = hero.TakeDamage(7);  // 7 -> 10, block 4, hp 6.
+  CHECK(result.damage == 10);
+  CHECK(result.blocked == 4);
+  CHECK(result.hp_lost == 6);
+  CHECK(hero.hp() == 24);
+  CHECK(hero.block() == 0);
+}
+
+void TestHeroVulnerableCoversTheEnemyPhase() {
+  Fixture f(Repeat(10, 1, 1), Slimes(1, 20, 6));
+  f.battle.Start();
+  f.hero.AddVulnerable(1);
+  f.battle.EndPlayerTurn();  // 6 -> 9 damage, then the stack wears off.
+  CHECK(f.hero.hp() == 71);
+  CHECK(f.hero.vulnerable() == 0);
+}
+
+void TestPoisonIgnoresBlock() {
+  Hero hero("测试", 10, 3);
+  hero.GainBlock(6);
+  hero.AddPoison(3);
+  CHECK(hero.TickPoison() == 3);
+  CHECK(hero.hp() == 7);
+  CHECK(hero.block() == 6);
+  CHECK(hero.poison() == 2);
+
+  hero.AddPoison(100);
+  CHECK(hero.TickPoison() == 7);  // Capped by the remaining hp.
+  CHECK(hero.hp() == 0);
+  CHECK(!hero.IsAlive());
+  CHECK(hero.poison() == 101);  // One stack is still consumed.
+}
+
+void TestClearStatuses() {
+  Hero hero("测试", 30, 3);
+  hero.AddVulnerable(2);
+  hero.AddPoison(3);
+  hero.ClearStatuses();
+  CHECK(hero.vulnerable() == 0);
+  CHECK(hero.poison() == 0);
+}
+
+void TestVulnerableAffectsLaterAttacks() {
+  CardSpec heavy;
+  heavy.kind = CardKind::kAttack;
+  heavy.name = "重击";
+  heavy.cost = 1;
+  heavy.damage = 8;
+  heavy.vulnerable = 2;
+  CardSpec strike;
+  strike.kind = CardKind::kAttack;
+  strike.name = "打击";
+  strike.cost = 1;
+  strike.damage = 6;
+
+  Cards cards;
+  cards.push_back(MakeCard(heavy));
+  cards.push_back(MakeCard(strike));
+  Fixture f(std::move(cards), Slimes(1, 44, 6));
+  f.battle.Start();
+
+  std::size_t index = 0;
+  while (f.deck.CardAt(index)->name() != "重击") {
+    ++index;
+  }
+  CHECK(f.battle.TryPlayCard(index, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 36);
+  CHECK(f.battle.enemies()[0]->vulnerable() == 2);
+
+  index = 0;
+  while (f.deck.CardAt(index)->name() != "打击") {
+    ++index;
+  }
+  CHECK(f.battle.TryPlayCard(index, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 27);  // 6 -> 9 damage.
+
+  f.battle.EndPlayerTurn();
+  CHECK(f.battle.enemies()[0]->vulnerable() == 1);  // Ticked after its turn.
+  CHECK(f.hero.hp() == 74);
+}
+
+void TestMultiHitAndDraw() {
+  CardSpec twin;
+  twin.kind = CardKind::kAttack;
+  twin.name = "双射";
+  twin.cost = 1;
+  twin.damage = 2;
+  twin.hits = 2;
+  twin.draw = 1;
+  Cards cards;
+  for (int i = 0; i < 6; ++i) {
+    cards.push_back(MakeCard(twin));
+  }
+  Fixture f(std::move(cards), Slimes(1, 50, 6));
+  f.battle.Start();
+  CHECK(f.deck.hand_size() == 5);
+  CHECK(f.deck.draw_pile_size() == 1);
+
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 46);  // 2 damage twice.
+  CHECK(f.deck.draw_pile_size() == 0);
+  CHECK(f.deck.hand_size() == 5);  // 4 left + 1 drawn.
+  CHECK(f.deck.discard_pile_size() == 1);
+}
+
+void TestEffectCardBlock() {
+  CardSpec bash;
+  bash.kind = CardKind::kAttack;
+  bash.name = "盾击";
+  bash.cost = 1;
+  bash.damage = 4;
+  bash.block = 4;
+  Cards cards;
+  cards.push_back(MakeCard(bash));
+  Fixture f(std::move(cards), Slimes(1, 44, 6));
+  f.battle.Start();
+
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 40);
+  CHECK(f.hero.block() == 4);
+}
+
+void TestEffectCardRandomDiscard() {
+  CardSpec step;
+  step.kind = CardKind::kSkill;
+  step.name = "疾走";
+  step.cost = 0;
+  step.draw = 1;
+  step.discard = 1;
+  Cards cards;
+  for (int i = 0; i < 6; ++i) {
+    cards.push_back(MakeCard(step));
+  }
+  Fixture f(std::move(cards), Slimes(1, 44, 6));
+  f.battle.Start();
+  CHECK(f.deck.hand_size() == 5);
+  CHECK(f.deck.draw_pile_size() == 1);
+
+  CHECK(f.battle.TryPlayCard(0, Target::OnHero()) == PlayResult::kOk);
+  CHECK(f.hero.energy() == 3);  // A zero-cost card spends nothing.
+  CHECK(f.deck.draw_pile_size() == 0);
+  CHECK(f.deck.hand_size() == 4);  // 5 - 1 + 1 drawn - 1 discarded.
+  CHECK(f.deck.discard_pile_size() == 2);  // The discarded and the played.
+}
+
+void TestPoisonCardTicksOnTheEnemyTurn() {
+  CardSpec blade;
+  blade.kind = CardKind::kAttack;
+  blade.name = "毒刃";
+  blade.cost = 1;
+  blade.damage = 3;
+  blade.poison = 2;
+  Cards cards;
+  cards.push_back(MakeCard(blade));
+  Fixture f(std::move(cards), Slimes(1, 50, 6));
+  f.battle.Start();
+
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 47);
+  CHECK(f.battle.enemies()[0]->poison() == 2);
+
+  f.battle.EndPlayerTurn();
+  CHECK(f.battle.enemies()[0]->hp() == 45);  // Poison ignores block.
+  CHECK(f.battle.enemies()[0]->poison() == 1);
+  CHECK(f.hero.hp() == 74);  // The slime still attacks.
+}
+
+void TestPoisonKillsEnemyDuringItsTurn() {
+  Fixture f(Repeat(10, 1, 1), Slimes(1, 3, 6));
+  f.battle.Start();
+  f.battle.enemies()[0]->AddPoison(5);
+  f.battle.EndPlayerTurn();
+  CHECK(f.battle.phase() == BattlePhase::kVictory);
+  CHECK(f.battle.enemies().empty());
+  CHECK(f.hero.hp() == 80);  // The dead slime never attacked.
+}
+
+void TestHeroPoisonAtTurnStart() {
+  Fixture f(Repeat(10, 1, 1), Slimes(1, 20, 0));
+  f.battle.Start();
+  f.hero.AddPoison(5);
+  f.battle.EndPlayerTurn();
+  CHECK(f.battle.phase() == BattlePhase::kPlayerTurn);
+  CHECK(f.battle.turn() == 2);
+  CHECK(f.hero.hp() == 75);
+  CHECK(f.hero.poison() == 4);
+}
+
+void TestHeroDiesFromPoisonAtTurnStart() {
+  Fixture f(Repeat(10, 1, 1), Slimes(1, 20, 0));
+  f.battle.Start();
+  f.hero.AddPoison(100);
+  f.battle.EndPlayerTurn();
+  CHECK(f.battle.phase() == BattlePhase::kDefeat);
+  CHECK(f.hero.hp() == 0);
+  CHECK(f.battle.turn() == 2);  // The poison tick happens after turn += 1.
+}
+
 struct TestCase {
   const char* name;
   void (*run)();
@@ -933,6 +1324,31 @@ int main() {
       {"run lost when hero dies", TestRunLostWhenHeroDies},
       {"non-battle levels are passed through",
        TestNonBattleLevelsArePassedThrough},
+      {"hero roster", TestHeroRoster},
+      {"preset decks match heroes", TestPresetDecksMatchHeroes},
+      {"deck recipes", TestDeckRecipes},
+      {"card catalog carries numbers", TestCardCatalogCarriesNumbers},
+      {"make card chooses the right class", TestMakeCardChoosesTheRightClass},
+      {"run builds the selected hero", TestRunBuildsTheSelectedHero},
+      {"deck recipe for a custom hero", TestDeckRecipeForCustomHero},
+      {"run builds a custom hero", TestRunBuildsACustomHero},
+      {"vulnerable amplifies damage", TestVulnerableAmplifiesDamage},
+      {"vulnerable applies before block", TestVulnerableAppliesBeforeBlock},
+      {"hero vulnerable covers the enemy phase",
+       TestHeroVulnerableCoversTheEnemyPhase},
+      {"poison ignores block", TestPoisonIgnoresBlock},
+      {"clear statuses", TestClearStatuses},
+      {"vulnerable affects later attacks", TestVulnerableAffectsLaterAttacks},
+      {"multi hit and draw", TestMultiHitAndDraw},
+      {"effect card block", TestEffectCardBlock},
+      {"effect card random discard", TestEffectCardRandomDiscard},
+      {"poison card ticks on the enemy turn",
+       TestPoisonCardTicksOnTheEnemyTurn},
+      {"poison kills enemy during its turn",
+       TestPoisonKillsEnemyDuringItsTurn},
+      {"hero poison at turn start", TestHeroPoisonAtTurnStart},
+      {"hero dies from poison at turn start",
+       TestHeroDiesFromPoisonAtTurnStart},
   };
   for (const TestCase& test : tests) {
     const int before = g_failures;

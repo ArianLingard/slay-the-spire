@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -61,12 +62,24 @@ bool Deck::PlayCard(std::size_t index, Hero& hero, Combatant& target,
   std::unique_ptr<Card> card = std::move(hand_[index]);
   hand_.erase(hand_.begin() + static_cast<std::ptrdiff_t>(index));
   hero.SpendEnergy(card->cost());
-  card->Play(hero, target, log);
+  card->Play(hero, target, *this, log);
   discard_pile_.push_back(std::move(card));
   return true;
 }
 
 void Deck::DiscardHand() { MoveAll(&hand_, &discard_pile_); }
+
+std::vector<std::string> Deck::DiscardRandom(int count) {
+  std::vector<std::string> discarded;
+  while (static_cast<int>(discarded.size()) < count && !hand_.empty()) {
+    std::uniform_int_distribution<std::size_t> pick(0, hand_.size() - 1);
+    const std::size_t index = pick(rng_);
+    discarded.push_back(hand_[index]->name());
+    discard_pile_.push_back(std::move(hand_[index]));
+    hand_.erase(hand_.begin() + static_cast<std::ptrdiff_t>(index));
+  }
+  return discarded;
+}
 
 const Card* Deck::CardAt(std::size_t index) const {
   return index < hand_.size() ? hand_[index].get() : nullptr;

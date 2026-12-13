@@ -5,6 +5,7 @@
 #define STS_SCENES_SESSION_H_
 
 #include "gallery/deck_library.h"
+#include "run/hero_roster.h"
 #include "sandbox/map_library.h"
 
 namespace sts::scenes {
@@ -13,7 +14,14 @@ namespace sts::scenes {
 // chosen on the character screen, the sandbox's maps, the gallery's custom
 // decks, and what the map and level editors are currently editing.
 
-// The hero slot picked on the character select screen (0-based).
+// The hero picked on the character select screen. A preset hero is stored as
+// its template; a custom hero keeps its own name, stats and cards.
+const run::HeroTemplate& SelectedHero();
+void SetSelectedHero(const run::HeroTemplate& hero);
+
+// The preset slot picked on the character select screen (0-based, -1 for a
+// custom hero). Kept alongside SelectedHero() for code that only needs the
+// slot.
 int SelectedHeroSlot();
 void SetSelectedHeroSlot(int slot);
 

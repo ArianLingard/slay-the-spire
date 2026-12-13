@@ -68,6 +68,20 @@ void Battle::Start() {
 void Battle::BeginPlayerTurn() {
   phase_ = BattlePhase::kPlayerTurn;
   ++turn_;
+  // Poison ticks at the start of its owner's turn and ignores block. No
+  // current enemy applies poison to the hero, but the rule stays symmetric.
+  const int poison_damage = hero_.TickPoison();
+  if (poison_damage > 0) {
+    log_.Add(hero_.name() + " 受到 " + std::to_string(poison_damage) +
+             " 点中毒伤害（剩余 " + std::to_string(hero_.poison()) + " 层）");
+    if (!hero_.IsAlive()) {
+      phase_ = BattlePhase::kDefeat;
+      log_.Add(hero_.name() + " 被毒倒了，战斗失败");
+      last_message_ = "战斗失败……";
+      Notify();
+      return;
+    }
+  }
   hero_.OnTurnStart();
   const int drawn = deck_.Draw(kCardsPerTurn);
   log_.Add("第 " + std::to_string(turn_) + " 回合：" + hero_.name() +
@@ -151,8 +165,8 @@ void Battle::EndPlayerTurn() {
   deck_.DiscardHand();
   phase_ = BattlePhase::kEnemyTurn;
   log_.Add("第 " + std::to_string(turn_) + " 回合结束，敌人依次行动");
-  for (auto& enemy : enemies_) {
-    enemy->TakeTurn(hero_, log_);
+  for (std::size_t i = 0; i < enemies_.size();) {
+    enemies_[i]->TakeTurn(hero_, log_);
     if (!hero_.IsAlive()) {
       // Later enemies do not act once the hero is down.
       phase_ = BattlePhase::kDefeat;
@@ -161,7 +175,25 @@ void Battle::EndPlayerTurn() {
       Notify();
       return;
     }
+    if (!enemies_[i]->IsAlive()) {
+      // Poison can kill an enemy before it acts.
+      log_.Add(enemies_[i]->name() + " 被击败");
+      ++enemies_defeated_;
+      enemies_.erase(enemies_.begin() + static_cast<std::ptrdiff_t>(i));
+    } else {
+      ++i;
+    }
   }
+  if (enemies_.empty()) {
+    phase_ = BattlePhase::kVictory;
+    log_.Add("所有敌人都被击败，战斗胜利");
+    last_message_ = "战斗胜利！";
+    Notify();
+    return;
+  }
+  // The hero's vulnerable wears off after the enemies have acted, so it
+  // covers the whole enemy phase in which the hero is attacked.
+  hero_.TickVulnerable();
   for (auto& enemy : enemies_) {
     enemy->ChooseNextIntent(hero_);
   }

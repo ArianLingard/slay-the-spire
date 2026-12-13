@@ -1,0 +1,109 @@
+# 第二阶段 2.5 代码说明：横向英雄选择与自定义英雄
+
+> 状态：功能已实现。本机没有 C++ 工具链，未实际编译与运行；结论来自代码审阅与静态检查。
+
+2.5 把「选择英雄」从五个固定按钮改成横向滚动的英雄卡片列表，并允许玩家在游戏内创建英雄：自定义名称、定位、最大生命、初始能量，再从预设卡组和自定义卡组中任选一套。选完英雄后进入选择地图。
+
+## 流程
+
+```text
+主菜单
+  └─开始游戏─> 选择英雄（横向滚动）
+                 ├─点击预设英雄──────────────┐
+                 └─点击虚线加号─> 自定义英雄 ─┤
+                                              v
+                                          选择地图 ─> 关卡地图
+```
+
+## 选择英雄页
+
+- 五个预设英雄各占一张 260×400 的卡片，卡片间距 30，内容两侧留 40，总宽 1790，窗口为 1230×460；初始只露出第 5 张卡片的一角，提示还可以向右滚动。
+- 窗口装不下全部卡片，所以英雄模块保持原始尺寸，由 `HorizontalScrollArea` 横向滚动，不再压缩。
+- 卡片内容：栏位、英雄名称、生命与能量、定位、初始卡组名称、卡牌构成（如「打击×5 防御×4 重击×1」）与总张数。
+- 整张卡片是一个 `MenuButton`，点击后把该英雄模板写入 session 并跳转选择地图。
+- 第六个模块是虚线边框加号，使用 `DrawNode` 画虚线与加号，触摸监听会检查 `HorizontalScrollArea::IsClippedOut`，滚动出窗口后不再响应。
+
+## 横向滚动
+
+`ui::HorizontalScrollArea` 与纵向 `ScrollArea` 结构相同，改为横向：
+
+- `content()` 的自然宽度由 `SetContentWidth()` 设置，窗口内的可见部分由 `ClippingRectangleNode` 裁剪。
+- 滚轮：`ScrollBy(e->getScrollY() * 90)`，向下滚轮显示右侧内容。
+- 左键拖动空白处、中键或右键在任意位置拖动：按鼠标横向位移移动内容。
+- 底部 5 像素进度条显示当前位置；内容不宽于窗口时靠左显示且不画进度条。
+- 偏移量限制在 `[min(0, 窗口宽 - 内容宽), max(0, 窗口宽 - 内容宽)]`。
+- `MenuButton` 的触摸开始与悬停检测同时检查 `MapViewport`、纵向 `ScrollArea` 和横向 `HorizontalScrollArea`。
+
+## 自定义英雄页
+
+- 名称：单行输入框，最多 8 个字符，不能为空（战斗界面的英雄名区域宽 330 像素）。
+- 定位 / 能力：单行输入框，最多 24 个字符，留空时使用「自定义英雄」。
+- 最大生命：20–200，按 10 递增；初始值 80。
+- 初始能量：1–5，按 1 递增；初始值 3。
+- 初始卡组：纵向滚动列表，内容为 `PresetDecks()` 加 `Decks().custom_decks()`；每行显示名称、张数、说明，点击切换选中项，选中行使用高亮底色并显示「已选择」。
+- 选择变化时不重建场景，因此输入框内容、滚动位置和加减结果都不会丢失。
+- 点击「下一步：选择地图」时校验名称与卡组，构造 `HeroTemplate`：
+
+```cpp
+hero.name = 名称;
+hero.role = 定位或「自定义英雄」;
+hero.max_hp = 生命;
+hero.base_energy = 能量;
+hero.deck_id = 卡组 id;
+hero.card_ids = 卡组.card_ids;
+```
+
+自定义英雄的卡组通过 `card_ids` 直接携带，不依赖 `deck_id`。原因是预设卡组和自定义卡组的 id 都从 1 开始，单靠 id 无法区分来源。
+
+## 数据链
+
+```text
+CharacterSelectScene / CustomHeroScene
+  -> SetSelectedHero(HeroTemplate)
+  -> MapSelectScene: StartNewRun(SelectedHero(), map)
+  -> Run(seed, HeroTemplate, map)
+  -> DeckRecipeForHero(template)
+       card_ids 非空 -> 按 id 查 CardCatalog
+       否则         -> 按 deck_id 找 PresetDecks
+       都没有       -> 5 打击 / 4 防御 / 1 重击
+  -> combat::Hero(name, max_hp, base_energy)
+  -> combat::Deck(cards, seed)
+```
+
+- `Run` 保存 `hero_template_`，`hero_template()` 让「重新开始」可以复用完整模板。
+- 预设英雄（`card_ids` 为空）在模板构造时按名称找回原槽位；自定义英雄的槽位为 -1。
+- `StartNewRun` 新增模板重载，原来的 `int hero_slot` 重载改为转调模板重载。
+
+## 改动文件
+
+| 区域 | 文件 | 改动 |
+| --- | --- | --- |
+| 横向滚动 | `Classes/ui/horizontal_scroll_area.h/.cc` | 新增横向裁剪窗口、滚轮/拖动、底部进度条、裁剪命中检测 |
+| 按钮 | `Classes/ui/menu_button.cc` | 命中检测加入横向滚动区域 |
+| 英雄模板 | `Classes/run/hero_roster.h` | `HeroTemplate` 新增 `card_ids` |
+| 一局游戏 | `Classes/run/run.h/.cc` | 模板构造、`hero_template()`、`DeckRecipeForHero` |
+| 会话 | `Classes/scenes/session.h/.cc` | 保存完整 `SelectedHero`，槽位接口同步更新 |
+| 场景管理 | `Classes/scenes/scene_manager.h/.cc` | `kCustomHero`、`CustomHeroScene`、模板版 `StartNewRun` |
+| 选英雄 | `Classes/scenes/character_select_scene.h/.cc` | 横向卡片、卡组构成、虚线加号模块 |
+| 自定义英雄 | `Classes/scenes/custom_hero_scene.h/.cc` | 名称、定位、生命、能量、卡组选择 |
+| 选择地图 | `Classes/scenes/map_select_scene.cc` | 使用 `SelectedHero()` 开局 |
+| 重新开始 | `Classes/scenes/game_scene.cc`、`level_map_scene.cc` | 使用 `hero_template()` 重开，自定义英雄不丢失 |
+| 构建 | `CMakeLists.txt` | 加入两个新源文件 |
+| 测试 | `tests/combat_test.cc` | `DeckRecipeForHero` 与自定义英雄 `Run` 两个用例 |
+
+## 测试与验证
+
+- 新增用例：
+  - `DeckRecipeForHero` 使用自定义 `card_ids`、未知 id 回退到战士卡组、空列表使用预设卡组。
+  - `Run(seed, HeroTemplate, map)` 使用自定义名称、120 生命、4 能量与 3 张卡组，槽位为 -1；预设英雄仍保留槽位。
+- 静态检查：
+  - `git diff --check` 无空白错误。
+  - 本轮改动与新增的 18 个 C++ 文件通过括号、字符串、注释配平检查。
+- 未完成：
+  - 本机没有 `g++`，`scripts/run_tests.sh` 直接报 `g++: command not found`，无法编译与运行测试。
+
+## 已知边界
+
+- 自定义英雄只保存在当前进程的 session 中，退出游戏后不保留；卡组本身仍由卡组图鉴持久化。
+- 英雄没有头像、初始遗物与解锁条件。
+- 自定义卡组列表在进入页面时读取一次；页面打开期间在别处新增的卡组不会实时出现。

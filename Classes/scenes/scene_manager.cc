@@ -11,6 +11,7 @@
 #include "scenes/card_gallery_scene.h"
 #include "scenes/character_select_scene.h"
 #include "scenes/custom_deck_scene.h"
+#include "scenes/custom_hero_scene.h"
 #include "scenes/deck_scene.h"
 #include "scenes/enemy_deck_scene.h"
 #include "scenes/enemy_gallery_scene.h"
@@ -45,6 +46,8 @@ cocos2d::Scene* CreateScene(SceneId id) {
       return MainMenuScene::Create();
     case SceneId::kCharacterSelect:
       return CharacterSelectScene::Create();
+    case SceneId::kCustomHero:
+      return CustomHeroScene::Create();
     case SceneId::kMapSelect:
       return MapSelectScene::Create();
     case SceneId::kLevelMap:
@@ -87,9 +90,13 @@ void GoTo(SceneId id) {
 std::shared_ptr<run::Run> CurrentRun() { return CurrentRunHolder(); }
 
 void StartNewRun(int hero_slot, const sandbox::MapDef& map) {
+  StartNewRun(run::HeroForSlot(hero_slot), map);
+}
+
+void StartNewRun(const run::HeroTemplate& hero, const sandbox::MapDef& map) {
   std::random_device random_device;
   CurrentRunHolder() =
-      std::make_shared<run::Run>(random_device(), hero_slot, map);
+      std::make_shared<run::Run>(random_device(), hero, map);
 }
 
 void QuitGame() { cocos2d::Director::getInstance()->end(); }
