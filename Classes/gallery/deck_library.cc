@@ -106,6 +106,9 @@ const std::vector<DeckEntry>& PresetDecks() {
       {4, "法师", "以冰冻、灼烧和雷击控制全场。",
        {"strike", "strike", "strike", "defend", "defend", "defend",
         "defend", "frost", "spark", "lightning"}},
+      {5, "猎人", "用猎网克制飞行怪，靠茹毛饮血边打边回。",
+       {"strike", "strike", "strike", "strike", "defend", "defend",
+        "defend", "defend", "hunting_net", "blood_feast"}},
   });
   return *decks;
 }

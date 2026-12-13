@@ -187,7 +187,7 @@ void DeckScene::BuildList(cocos2d::Node* parent,
                           const std::vector<gallery::DeckEntry>& decks) {
   ui::AddHeading(parent, "卡组");
   ui::AddLeftLabel(parent,
-                   "四种英雄卡组与自定义卡组，点击查看；自定义卡组可在详情页"
+                   "五种英雄卡组与自定义卡组，点击查看；自定义卡组可在详情页"
                    "删除，滚到底部可新建",
                    ui::kSmallFontSize, ui::MutedTextColor(),
                    cocos2d::Vec2(120.0f, 612.0f));

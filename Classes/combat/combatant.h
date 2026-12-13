@@ -20,6 +20,7 @@ struct DamageResult {
   int weak_applied = 0;     // Weak stacks applied to the attacker.
   bool dodged = false;      // The attack was fully avoided by flow.
   bool armor_burned = false;  // A fire attack removed the target's rattan armor.
+  bool invincible = false;    // The target ignored the damage.
 };
 
 // Abstract base of everything that fights: it owns hit points, block and the
@@ -78,6 +79,7 @@ class Combatant {
   bool flow() const { return flow_; }
   bool dodge_next_attack() const { return dodge_next_attack_; }
   int thorn_armor() const { return thorn_armor_; }
+  bool invincible() const { return invincible_; }
   bool HasSkipTurnStatus() const {
     return poison_ > 0 || freeze_ > 0 || fortify_ > 0;
   }
@@ -126,6 +128,9 @@ class Combatant {
   void AddDamageReduction(int points);
   // Doubles block for the next incoming attack that has block to double.
   void EnableEvasion();
+  // Invincible: ignores all damage (attacks, self damage, poison and burn)
+  // until the owner's next turn starts.
+  void EnableInvincible() { invincible_ = true; }
   // Applies `stacks` weak to every attacker until the owner's next turn.
   void AddWeakRetaliation(int stacks);
   // Burn turns: 1 hp loss at the start of each of the owner's turns.
@@ -231,6 +236,7 @@ class Combatant {
   bool flow_ = false;
   int flow_at_cards_ = 0;
   bool dodge_next_attack_ = false;
+  bool invincible_ = false;
   bool in_action_ = false;
   int vulnerable_added_in_action_ = 0;
   int weak_added_in_action_ = 0;

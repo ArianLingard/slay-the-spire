@@ -230,6 +230,10 @@ int ShopPrice(ShopItem item) {
       return 8;
     case ShopItem::kRattanArmor:
       return 6;
+    case ShopItem::kAdrenaline:
+      return 4;
+    case ShopItem::kGoldenBell:
+      return 10;
   }
   return 0;
 }
@@ -244,6 +248,10 @@ const char* ShopItemName(ShopItem item) {
       return "魔法药水";
     case ShopItem::kRattanArmor:
       return "藤甲";
+    case ShopItem::kAdrenaline:
+      return "肾上腺素";
+    case ShopItem::kGoldenBell:
+      return "金钟罩";
   }
   return "";
 }
@@ -343,6 +351,14 @@ PurchaseResult Run::Buy(ShopItem item) {
     case ShopItem::kRattanArmor:
       AddCatalogCard("rattan_armor");
       result.message = "买下「藤甲」，已加入牌组";
+      break;
+    case ShopItem::kAdrenaline:
+      AddCatalogCard("adrenaline");
+      result.message = "买下「肾上腺素」，已加入牌组";
+      break;
+    case ShopItem::kGoldenBell:
+      AddCatalogCard("golden_bell");
+      result.message = "买下「金钟罩」，已加入牌组";
       break;
   }
   gold_ -= price;

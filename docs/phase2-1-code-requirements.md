@@ -5,7 +5,7 @@
 > - 2.2 完整多关卡战斗流程：在 2.1 之上扩展为多敌人、多关卡，英雄生命与卡组跨关卡保留。
 > - 2.3 沙盒系统：地图沙盒（地图是以「起点」为唯一源点、只连相邻层的分层有向无环图，每个关卡可设置模板与敌人）、敌人图册，以及进入游戏后「先选英雄、再选地图」。
 > - 2.4–2.7 卡牌与英雄：19 张图鉴卡牌与 4 套预设卡组、自定义卡组；状态系统（易伤、虚弱、中毒、灼烧、冰冻、眩晕、固守、专注、心流、荆棘等）；四名预设英雄与自定义英雄；敌人图册扩充到 7 种；沙盒地图编辑器改为拖放建点、拖线连接、同层换位。
-> - 2.8 闯关精进：选中卡牌在卡组页显示注释，恢复牌（绿）与装备牌（灰）两种新颜色；敌人分杂鱼怪、普通怪、精英怪、Boss怪四种标签并调整数值；战斗胜利后按标签发金币、给 3 张新卡可选，商店（原休息点）可用金币买补给。
+> - 2.8 闯关精进：选中卡牌在卡组页显示注释，恢复牌（绿）与装备牌（灰）两种新颜色；敌人分杂鱼怪、普通怪、精英怪、Boss怪四种标签并调整数值；战斗胜利后按标签发金币、给 3 张新卡可选，商店（原休息点）可用金币买补给；新增 3 张卡牌、猎人英雄，狂袭降为 1 费。
 > 不涉及遗物、联机。文中凡标注「（2.2）」「（2.3）」「（2.7）」等的是该阶段新增或改动的部分。
 > 代码标准与命名遵循 `AGENTS.md` 指向的 Google C++ Style Guide（C++17）。所有新代码放在 `sts` 命名空间下，文件后缀 `.cc`/`.h`。
 
@@ -31,7 +31,7 @@
                                    |  读取 hero() / enemies() / deck() / phase()
 +----------------------------------v-----------------------------------------------+
 |  run/run             一局游戏：持有英雄、卡组、地图副本与进度，结算每场战斗       |
-|  run/hero_roster     英雄栏位：4 个预设英雄（战士、护卫、刺客、法师）            |
+|  run/hero_roster     英雄栏位：5 个预设英雄（战士、护卫、刺客、法师、猎人）            |
 |  gallery/card_catalog、deck_library  （2.7）图鉴卡牌、预设与自定义卡组          |
 |  sandbox/map_def、map_library  地图数据（分层有向无环图）与全部地图的文本存取    |
 |  sandbox/enemy_catalog  敌人图册，以及每种关卡能放哪些敌人的规则                |
@@ -70,7 +70,7 @@
 | `freeze_`、`fortify_` | 冰冻、固守：敌人跳过下一次行动；英雄冰冻只是不能用攻击牌，固守仍跳过整回合 |
 | `stun_`、`focus_`、`flow_`、`dodge_next_attack_` | 眩晕（被攻击每次多 2 点）、专注（每次攻击 +3）、心流与闪避 |
 | `regeneration_`、`thorns_`、`turn_thorns_`、`thorn_armor_` | 再生、永久荆棘、本回合荆棘、藤甲荆棘 |
-| `damage_reduction_`、`evasion_`、`weak_retaliation_` | 只持续到自己下一回合的防御效果 |
+| `damage_reduction_`、`evasion_`、`weak_retaliation_`、`invincible_` | 只持续到自己下一回合的防御效果；无敌（金钟罩）无视所有伤害，包括中毒与灼烧的扣血 |
 | `*_added_in_action_`、`stun_fresh_`、`in_action_` | 记录本次行动中刚加上的层数，防止刚施加就被扣掉一层 |
 
 公开接口按用途分组：
@@ -81,6 +81,7 @@ struct DamageResult {              // 一次伤害结算的拆分结果，日志
   int thorns, thorns_blocked, thorns_hp_lost;   // 反伤及攻击者的承受情况
   int weak_applied;                // 反击施加给攻击者的虚弱
   bool dodged, armor_burned;       // 被心流闪避、火攻烧掉藤甲
+  bool invincible;                 // 本次伤害被无敌无视（反伤照常）
 };
 
 class Combatant {
@@ -297,12 +298,14 @@ class Card {
 | 伤害与护盾 | `damage`、`hits`（段数）、`block` |
 | 对目标的状态 | `vulnerable`、`poison`、`burn`、`freeze`、`stun` |
 | 对自己的状态 | `focus`、`fortify`、`flow`、`thorn_armor`、`turn_thorns`、`damage_reduction`、`evasion`、`weak_retaliation` |
-| 资源 | `heal`、`self_damage`、`draw`、`discard`、`refill_energy`、`purify` |
+| 资源 | `heal`、`self_damage`、`draw`、`discard`、`refill_energy`、`energy_gain`、`purify` |
 | 手牌操作 | `refresh_hand`（重抽全部）、`redraw_choice`（选一张重抽） |
 | 条件加成 | `condition`（`CardCondition`）与 `bonus_damage`、`bonus_block`、`bonus_draw` |
-| 其他 | `exhaust`、`fire` |
+| 其他 | `exhaust`、`fire`、`invincible`、`ignores_flying_dodge` |
 
 `CardCondition` 有四种：目标生命高于英雄、本回合已出过攻击牌、本回合已出过技能牌、手牌中还有技能牌；条件满足时才加上对应的 `bonus_*`。
+
+（2.8）`TargetSide` 的判定：`kind` 是攻击牌，或牌本身有伤害（`damage > 0`）时指向敌人，所以绿色的茹毛饮血也要点敌人。新增字段 `energy_gain`（获得能量）、`invincible`（无敌）、`ignores_flying_dodge`（飞行怪无法闪避）。
 
 `EffectCard::Play` 的结算顺序：
 
@@ -661,7 +664,7 @@ std::vector<combat::CardSpec> DeckRecipeForSlot(int hero_slot);
 ### 2.12 `HeroTemplate`——英雄栏位（`run/hero_roster.h/.cc`，2.3；2.7 重做）
 
 ```cpp
-inline constexpr int kHeroSlotCount = 4;   // 角色选择页的预设栏位数
+inline constexpr int kHeroSlotCount = 5;   // 角色选择页的预设栏位数
 
 struct HeroTemplate {
   std::string name;
@@ -681,6 +684,9 @@ HeroTemplate HeroForSlot(int slot);        // 栏位 -> 英雄配置，越界返
 | 1 | 护卫 | 90 | 3 | 格挡 / 盾击 / 急救 | 护卫 |
 | 2 | 刺客 | 60 | 3 | 中毒 / 重抽 / 爆发 | 刺客 |
 | 3 | 法师 | 65 | 3 | 冰冻 / 灼烧 / 全体攻击 | 法师 |
+| 4 | 猎人 | 70 | 3 | 猎网 / 回复 / 控场 | 猎人 |
+
+猎人的生命和能量需求里没有给，按 70 生命、3 能量设定。
 
 自定义英雄不占栏位：名称、定位、生命（20 到 200，步长 10）、能量（1 到 5）和卡牌列表由玩家填写，保存在会话里的 `HeroTemplate`，卡牌列表取自任意一套预设或自定义卡组。
 
@@ -704,14 +710,14 @@ class CardCatalog {
 };
 ```
 
-图鉴有 19 张牌，卡面只写短描述，详细解释（括号里的机制说明）只在点开卡牌时显示。表里的「卡面」即 `description`：
+图鉴有 22 张牌，卡面只写短描述，详细解释（括号里的机制说明）只在点开卡牌时显示。表里的「卡面」即 `description`：
 
 | 费用 | 卡牌（id） | 卡面 |
 | --- | --- | --- |
 | 0 | 疾走（`quick_step`） | 重抽 1 张牌 |
-| 0 | 狂袭（`frenzy`） | 重抽所有手牌 |
 | 0 | 肾上腺素（`adrenaline`，恢复牌，消耗） | 回满能量 |
 | 1 | 打击、防御 | 6伤、5防 |
+| 1 | 狂袭（`frenzy`） | 重抽所有手牌 |
 | 1 | 冰霜（`frost`） | 4伤 冰冻 |
 | 1 | 火花（`spark`，火属性） | 4伤 灼烧 |
 | 1 | 毒刃（`poisoned_blade`） | 2伤 中毒 |
@@ -722,10 +728,13 @@ class CardCatalog {
 | 2 | 雷击（`lightning`，所有敌人） | 4伤×n |
 | 2 | 七伤拳（`seven_wounds`） | 12伤 自伤4 |
 | 2 | 藤甲（`rattan_armor`，装备牌） | 10防 荆棘 |
+| 2 | 猎网（`hunting_net`） | 6伤 眩晕，飞行怪无法闪避 |
+| 2 | 茹毛饮血（`blood_feast`，恢复牌，打敌人） | 4伤 回4血 回1能量 |
 | 3 | 铜墙铁壁（`iron_wall`） | 20防 固守 |
 | 3 | 重整旗鼓（`regroup`，恢复牌） | 清除负面状态 |
 | 3 | 全神贯注（`focus`） | 9伤 专注 |
 | 3 | 自在极意（`ultra_instinct`） | 5防 心流 |
+| 3 | 金钟罩（`golden_bell`，装备牌，消耗） | 无敌：下一回合内无视所有伤害 |
 
 数值表里放不进列的效果（冰冻、灼烧、范围、消耗、火属性等）在 `BuildEntries()` 里按 id 单独补上，保持表格可读。
 
@@ -754,6 +763,7 @@ class DeckLibrary {                             // 玩家自建的卡组
 | 2 | 护卫 | 打击×4、防御×4、盾击、急救 |
 | 3 | 刺客 | 打击×5、防御×3、毒刃、疾走 |
 | 4 | 法师 | 打击×3、防御×4、冰霜、火花、雷击 |
+| 5 | 猎人 | 打击×4、防御×4、猎网、茹毛饮血 |
 
 自定义卡组保存为按行的 `key=value` 文本（第一行 `STS-DECKS 1`，`deck=` 开始一套，其后 `name=`、可重复的 `card=`），转义规则与地图文件相同，未知 key 被忽略。文件位置为 `FileUtils::getWritablePath() + "deck_library.txt"`，由 `scenes/session.cc` 读写，`gallery/` 本身不接触文件系统。
 
@@ -910,9 +920,9 @@ class DeckLibrary {                             // 玩家自建的卡组
 - **敌人图册** `scenes/enemy_gallery_scene`：左侧列出图册里的敌人，被选中的用「【】」标出；右侧显示名称、标签行（`TagLine`，如「【Boss怪】【飞行怪】【特攻怪】」）、满血的血条（直接复用 `HpBar`）、生命值上限和「行动模式」文字（`DescribeAction`）。列表里每行 50 像素高，8 个敌人放得下。
 - **选英雄** `scenes/character_select_scene`：放在 `HorizontalScrollArea` 里，并排 4 个 260×400 的英雄卡片和最右侧虚线加号的「自定义英雄」模块。卡片显示栏位、名称、生命、能量、定位、预设卡组名称与构成（如「打击×4 防御×4 …」）、张数；点击记下英雄（`SetSelectedHero`）并进入选地图。
 - **自定义英雄** `scenes/custom_hero_scene`：名称和定位用 `TextInput`，生命（20–200，步长 10）和能量（1–5）用「－」「＋」调整，下方 `ScrollArea` 列出所有预设与自定义卡组供选一套。自定义卡组行有「删除」，要点两次确认，预设卡组不能删。名称为空或没选卡组时在页面上红字提示；确认后 `SetSelectedHero` 并进入选地图。自定义英雄只存在于本次会话，不写文件。
-- **商店** `scenes/shop_scene`（2.8）：顶部显示金币、生命和牌组张数，四行按钮对应恢复药水（4 金币，恢复 10% 生命上限）、力量药水（8，下一场战斗前 5 回合伤害 +1）、魔法药水（8，随机加入冰霜、火花或雷击，提示里写出是哪张）、藤甲（6）。点击调用 `Run::Buy`，成功与失败（金币不足、生命已满、已有力量药水）都在下方用一行字说明；「离开商店」调用 `LeaveShop` 回到地图。
-- **卡牌图册** `scenes/card_gallery_scene`：每行 7 张，用 `CardView` 画出图鉴里的 19 张牌（卡面短描述；攻击红、技能蓝、恢复绿、装备灰）；点一张弹出放大预览，显示 `detail` 完整说明；右侧「卡组」图标进入卡组页。
-- **卡组页** `scenes/deck_scene`：`ScrollArea` 里列出 4 套预设卡组和玩家的自定义卡组，点一套看全部卡牌，详情页里点一张牌（再点取消）会在卡牌网格左侧显示它的完整注释（`CardEntry::detail`，与卡面文字相同的牌显示「没有特殊注释」）；自定义卡组的详情页有「删除」，要点两次确认；列表末尾虚线的「新建自定义卡组」进入编辑页。
+- **商店** `scenes/shop_scene`（2.8）：顶部显示金币、生命和牌组张数，六行按钮对应恢复药水（4 金币，恢复 10% 生命上限）、力量药水（8，下一场战斗前 5 回合伤害 +1）、魔法药水（8，随机加入冰霜、火花或雷击，提示里写出是哪张）、藤甲（6）、肾上腺素（4）、金钟罩（10）。点击调用 `Run::Buy`，成功与失败（金币不足、生命已满、已有力量药水）都在下方用一行字说明；「离开商店」调用 `LeaveShop` 回到地图。
+- **卡牌图册** `scenes/card_gallery_scene`：每行 8 张（共 3 行），用 `CardView` 画出图鉴里的 22 张牌（卡面短描述；攻击红、技能蓝、恢复绿、装备灰）；点一张弹出放大预览，显示 `detail` 完整说明；右侧「卡组」图标进入卡组页。
+- **卡组页** `scenes/deck_scene`：`ScrollArea` 里列出 5 套预设卡组和玩家的自定义卡组，点一套看全部卡牌，详情页里点一张牌（再点取消）会在卡牌网格左侧显示它的完整注释（`CardEntry::detail`，与卡面文字相同的牌显示「没有特殊注释」）；自定义卡组的详情页有「删除」，要点两次确认；列表末尾虚线的「新建自定义卡组」进入编辑页。
 - **自定义卡组编辑** `scenes/custom_deck_scene`：名称输入框加全部图鉴卡牌，点卡牌加一张，卡上有「−」减一张，总数最多 20；「保存」调用 `DeckLibrary::AddDeck` 并由 `SaveDecks()` 写文件，名称为空或没有牌时红字提示。
 - **选地图** `scenes/map_select_scene`：列出沙盒里的地图，每页 5 个；`PlayProblem()` 不为空的地图变暗并在旁边显示原因；点击可玩的地图 → `StartNewRun(栏位, 地图)` → 关卡地图。
 - **地图沙盒** `scenes/sandbox_scene`：地图列表（每页 5 个）；点名字进入地图页面；「删除」要点两次（第二次按钮变为「确认删除？」）；「新增地图」建一张新地图，里面有一个第 1 层关卡，建好即可游玩。
