@@ -33,6 +33,8 @@ class DeckScene : public RebuildableScene {
 
   cocos2d::Node* content_ = nullptr;  // Owned by this scene's children.
   int selected_ = -1;  // Index into AllDecks(), -1 for the list.
+  // Custom deck whose delete button is waiting for a second click.
+  int pending_delete_id_ = -1;
 };
 
 }  // namespace sts::scenes

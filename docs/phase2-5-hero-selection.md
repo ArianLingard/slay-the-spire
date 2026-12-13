@@ -56,6 +56,13 @@ hero.card_ids = 卡组.card_ids;
 
 自定义英雄的卡组通过 `card_ids` 直接携带，不依赖 `deck_id`。原因是预设卡组和自定义卡组的 id 都从 1 开始，单靠 id 无法区分来源。
 
+## 卡组详情页删除
+
+- 「卡牌图册 → 卡组」的详情页里，自定义卡组右上角显示「删除卡组」按钮；是否自定义由 `selected_` 是否落在 `PresetDecks()` 之后判断，预设卡组没有按钮。
+- 第一次点击变为「确认删除？」，并在卡牌上方显示红字提示；第二次点击调用 `DeckLibrary::RemoveDeck(id)`、立即 `SaveDecks()` 并返回卡组列表。
+- 返回卡组、切换到另一套卡组时都会清除待确认状态，避免确认按钮残留到别的卡组上。
+- 卡组列表页的副标题会提示「自定义卡组可在详情页删除」，让入口更容易发现。
+
 ## 数据链
 
 ```text
@@ -87,6 +94,7 @@ CharacterSelectScene / CustomHeroScene
 | 场景管理 | `Classes/scenes/scene_manager.h/.cc` | `kCustomHero`、`CustomHeroScene`、模板版 `StartNewRun` |
 | 选英雄 | `Classes/scenes/character_select_scene.h/.cc` | 横向卡片、卡组构成、虚线加号模块 |
 | 自定义英雄 | `Classes/scenes/custom_hero_scene.h/.cc` | 名称、定位、生命、能量、卡组选择；自定义卡组删除 |
+| 卡组图册 | `Classes/scenes/deck_scene.h/.cc` | 详情页的「删除卡组」入口，二次确认后删除并返回列表 |
 | 卡组库 | `Classes/gallery/deck_library.h/.cc` | `RemoveDeck(id)`，删除后 id 不回收 |
 | 按钮 | `Classes/ui/menu_button.h/.cc` | `SetText`，用于「删除 / 确认删除？」切换 |
 | 选择地图 | `Classes/scenes/map_select_scene.cc` | 使用 `SelectedHero()` 开局 |

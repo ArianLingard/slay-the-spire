@@ -156,6 +156,7 @@ void DeckScene::Rebuild() {
   const std::vector<gallery::DeckEntry> decks = AllDecks();
   if (selected_ >= static_cast<int>(decks.size())) {
     selected_ = -1;
+    pending_delete_id_ = -1;
   }
   if (selected_ >= 0) {
     BuildDetail(content_, decks);
@@ -167,7 +168,9 @@ void DeckScene::Rebuild() {
 void DeckScene::BuildList(cocos2d::Node* parent,
                           const std::vector<gallery::DeckEntry>& decks) {
   ui::AddHeading(parent, "卡组");
-  ui::AddLeftLabel(parent, "五种英雄卡组，点击查看；滚到底部可新建自定义卡组",
+  ui::AddLeftLabel(parent,
+                   "五种英雄卡组与自定义卡组，点击查看；自定义卡组可在详情页"
+                   "删除，滚到底部可新建",
                    ui::kSmallFontSize, ui::MutedTextColor(),
                    cocos2d::Vec2(120.0f, 612.0f));
 
@@ -195,6 +198,7 @@ void DeckScene::BuildList(cocos2d::Node* parent,
         cocos2d::Vec2(560.0f, y),
         [this, i]() {
           selected_ = static_cast<int>(i);
+          pending_delete_id_ = -1;
           RequestRebuild();
         },
         10.0f);
@@ -225,11 +229,40 @@ void DeckScene::BuildDetail(cocos2d::Node* parent,
                      cocos2d::Vec2(130.0f, 665.0f),
                      [this]() {
                        selected_ = -1;
+                       pending_delete_id_ = -1;
                        RequestRebuild();
                      },
                      24.0f);
   ui::AddLabel(parent, ui::Shorten(deck.name, 16), 44.0f, ui::TitleColor(),
                cocos2d::Vec2(center_x, 665.0f));
+
+  const bool custom =
+      selected_ >= static_cast<int>(gallery::PresetDecks().size());
+  if (custom) {
+    const int deck_id = deck.id;
+    ui::AddSizedButton(
+        parent,
+        pending_delete_id_ == deck_id ? "确认删除？" : "删除卡组",
+        cocos2d::Size(200.0f, 52.0f), cocos2d::Vec2(1150.0f, 665.0f),
+        [this, deck_id]() {
+          if (pending_delete_id_ == deck_id) {
+            if (Decks().RemoveDeck(deck_id)) {
+              SaveDecks();
+            }
+            pending_delete_id_ = -1;
+            selected_ = -1;
+          } else {
+            pending_delete_id_ = deck_id;
+          }
+          RequestRebuild();
+        },
+        24.0f);
+    if (pending_delete_id_ == deck_id) {
+      ui::AddLabel(parent, "再次点击「确认删除？」删除该卡组，删除后不可恢复",
+                   18.0f, ui::WarningColor(),
+                   cocos2d::Vec2(center_x, 575.0f));
+    }
+  }
 
   std::string subtitle = deck.description + "    共 " +
                          std::to_string(deck.card_ids.size()) + " 张";
