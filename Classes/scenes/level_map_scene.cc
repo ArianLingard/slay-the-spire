@@ -59,7 +59,8 @@ bool LevelMapScene::Init() {
                cocos2d::Vec2(center_x, 660.0f));
   ui::AddLabel(this,
                hero.name() + "  生命 " + std::to_string(hero.hp()) + "/" +
-                   std::to_string(hero.max_hp()) + "    牌组 " +
+                   std::to_string(hero.max_hp()) + "    金币 " +
+                   std::to_string(run->gold()) + "    牌组 " +
                    std::to_string(run->deck().total_cards()) + " 张",
                ui::kBodyFontSize, ui::MutedTextColor(),
                cocos2d::Vec2(center_x, 605.0f));
@@ -130,6 +131,8 @@ bool LevelMapScene::Init() {
           }
           if (current->EnterLevel(id) != nullptr) {
             GoTo(SceneId::kGame);
+          } else if (current->EnterRest(id)) {
+            GoTo(SceneId::kShop);
           } else if (current->PassLevel(id)) {
             GoTo(SceneId::kLevelMap);  // Show the updated map.
           }

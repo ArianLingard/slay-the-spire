@@ -5,6 +5,7 @@
 > - 2.2 完整多关卡战斗流程：在 2.1 之上扩展为多敌人、多关卡，英雄生命与卡组跨关卡保留。
 > - 2.3 沙盒系统：地图沙盒（地图是以「起点」为唯一源点、只连相邻层的分层有向无环图，每个关卡可设置模板与敌人）、敌人图册，以及进入游戏后「先选英雄、再选地图」。
 > - 2.4–2.7 卡牌与英雄：19 张图鉴卡牌与 4 套预设卡组、自定义卡组；状态系统（易伤、虚弱、中毒、灼烧、冰冻、眩晕、固守、专注、心流、荆棘等）；四名预设英雄与自定义英雄；敌人图册扩充到 7 种并新增敌人卡组；沙盒地图编辑器改为拖放建点、拖线连接、同层换位。
+> - 2.8 闯关精进：选中卡牌在卡组页显示注释，恢复牌（绿）与装备牌（灰）两种新颜色；敌人分杂鱼怪、普通怪、精英怪、Boss怪四种标签并调整数值；战斗胜利后按标签发金币、给 3 张新卡可选，休息点可用金币买补给。
 > 不涉及遗物、联机。文中凡标注「（2.2）」「（2.3）」「（2.7）」等的是该阶段新增或改动的部分。
 > 代码标准与命名遵循 `AGENTS.md` 指向的 Google C++ Style Guide（C++17）。所有新代码放在 `sts` 命名空间下，文件后缀 `.cc`/`.h`。
 
@@ -320,6 +321,8 @@ class Deck {
   Deck(std::vector<std::unique_ptr<Card>> starting_cards, std::uint32_t seed);
 
   void Reset();                 // 全部收回抽牌堆并洗牌
+  void AddCard(std::unique_ptr<Card> card);        // （2.8）永久加入牌组（进抽牌堆）
+  std::vector<std::string> AllCardNames() const;   // （2.8）四堆里所有牌的名字
   int Draw(int count);          // 抽牌堆空时把弃牌堆洗回；两堆都空或手牌满 10 张就停
   bool PlayCard(std::size_t index, Hero& hero,
                 const std::vector<Combatant*>& targets, BattleLog& log,
@@ -387,6 +390,8 @@ class Battle {
   // （2.7）疾走打出后进入等待状态，玩家点一张手牌后调用；没有待选时返回 false。
   bool ChooseRedraw(std::size_t hand_index);
   bool awaiting_redraw() const;
+  // （2.8）力量药水：开战前调用，英雄前 `turns` 回合每次攻击多 `amount` 点伤害。
+  void GrantStrength(int amount, int turns);
 
   BattlePhase phase() const;   bool IsOver() const;   int turn() const;
   const Hero& hero() const;
@@ -467,7 +472,7 @@ class MapDef {
 
 **手动高度与整理连线**（2.7）：`layout_y` 缺省为 -1，表示按层内顺序自动排布；编辑器第一次拖入节点或移动节点时，会先把已有节点当前的高度固定下来，避免新增节点引起重排。`SwapRows(a, b)` 只接受同层、都已有 `layout_y` 的两个不同节点，交换它们的高度。`ReduceCrossings(column_pitch, node_width)` 供「适应」按钮调用：按每条连线的两端坐标，用水平重叠区间内两端高度差的符号是否相反数交叉（共用端点不算），第 1 层位置不动，依次尝试第 2 层起各层内的两两交换，再对各层的排列做有预算的组合搜索（最多约 10000 次候选，并随连线数缩小）；只有交叉数减少才改写 `layout_y` 并返回 `true`。
 
-**关卡模板的实现程度**：6 种模板都能在沙盒里选择和设置；战斗类（普通、精英、Boss）在游戏里按战斗处理；休息点、宝箱、特殊事件目前只是占位，游戏里到达后点击直接通过（见 2.11 的 `PassLevel`）。
+**关卡模板的实现程度**：6 种模板都能在沙盒里选择和设置；战斗类（普通、精英、Boss）在游戏里按战斗处理；休息点有商店（见 2.11 的 `EnterRest` / `Buy`）；宝箱、特殊事件目前只是占位，游戏里到达后点击直接通过（见 2.11 的 `PassLevel`）。
 
 ### 2.9 `EnemyCatalog` 与 `EnemyDeckCatalog`——敌人图册与敌人卡组（`sandbox/enemy_catalog.h/.cc`、`enemy_deck.h/.cc`，2.3；2.7 扩充）
 
@@ -543,7 +548,13 @@ struct Settlement {              // 一场战斗结束后的结算
   int hero_hp = 0;
   int hero_max_hp = 0;
   bool run_finished = false;     // 通关最后一关或失败
+  int gold_earned = 0;           // （2.8）本关金币：每个敌人按标签 1/2/5/20
+  int gold_total = 0;
 };
+
+enum class ShopItem { kHealPotion, kStrengthPotion, kMagicPotion, kRattanArmor };
+struct PurchaseResult { bool ok; std::string message; };   // message 是一句提示
+struct RewardCard { std::string card_id; bool taken; };    // 图鉴 id
 
 class Run {
  public:
@@ -566,7 +577,7 @@ class Run {
   // 造出该关的 Battle（敌人由 id 经图册造出，重名的加「甲、乙」后缀），
   // 进入 kInBattle。
   combat::Battle* EnterLevel(int id);
-  // （2.3）休息点、宝箱、特殊事件暂未实现：直接记为通过，开放后继关卡；
+  // （2.3）宝箱、特殊事件暂未实现（休息点见 EnterRest）：直接记为通过，开放后继关卡；
   // 没有后继则通关。对战斗类关卡或不可选的关卡返回 false。
   bool PassLevel(int id);
   combat::Battle* battle();
@@ -575,7 +586,19 @@ class Run {
   // 战斗结束后调用：记录结果、推进状态。战斗未结束返回 nullptr；重复调用
   // 返回同一份结算，不会重复推进。
   const Settlement* Settle();
+
+  // （2.8）金币、战斗后选牌、休息点商店。
+  int gold() const;
+  const std::vector<RewardCard>& reward_cards() const;   // 最多 3 张，进下一关前有效
+  bool TakeRewardCard(std::size_t index);                // 加入牌组，每张只能拿一次
+  bool EnterRest(int id);          // 进入可选的休息点，开放 Buy；本关尚未通过
+  PurchaseResult Buy(ShopItem item);
+  bool LeaveRest();                // 通过休息点，开放后继
+  int resting_level() const;       // 正在逛的休息点，没有为 -1
+  bool strength_potion_pending() const;
 };
+int ShopPrice(ShopItem item);      // 4 / 8 / 8 / 6
+const char* ShopItemName(ShopItem item);
 ```
 
 状态转移：
@@ -591,13 +614,15 @@ kChoosingLevel --EnterLevel(id)--> kInBattle --Settle(胜, 还有后继)--> kCho
 1. 战斗没结束返回 `nullptr`；已经结算过直接返回上次的结果。
 2. 读取 `Battle::summary()`、英雄当前生命，写入 `Settlement`。
 3. 英雄**生命原样保留**，清空护盾与全部状态（`ClearStatuses`）、回满能量（它们只属于单场战斗）。
-4. 失败 → `kLost`，可选关卡清空；胜利 → 把本关加入 `cleared_levels_`，可选关卡设为本关的 `next`；`next` 为空则 `kWon`，否则回到 `kChoosingLevel`。
+4. （2.8）胜利时把本关敌人的 `GoldForTag` 之和加进金币并写入 `Settlement`；本关之后还有后继关卡时，用 `RollRewards` 从图鉴里挑 3 张名字不在牌组里的牌（用 `Run` 自己的随机数打乱）。
+5. 失败 → `kLost`，可选关卡清空；胜利 → 把本关加入 `cleared_levels_`，可选关卡设为本关的 `next`；`next` 为空则 `kWon`，否则回到 `kChoosingLevel`。
 
 **持续状态如何保证：**
 
 | 状态 | 保存在 | 跨关卡行为 |
 | --- | --- | --- |
 | 英雄生命 | `Run::hero_` | 不回血，下一关带着剩余生命进入 |
+| 金币、待用的力量药水 | `Run::gold_`、`strength_potion_pending_` | 一直保留；力量药水在下一次 `EnterLevel` 时交给 `Battle::GrantStrength(1, 5)` 并清除 |
 | 卡组 | `Run::deck_` | 同一个 `Deck`，下一场 `Reset()` 把手牌、弃牌堆、消耗堆收回抽牌堆再洗牌 |
 | 手牌 | `Deck` | 回合结束整手弃掉；战斗结束后下一场开始前被收回，不会残留 |
 | 能量 | `Hero` | 每个玩家回合开始回满，结算时也回满 |
@@ -739,7 +764,7 @@ class DeckLibrary {                             // 玩家自建的卡组
 **`Start()`**
 
 1. 记录开局英雄生命（供结算算损失），写日志「战斗开始：英雄 对阵 敌人们」。
-2. `deck_.Reset()`：把全部卡牌收回抽牌堆并洗牌。
+2. `deck_.Reset()`：把全部卡牌收回抽牌堆并洗牌。若 `GrantStrength` 设过加成，英雄获得对应力量；第 `turns + 1` 回合开始时用 `RemoveStrength` 收回。
 3. 对每个敌人调用 `ChooseNextIntent(hero)`，供玩家查看第一个意图。
 4. 进入 `BeginPlayerTurn()`。
 
@@ -781,8 +806,8 @@ class DeckLibrary {                             // 玩家自建的卡组
 **跑局流程**（2.2，由 `Run` 与场景配合完成）：
 
 1. （2.3）主菜单点「开始单机游戏」→ 选预设英雄，或点最右边的「自定义英雄」创建 → 选地图（沙盒里可玩的地图）→ 新建 `Run(seed, 英雄配置, 地图副本)` → 关卡地图：起点是固定入口，不是关卡，一开始可选的是第 1 层的所有分支。
-2. 点战斗类关卡 → `Run::EnterLevel(id)` → 进入战斗界面，`Battle::Start()`；点休息点 / 宝箱 / 特殊事件 → `Run::PassLevel(id)` 直接通过，回到地图。
-3. 战斗结束 → 界面调用 `Run::Settle()` → 显示结算（用时回合数、打出牌数、击败敌人数、剩余/损失生命）。
+2. 点战斗类关卡 → `Run::EnterLevel(id)` → 进入战斗界面，`Battle::Start()`；点休息点 → `Run::EnterRest(id)` → 商店页，「离开休息点」调用 `LeaveRest`；点宝箱 / 特殊事件 → `Run::PassLevel(id)` 直接通过，回到地图。
+3. 战斗结束 → 界面调用 `Run::Settle()` → 显示结算（用时回合数、打出牌数、击败敌人数、剩余/损失生命、获得金币），胜利且还有后继时在结算下方列出 3 张可选新卡，点一张就 `TakeRewardCard`，已拿的变灰。
 4. 胜利且还有后继 →「选择下一关」回到地图，已通过的关卡变暗，只剩刚通过关卡的后继可点（汇合的关卡可以从任一前驱进入）；最后一关胜利显示「通关」；失败显示「失败」并可「重新开始」（用同一份英雄配置和同一张地图新建 `Run`，自定义英雄也保留自己的名称、属性和卡组）；最后一关是非战斗关卡时，通过后直接在地图页显示「通关」。
 
 ---
@@ -828,7 +853,7 @@ class DeckLibrary {                             // 玩家自建的卡组
 | 左上方日志区 | `BattleLog::Last(4)` | 每次 `on_changed` |
 | 屏幕中部 | 一句反馈：最近一次操作结果，或「已选择「X」，请点击…」的提示；等待重抽时提示「请点击一张手牌重抽」；拒绝用红字 | 每次 `on_changed` |
 | 右上角 | （2.2）「关卡：标题」与「返回主菜单」 | 进入战斗时 |
-| 战斗结束 | 覆盖层显示「胜利 / 失败 / 通关」与结算数据；按钮：胜利有后继→「选择下一关」；通关或失败→「重新开始」；另有「返回主菜单」 | 进入 `kVictory`/`kDefeat` 时调用一次 `Run::Settle()` |
+| 战斗结束 | 覆盖层显示「胜利 / 失败 / 通关」、结算数据、获得金币和 3 张可选新卡；按钮：胜利有后继→「选择下一关」；通关或失败→「重新开始」；另有「返回主菜单」 | 进入 `kVictory`/`kDefeat` 时调用一次 `Run::Settle()` |
 
 牌堆行显示「抽牌堆 / 弃牌堆 / 消耗堆」张数。等待重抽时「结束回合」按钮禁用。
 
@@ -847,7 +872,7 @@ class DeckLibrary {                             // 玩家自建的卡组
 **（2.2）关卡地图场景** `scenes/level_map_scene.h/.cc`：
 
 - 左边是「起点」框（不可点，它不是关卡），向第 1 层的每个关卡连线；其后每一层一列、同列竖向排开，连线带箭头圆点。每个关卡只显示名字和类型（如「普通战斗」），不显示敌人，已通过的在类型后加「（已通过）」。
-- 只有 `Run::available_levels()` 里的关卡按钮可点，其余（未解锁、已通过）变暗；点击调用 `Run::EnterLevel(id)`，成功才切换到战斗场景；非战斗关卡走 `Run::PassLevel`。
+- 只有 `Run::available_levels()` 里的关卡按钮可点，其余（未解锁、已通过）变暗；点击调用 `Run::EnterLevel(id)`，成功才切换到战斗场景；休息点走 `Run::EnterRest` 进商店，其余非战斗关卡走 `Run::PassLevel`；页头显示金币。
 - 顶部显示英雄当前/最大生命与牌组张数，用来看到生命是否被带入下一关。
 - **缩放与平移**（2.3 再次修订）：地图放进 `ui/map_viewport` 的 `MapViewport`（裁剪窗口）。地图按自然大小排好后，用户可以用鼠标滚轮以光标为中心放大缩小（0.15 到 3 倍），用拖动空白处、鼠标中键或右键拖动、方向键横向和纵向平移，也可以点右上角的「－」「＋」「适应」（适应=整张显示，最大 1 倍）。用户没有操作过时自动适应；缩放和平移状态存在 `MapViewState`，场景重建后保留。地图小于窗口时居中，大于窗口时限制平移范围。`MenuButton` 对窗口外的部分不响应点击和悬停（`MapViewport::IsClippedOut`）。地图页面（沙盒）使用同一套 `LayoutMap` + `MapViewport`。
 
@@ -867,6 +892,7 @@ class DeckLibrary {                             // 玩家自建的卡组
 - **敌人图册** `scenes/enemy_gallery_scene`：左侧列出图册里的敌人，被选中的用「【】」标出；右侧显示名称、标签（杂鱼怪、普通怪、精英怪、Boss怪）、满血的血条（直接复用 `HpBar`）、生命值上限和「行动模式」文字（`DescribeAction`）。右上角「敌人卡组」进入 `scenes/enemy_deck_scene`：左边是 7 套预设阵容，右边是选中阵容的成员，只读。
 - **选英雄** `scenes/character_select_scene`：放在 `HorizontalScrollArea` 里，并排 4 个 260×400 的英雄卡片和最右侧虚线加号的「自定义英雄」模块。卡片显示栏位、名称、生命、能量、定位、预设卡组名称与构成（如「打击×4 防御×4 …」）、张数；点击记下英雄（`SetSelectedHero`）并进入选地图。
 - **自定义英雄** `scenes/custom_hero_scene`：名称和定位用 `TextInput`，生命（20–200，步长 10）和能量（1–5）用「－」「＋」调整，下方 `ScrollArea` 列出所有预设与自定义卡组供选一套。自定义卡组行有「删除」，要点两次确认，预设卡组不能删。名称为空或没选卡组时在页面上红字提示；确认后 `SetSelectedHero` 并进入选地图。自定义英雄只存在于本次会话，不写文件。
+- **商店** `scenes/shop_scene`（2.8）：顶部显示金币、生命和牌组张数，四行按钮对应恢复药水（4 金币，恢复 10% 生命上限）、力量药水（8，下一场战斗前 5 回合伤害 +1）、魔法药水（8，随机加入冰霜、火花或雷击，提示里写出是哪张）、藤甲（6）。点击调用 `Run::Buy`，成功与失败（金币不足、生命已满、已有力量药水）都在下方用一行字说明；「离开休息点」调用 `LeaveRest` 回到地图。
 - **卡牌图册** `scenes/card_gallery_scene`：每行 7 张，用 `CardView` 画出图鉴里的 19 张牌（卡面短描述；攻击红、技能蓝、恢复绿、装备灰）；点一张弹出放大预览，显示 `detail` 完整说明；右侧「卡组」图标进入卡组页。
 - **卡组页** `scenes/deck_scene`：`ScrollArea` 里列出 4 套预设卡组和玩家的自定义卡组，点一套看全部卡牌，详情页里点一张牌（再点取消）会在卡牌网格左侧显示它的完整注释（`CardEntry::detail`，与卡面文字相同的牌显示「没有特殊注释」）；自定义卡组的详情页有「删除」，要点两次确认；列表末尾虚线的「新建自定义卡组」进入编辑页。
 - **自定义卡组编辑** `scenes/custom_deck_scene`：名称输入框加全部图鉴卡牌，点卡牌加一张，卡上有「−」减一张，总数最多 20；「保存」调用 `DeckLibrary::AddDeck` 并由 `SaveDecks()` 写文件，名称为空或没有牌时红字提示。

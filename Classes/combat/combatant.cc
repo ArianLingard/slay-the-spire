@@ -110,6 +110,10 @@ void Combatant::AddStrength(int stacks) {
   strength_ += std::max(0, stacks);
 }
 
+void Combatant::RemoveStrength(int stacks) {
+  strength_ = std::max(0, strength_ - std::max(0, stacks));
+}
+
 void Combatant::AddDexterity(int stacks) {
   dexterity_ += std::max(0, stacks);
 }

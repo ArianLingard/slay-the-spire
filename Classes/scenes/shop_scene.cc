@@ -1,0 +1,132 @@
+// Copyright 2026 The Spire Echoes Authors.
+// Licensed under the MIT License.
+
+#include "scenes/shop_scene.h"
+
+#include <memory>
+#include <new>
+#include <string>
+
+#include "cocos2d.h"
+#include "run/run.h"
+#include "scenes/scene_manager.h"
+#include "ui/scene_widgets.h"
+#include "ui/ui_theme.h"
+
+namespace sts::scenes {
+
+namespace {
+
+struct ShopRow {
+  run::ShopItem item;
+  const char* effect;
+};
+
+const ShopRow kRows[] = {
+    {run::ShopItem::kHealPotion, "恢复 10% 的生命值上限"},
+    {run::ShopItem::kStrengthPotion, "下一场战斗的前 5 回合，所有伤害 +1"},
+    {run::ShopItem::kMagicPotion, "牌组加入一张冰霜、火花或雷击（随机）"},
+    {run::ShopItem::kRattanArmor, "牌组加入一张藤甲"},
+};
+
+constexpr float kRowX = 640.0f;
+constexpr float kFirstRowY = 465.0f;
+constexpr float kRowStep = 78.0f;
+
+}  // namespace
+
+ShopScene* ShopScene::Create() {
+  const std::shared_ptr<run::Run> run = CurrentRun();
+  if (run == nullptr || run->resting_level() < 0) {
+    return nullptr;
+  }
+  auto* scene = new (std::nothrow) ShopScene();
+  if (scene != nullptr && scene->Init()) {
+    scene->autorelease();
+    return scene;
+  }
+  delete scene;
+  return nullptr;
+}
+
+bool ShopScene::Init() {
+  if (!cocos2d::Scene::init()) {
+    return false;
+  }
+  ui::AddBackground(this);
+  ui::AddHeading(this, "休息点商店");
+  Rebuild();
+  return true;
+}
+
+void ShopScene::Rebuild() {
+  if (content_ != nullptr) {
+    content_->removeFromParent();
+  }
+  content_ = cocos2d::Node::create();
+  addChild(content_);
+
+  const std::shared_ptr<run::Run> run = CurrentRun();
+  if (run == nullptr) {
+    return;
+  }
+  const combat::Hero& hero = run->hero();
+  const float center_x = ui::kDesignWidth / 2.0f;
+  ui::AddLabel(content_,
+               "金币 " + std::to_string(run->gold()) + "    生命 " +
+                   std::to_string(hero.hp()) + "/" +
+                   std::to_string(hero.max_hp()) + "    牌组 " +
+                   std::to_string(run->deck().total_cards()) + " 张",
+               ui::kBodyFontSize, ui::TitleColor(),
+               cocos2d::Vec2(center_x, 600.0f));
+  ui::AddLabel(content_,
+               run->strength_potion_pending()
+                   ? "力量药水已备好，将在下一场战斗生效"
+                   : "在休息点可以用金币购买补给",
+               ui::kSmallFontSize, ui::MutedTextColor(),
+               cocos2d::Vec2(center_x, 555.0f));
+
+  for (std::size_t i = 0; i < sizeof(kRows) / sizeof(kRows[0]); ++i) {
+    const ShopRow& row = kRows[i];
+    const float y = kFirstRowY - kRowStep * static_cast<float>(i);
+    const std::string label = std::string(run::ShopItemName(row.item)) +
+                              "    " +
+                              std::to_string(run::ShopPrice(row.item)) +
+                              " 金币";
+    const run::ShopItem item = row.item;
+    ui::AddSizedButton(
+        content_, label, cocos2d::Size(360.0f, 62.0f),
+        cocos2d::Vec2(kRowX - 330.0f, y),
+        [this, item]() {
+          const std::shared_ptr<run::Run> current = CurrentRun();
+          if (current == nullptr) {
+            return;
+          }
+          const run::PurchaseResult result = current->Buy(item);
+          message_ = result.message;
+          message_ok_ = result.ok;
+          RequestRebuild();
+        },
+        26.0f);
+    ui::AddLeftLabel(content_, row.effect, ui::kSmallFontSize + 2.0f,
+                     ui::TextColor(), cocos2d::Vec2(kRowX - 120.0f, y));
+  }
+
+  if (!message_.empty()) {
+    ui::AddLabel(content_, message_, ui::kBodyFontSize,
+                 message_ok_ ? ui::TitleColor() : ui::WarningColor(),
+                 cocos2d::Vec2(center_x, 160.0f));
+  }
+  ui::AddSizedButton(content_, "离开休息点", cocos2d::Size(260.0f, 56.0f),
+                     cocos2d::Vec2(center_x, 70.0f),
+                     []() {
+                       const std::shared_ptr<run::Run> current = CurrentRun();
+                       if (current != nullptr) {
+                         current->LeaveRest();
+                       }
+                       GoTo(SceneId::kLevelMap);
+                     },
+                     26.0f);
+}
+
+}  // namespace sts::scenes

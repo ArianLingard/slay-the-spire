@@ -30,6 +30,23 @@ Deck::Deck(std::vector<std::unique_ptr<Card>> starting_cards,
            std::uint32_t seed)
     : draw_pile_(std::move(starting_cards)), rng_(seed) {}
 
+void Deck::AddCard(std::unique_ptr<Card> card) {
+  if (card != nullptr) {
+    draw_pile_.push_back(std::move(card));
+  }
+}
+
+std::vector<std::string> Deck::AllCardNames() const {
+  std::vector<std::string> names;
+  for (const auto* pile :
+       {&draw_pile_, &hand_, &discard_pile_, &exhaust_pile_}) {
+    for (const std::unique_ptr<Card>& card : *pile) {
+      names.push_back(card->name());
+    }
+  }
+  return names;
+}
+
 void Deck::Reset() {
   MoveAll(&hand_, &draw_pile_);
   MoveAll(&discard_pile_, &draw_pile_);

@@ -24,6 +24,7 @@
 #include "scenes/node_editor_scene.h"
 #include "scenes/sandbox_scene.h"
 #include "scenes/settings_scene.h"
+#include "scenes/shop_scene.h"
 
 namespace sts::scenes {
 
@@ -70,6 +71,8 @@ cocos2d::Scene* CreateScene(SceneId id) {
       return CustomDeckScene::Create();
     case SceneId::kGame:
       return GameScene::Create();
+    case SceneId::kShop:
+      return ShopScene::Create();
     case SceneId::kSettings:
       return SettingsScene::Create();
     case SceneId::kMultiplayer:

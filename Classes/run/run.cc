@@ -71,6 +71,23 @@ std::vector<std::unique_ptr<combat::Enemy>> BuildEnemies(
   return enemies;
 }
 
+constexpr std::size_t kRewardCardCount = 3;
+constexpr int kStrengthPotionBonus = 1;
+constexpr int kStrengthPotionTurns = 5;
+
+// The gold a cleared level pays: the weight of every enemy it held.
+int GoldForNode(const sandbox::NodeDef& node) {
+  const sandbox::EnemyCatalog& catalog = sandbox::EnemyCatalog::Default();
+  int gold = 0;
+  for (const std::string& id : node.enemy_ids) {
+    const sandbox::EnemyEntry* entry = catalog.Find(id);
+    if (entry != nullptr) {
+      gold += combat::GoldForTag(entry->spec.tag);
+    }
+  }
+  return gold;
+}
+
 }  // namespace
 
 std::vector<CardSpec> DeckRecipeForHero(const HeroTemplate& hero) {
@@ -144,7 +161,8 @@ Run::Run(std::uint32_t seed, HeroTemplate hero, sandbox::MapDef map)
       hero_(hero_template_.name, hero_template_.max_hp,
             hero_template_.base_energy),
       deck_(BuildStarterCards(hero_template_), seed),
-      map_(std::move(map)) {
+      map_(std::move(map)),
+      rng_(seed ^ 0x9e3779b9u) {
   // A preset template keeps its slot, so restarting a run still reports the
   // hero it came from. A custom hero carries its own cards and has no slot.
   if (hero_template_.card_ids.empty()) {
@@ -182,6 +200,11 @@ combat::Battle* Run::EnterLevel(int id) {
     return nullptr;
   }
   battle_ = std::make_unique<combat::Battle>(hero_, deck_, std::move(enemies));
+  rewards_.clear();
+  if (strength_potion_pending_) {
+    battle_->GrantStrength(kStrengthPotionBonus, kStrengthPotionTurns);
+    strength_potion_pending_ = false;
+  }
   current_level_ = id;
   settled_ = false;
   state_ = RunState::kInBattle;
@@ -192,8 +215,142 @@ bool Run::PassLevel(int id) {
   if (!CanEnter(id) || sandbox::IsBattleType(map_.Find(id)->type)) {
     return false;
   }
+  rewards_.clear();
   CompleteLevel(id);
   return true;
+}
+
+int ShopPrice(ShopItem item) {
+  switch (item) {
+    case ShopItem::kHealPotion:
+      return 4;
+    case ShopItem::kStrengthPotion:
+    case ShopItem::kMagicPotion:
+      return 8;
+    case ShopItem::kRattanArmor:
+      return 6;
+  }
+  return 0;
+}
+
+const char* ShopItemName(ShopItem item) {
+  switch (item) {
+    case ShopItem::kHealPotion:
+      return "恢复药水";
+    case ShopItem::kStrengthPotion:
+      return "力量药水";
+    case ShopItem::kMagicPotion:
+      return "魔法药水";
+    case ShopItem::kRattanArmor:
+      return "藤甲";
+  }
+  return "";
+}
+
+void Run::AddCatalogCard(const std::string& card_id) {
+  const gallery::CardEntry* entry =
+      gallery::CardCatalog::Default().Find(card_id);
+  if (entry != nullptr) {
+    deck_.AddCard(combat::MakeCard(gallery::ToCardSpec(*entry)));
+  }
+}
+
+void Run::RollRewards() {
+  rewards_.clear();
+  const std::vector<std::string> owned = deck_.AllCardNames();
+  std::vector<std::string> pool;
+  for (const gallery::CardEntry& entry :
+       gallery::CardCatalog::Default().entries()) {
+    if (std::find(owned.begin(), owned.end(), entry.name) == owned.end()) {
+      pool.push_back(entry.id);
+    }
+  }
+  std::shuffle(pool.begin(), pool.end(), rng_);
+  for (std::size_t i = 0; i < pool.size() && i < kRewardCardCount; ++i) {
+    rewards_.push_back(RewardCard{pool[i], false});
+  }
+}
+
+bool Run::TakeRewardCard(std::size_t index) {
+  if (state_ == RunState::kInBattle || index >= rewards_.size() ||
+      rewards_[index].taken) {
+    return false;
+  }
+  rewards_[index].taken = true;
+  AddCatalogCard(rewards_[index].card_id);
+  return true;
+}
+
+bool Run::EnterRest(int id) {
+  if (!CanEnter(id) || map_.Find(id)->type != sandbox::LevelType::kRest) {
+    return false;
+  }
+  rewards_.clear();
+  resting_level_ = id;
+  return true;
+}
+
+PurchaseResult Run::Buy(ShopItem item) {
+  PurchaseResult result;
+  if (resting_level_ < 0) {
+    result.message = "只有在休息点才能购买";
+    return result;
+  }
+  const int price = ShopPrice(item);
+  const std::string name = ShopItemName(item);
+  if (gold_ < price) {
+    result.message = "金币不足，" + name + "需要 " + std::to_string(price) +
+                     " 金币";
+    return result;
+  }
+  switch (item) {
+    case ShopItem::kHealPotion: {
+      if (hero_.hp() >= hero_.max_hp()) {
+        result.message = "生命已满，不需要恢复药水";
+        return result;
+      }
+      const int healed = hero_.Heal(std::max(1, hero_.max_hp() / 10));
+      result.message = "喝下恢复药水，恢复 " + std::to_string(healed) +
+                       " 点生命";
+      break;
+    }
+    case ShopItem::kStrengthPotion:
+      if (strength_potion_pending_) {
+        result.message = "已经有一瓶力量药水等着下一场战斗";
+        return result;
+      }
+      strength_potion_pending_ = true;
+      result.message = "买下力量药水，下一场战斗前 5 回合伤害 +1";
+      break;
+    case ShopItem::kMagicPotion: {
+      static const char* const kIds[] = {"frost", "spark", "lightning"};
+      std::uniform_int_distribution<int> pick(0, 2);
+      const std::string id = kIds[pick(rng_)];
+      AddCatalogCard(id);
+      const gallery::CardEntry* entry =
+          gallery::CardCatalog::Default().Find(id);
+      result.message = "魔法药水变成了「" +
+                       (entry != nullptr ? entry->name : id) +
+                       "」，已加入牌组";
+      break;
+    }
+    case ShopItem::kRattanArmor:
+      AddCatalogCard("rattan_armor");
+      result.message = "买下「藤甲」，已加入牌组";
+      break;
+  }
+  gold_ -= price;
+  result.ok = true;
+  return result;
+}
+
+bool Run::LeaveRest() {
+  if (resting_level_ < 0) {
+    return false;
+  }
+  const int id = resting_level_;
+  resting_level_ = -1;
+  return PassLevel(id);
 }
 
 void Run::CompleteLevel(int id) {
@@ -218,6 +375,14 @@ const Settlement* Run::Settle() {
   settlement_.summary = battle_->summary();
   settlement_.hero_hp = hero_.hp();
   settlement_.hero_max_hp = hero_.max_hp();
+  if (won) {
+    const sandbox::NodeDef* node = map_.Find(current_level_);
+    if (node != nullptr) {
+      settlement_.gold_earned = GoldForNode(*node);
+      gold_ += settlement_.gold_earned;
+    }
+  }
+  settlement_.gold_total = gold_;
 
   // Hp carries over; block, energy and statuses belong to a single battle.
   hero_.ClearBlock();
@@ -231,6 +396,9 @@ const Settlement* Run::Settle() {
     CompleteLevel(current_level_);
   }
   settlement_.run_finished = state_ != RunState::kChoosingLevel;
+  if (won && !settlement_.run_finished) {
+    RollRewards();
+  }
   return &settlement_;
 }
 

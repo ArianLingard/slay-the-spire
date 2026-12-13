@@ -27,6 +27,7 @@ enum class SceneId {
   kMapSelect,        // Pick the sandbox map to play.
   kLevelMap,         // The map of the running run.
   kGame,             // A battle.
+  kShop,             // The shop of a rest point.
   kSandbox,          // The list of sandbox maps.
   kMapEditor,        // One map's levels and connections.
   kNodeEditor,       // One level's settings.
