@@ -259,11 +259,18 @@ void NodeEditorScene::ShowEnemyPicker(int replace_index) {
                                           : "修改敌人：从图册里选一个",
                36.0f, ui::TitleColor(), cocos2d::Vec2(640.0f, 600.0f));
   const auto& entries = sandbox::EnemyCatalog::Default().entries();
+  // Up to four entries per column, so the list never reaches the cancel
+  // button as the catalog grows.
+  const bool split = entries.size() > 4;
+  const std::size_t rows = split ? 4 : entries.size();
   for (std::size_t i = 0; i < entries.size(); ++i) {
     const std::string id = entries[i].id;
+    const std::size_t column = i / rows;
+    const std::size_t row = i % rows;
+    const float x = split ? (column == 0 ? 430.0f : 860.0f) : 640.0f;
     ui::AddSizedButton(
-        overlay, EnemyLine(id), cocos2d::Size(420.0f, 60.0f),
-        cocos2d::Vec2(640.0f, 500.0f - 76.0f * static_cast<float>(i)),
+        overlay, EnemyLine(id), cocos2d::Size(380.0f, 60.0f),
+        cocos2d::Vec2(x, 500.0f - 70.0f * static_cast<float>(row)),
         [this, id, replace_index]() {
           sandbox::NodeDef* edited = node();
           if (edited != nullptr) {
@@ -305,13 +312,20 @@ void NodeEditorScene::ShowDeckPicker() {
   ui::AddLabel(overlay, "套用敌人卡组：整组替换当前敌人", 36.0f,
                ui::TitleColor(), cocos2d::Vec2(640.0f, 600.0f));
   const auto& decks = sandbox::EnemyDeckCatalog::Default().entries();
+  // Keep the list clear of the cancel button once the presets outgrow one
+  // column.
+  const bool split = decks.size() > 5;
+  const std::size_t rows = split ? 4 : decks.size();
   for (std::size_t i = 0; i < decks.size(); ++i) {
     const std::vector<std::string> ids = decks[i].enemy_ids;
+    const std::size_t column = i / rows;
+    const std::size_t row = i % rows;
+    const float x = split ? (column == 0 ? 320.0f : 960.0f) : 640.0f;
     ui::AddSizedButton(
         overlay,
         decks[i].name + "  " + sandbox::DescribeEnemyDeck(decks[i]),
-        cocos2d::Size(760.0f, 62.0f),
-        cocos2d::Vec2(640.0f, 500.0f - 76.0f * static_cast<float>(i)),
+        cocos2d::Size(split ? 600.0f : 760.0f, 62.0f),
+        cocos2d::Vec2(x, 500.0f - 70.0f * static_cast<float>(row)),
         [this, ids]() {
           sandbox::NodeDef* edited = node();
           if (edited != nullptr) {

@@ -20,7 +20,7 @@ namespace {
 
 constexpr float kListX = 300.0f;
 constexpr float kListFirstY = 540.0f;
-constexpr float kListStepY = 76.0f;
+constexpr float kListStepY = 68.0f;
 constexpr float kDetailX = 900.0f;
 
 constexpr float kMemberLeft = 590.0f;

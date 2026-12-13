@@ -24,6 +24,7 @@ using sts::combat::AttackCard;
 using sts::combat::Battle;
 using sts::combat::BattleLog;
 using sts::combat::BattlePhase;
+using sts::combat::Brute;
 using sts::combat::Card;
 using sts::combat::DefendCard;
 using sts::combat::Deck;
@@ -360,6 +361,20 @@ void TestShellbackBlockAbsorbsHeroAttack() {
   f.battle.TryPlayCard(0, Target::OnEnemy(0));
   CHECK(f.battle.enemies()[0]->block() == 1);
   CHECK(f.battle.enemies()[0]->hp() == 20);
+}
+
+void TestBruteAlternatesNormalAndHeavyAttack() {
+  Enemies enemies;
+  enemies.push_back(std::make_unique<Brute>(50, 12, 16, "史莱姆之王"));
+  Fixture f(RepeatDefend(5), std::move(enemies));
+  f.battle.Start();
+  CHECK(f.battle.enemies()[0]->intent().value == 12);
+  f.battle.EndPlayerTurn();  // Turn 1: normal attack.
+  CHECK(f.hero.hp() == 68);
+  CHECK(f.battle.enemies()[0]->intent().value == 16);
+  f.battle.EndPlayerTurn();  // Turn 2: heavy attack.
+  CHECK(f.hero.hp() == 52);
+  CHECK(f.battle.enemies()[0]->intent().value == 12);
 }
 
 // ---- Death, victory, defeat ------------------------------------------
@@ -706,10 +721,14 @@ void TestOldTreeFormatGainsLayers() {
 
 void TestEnemyCatalog() {
   const auto& catalog = sts::sandbox::EnemyCatalog::Default();
-  CHECK(catalog.entries().size() == 3);
+  CHECK(catalog.entries().size() == 7);
   CHECK(catalog.Find("slime") != nullptr);
   CHECK(catalog.Find("small_slime")->spec.max_hp == 8);
   CHECK(catalog.Find("shellback")->spec.kind == EnemyKind::kShellback);
+  CHECK(catalog.Find("bat")->spec.kind == EnemyKind::kBat);
+  CHECK(catalog.Find("sporeling")->spec.max_hp == 16);
+  CHECK(catalog.Find("stone_guard")->spec.kind == EnemyKind::kStoneGuard);
+  CHECK(catalog.Find("slime_king")->spec.heavy_damage == 16);
   CHECK(catalog.Find("dragon") == nullptr);
   for (const auto& entry : catalog.entries()) {
     CHECK(!sts::sandbox::DescribeAction(entry.spec).empty());
@@ -880,6 +899,8 @@ int main() {
        TestShellbackAlternatesGuardAndAttack},
       {"shellback block absorbs hero attack",
        TestShellbackBlockAbsorbsHeroAttack},
+      {"brute alternates normal and heavy attack",
+       TestBruteAlternatesNormalAndHeavyAttack},
       {"dead enemy is removed, battle goes on",
        TestDeadEnemyIsRemovedAndBattleContinues},
       {"victory when all enemies dead", TestVictoryWhenAllEnemiesDead},

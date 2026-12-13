@@ -56,7 +56,6 @@ class Enemy : public Combatant {
   Intent intent_;
 };
 
-// The only enemy of the minimal round: attacks for a fixed amount each turn.
 // Attacks for a fixed amount every turn.
 class Slime final : public Enemy {
  public:
@@ -90,16 +89,46 @@ class Shellback final : public Enemy {
   bool attack_next_ = false;
 };
 
-enum class EnemyKind { kSlime, kShellback };
+// Alternates a normal attack and a heavy attack, starting with the normal
+// one. The first-act elite and boss use it.
+class Brute final : public Enemy {
+ public:
+  Brute(int max_hp, int attack_damage, int heavy_damage,
+        std::string name = "重击者");
+
+ protected:
+  Intent ChooseIntent(const Hero& hero) const override;
+  void ExecuteIntent(Hero& hero, BattleLog& log) override;
+
+ private:
+  int attack_damage_;
+  int heavy_damage_;
+  bool heavy_next_ = false;
+};
+
+// The behaviour template of an enemy. Several kinds can share one template:
+// kBat and kSporeling attack every turn like kSlime, kShellback still guards
+// and attacks, and kStoneGuard and kSlimeKing alternate normal and heavy
+// attacks.
+enum class EnemyKind {
+  kSlime,
+  kShellback,
+  kBat,
+  kSporeling,
+  kStoneGuard,
+  kSlimeKing,
+};
 
 // A plain description of an enemy, used by level definitions. `value` is the
-// attack damage; `block` is only used by kShellback.
+// normal attack damage; `block` is used by kShellback and `heavy_damage` by
+// kStoneGuard and kSlimeKing.
 struct EnemySpec {
   EnemyKind kind = EnemyKind::kSlime;
   std::string name;
   int max_hp = 10;
   int value = 5;
   int block = 0;
+  int heavy_damage = 0;
 };
 
 // Builds the enemy described by `spec`.

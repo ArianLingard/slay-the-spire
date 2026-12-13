@@ -13,6 +13,19 @@
 
 namespace sts::combat {
 
+namespace {
+
+void AttackHero(const std::string& attacker, int damage, Hero& hero,
+                BattleLog& log) {
+  const DamageResult result = hero.TakeDamage(damage);
+  log.Add(attacker + " 攻击 " + hero.name() + "，伤害 " +
+          std::to_string(damage) + "（护盾吸收 " +
+          std::to_string(result.blocked) + "，损失生命 " +
+          std::to_string(result.hp_lost) + "）");
+}
+
+}  // namespace
+
 Enemy::Enemy(std::string name, int max_hp)
     : Combatant(std::move(name), max_hp) {}
 
@@ -39,11 +52,7 @@ void Slime::ExecuteIntent(Hero& hero, BattleLog& log) {
     log.Add(name() + " 没有行动");
     return;
   }
-  const DamageResult result = hero.TakeDamage(planned.value);
-  log.Add(name() + " 攻击 " + hero.name() + "，伤害 " +
-          std::to_string(planned.value) + "（护盾吸收 " +
-          std::to_string(result.blocked) + "，损失生命 " +
-          std::to_string(result.hp_lost) + "）");
+  AttackHero(name(), planned.value, hero, log);
 }
 
 Shellback::Shellback(int max_hp, int block, int attack_damage,
@@ -60,11 +69,7 @@ Intent Shellback::ChooseIntent(const Hero& /*hero*/) const {
 void Shellback::ExecuteIntent(Hero& hero, BattleLog& log) {
   const Intent planned = intent();
   if (planned.kind == IntentKind::kAttack) {
-    const DamageResult result = hero.TakeDamage(planned.value);
-    log.Add(name() + " 攻击 " + hero.name() + "，伤害 " +
-            std::to_string(planned.value) + "（护盾吸收 " +
-            std::to_string(result.blocked) + "，损失生命 " +
-            std::to_string(result.hp_lost) + "）");
+    AttackHero(name(), planned.value, hero, log);
   } else if (planned.kind == IntentKind::kDefend) {
     GainBlock(planned.value);
     log.Add(name() + " 缩进硬壳，获得 " + std::to_string(planned.value) +
@@ -73,13 +78,40 @@ void Shellback::ExecuteIntent(Hero& hero, BattleLog& log) {
   attack_next_ = !attack_next_;
 }
 
+Brute::Brute(int max_hp, int attack_damage, int heavy_damage,
+             std::string name)
+    : Enemy(std::move(name), max_hp),
+      attack_damage_(std::max(0, attack_damage)),
+      heavy_damage_(std::max(0, heavy_damage)) {}
+
+Intent Brute::ChooseIntent(const Hero& /*hero*/) const {
+  const int damage = heavy_next_ ? heavy_damage_ : attack_damage_;
+  return Intent{IntentKind::kAttack, damage};
+}
+
+void Brute::ExecuteIntent(Hero& hero, BattleLog& log) {
+  const Intent planned = intent();
+  if (planned.kind != IntentKind::kAttack) {
+    log.Add(name() + " 没有行动");
+    return;
+  }
+  AttackHero(name(), planned.value, hero, log);
+  heavy_next_ = !heavy_next_;
+}
+
 std::unique_ptr<Enemy> MakeEnemy(const EnemySpec& spec) {
   switch (spec.kind) {
     case EnemyKind::kSlime:
+    case EnemyKind::kBat:
+    case EnemyKind::kSporeling:
       return std::make_unique<Slime>(spec.max_hp, spec.value, spec.name);
     case EnemyKind::kShellback:
       return std::make_unique<Shellback>(spec.max_hp, spec.block, spec.value,
                                          spec.name);
+    case EnemyKind::kStoneGuard:
+    case EnemyKind::kSlimeKing:
+      return std::make_unique<Brute>(spec.max_hp, spec.value,
+                                     spec.heavy_damage, spec.name);
   }
   return nullptr;
 }
