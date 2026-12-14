@@ -127,8 +127,10 @@ class Run {
   // Buys `item` at the rest point being visited. Nothing is spent when the
   // purchase fails.
   PurchaseResult Buy(ShopItem item);
-  // Leaves the rest point and clears it, like PassLevel().
+  // Return to the map without advancing.
   bool LeaveShop();
+  bool AdvanceShop();
+  bool AtShopStop() const;
 
   // The current battle, or nullptr when none was entered yet. It stays valid
   // until the next EnterLevel() call or the end of the run.

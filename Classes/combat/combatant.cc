@@ -51,6 +51,7 @@ void Combatant::ResolveDamage(int amount, Combatant* attacker, bool fire,
   if (stun_ > 0) {
     damage += 2;
   }
+  if (attacker && attacker->poison_penalty_) damage = std::max(0, damage - 2);
   if (damage_reduction_ > 0) {
     damage = std::max(0, damage - damage_reduction_);
     damage_reduction_ = 0;
@@ -219,6 +220,7 @@ int Combatant::LoseHp(int amount) {
 }
 
 int Combatant::TickPoison() {
+  poison_penalty_ = poison_ > 0;
   if (poison_ <= 0) {
     return 0;
   }
@@ -341,6 +343,7 @@ void Combatant::ClearNegativeStatuses() {
   weak_ = 0;
   frail_ = 0;
   poison_ = 0;
+  EndPoisonPenalty();
   burn_ = 0;
   freeze_ = 0;
   stun_ = 0;
@@ -358,6 +361,7 @@ void Combatant::ClearStatuses() {
   weak_ = 0;
   frail_ = 0;
   poison_ = 0;
+  EndPoisonPenalty();
   regeneration_ = 0;
   thorns_ = 0;
   thorn_armor_ = 0;

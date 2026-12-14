@@ -118,11 +118,10 @@ void Enemy::ChooseNextIntent(const Hero& hero) {
 }
 
 void Enemy::TakeTurn(Hero& hero, BattleLog& log) {
-  const bool poisoned = poison() > 0;
   const int poison_damage = TickPoison();
   if (poison_damage > 0) {
     log.Add(name() + " 受到 " + std::to_string(poison_damage) +
-            " 点中毒伤害（剩余 " + std::to_string(poison()) + " 层）");
+            " 点中毒伤害，本回合每段攻击伤害 -2（剩余 " + std::to_string(poison()) + " 层）");
   }
   if (!IsAlive()) {
     log.Add(name() + " 被毒倒了");
@@ -139,14 +138,9 @@ void Enemy::TakeTurn(Hero& hero, BattleLog& log) {
   }
   OnTurnStart();
   std::string skip_reason;
-  if (poisoned) {
-    skip_reason = "中毒发作";
-  } else {
-    const bool frozen = freeze() > 0;
-    const bool fortified = fortify() > 0;
-    if (ConsumeSkipTurn()) {
-      skip_reason = frozen ? "被冰冻" : (fortified ? "处于固守" : "");
-    }
+  const bool frozen = freeze() > 0;
+  if (ConsumeSkipTurn()) {
+    skip_reason = frozen ? "被冰冻" : "处于固守";
   }
   if (!skip_reason.empty()) {
     log.Add(name() + " " + skip_reason + "，无法行动");
@@ -159,6 +153,7 @@ void Enemy::TakeTurn(Hero& hero, BattleLog& log) {
             " 点生命（当前生命 " + std::to_string(hp()) + "，剩余再生 " +
             std::to_string(regeneration()) + " 层）");
   }
+  EndPoisonPenalty();
   TickTurnStatuses();
 }
 

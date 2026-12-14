@@ -258,6 +258,7 @@ std::shared_ptr<Run> Run::Restore(const std::string& data, std::uint32_t seed) {
   if (restored->state_ != RunState::kChoosingLevel ||
       (pending != -1 && !restored->CanEnter(pending))) return nullptr;
   restored->resume_level_ = pending;
+  if (restored->AtShopStop()) restored->available_ = {pending};
   restored->gold_ = gold;
   restored->strength_potion_pending_ = potion;
   restored->hero_.TakeDamage(hero.max_hp - hp);
@@ -390,6 +391,8 @@ bool Run::EnterShop(int id) {
   }
   rewards_.clear();
   shop_level_ = id;
+  available_ = {id};
+  resume_level_ = id;
   return true;
 }
 
@@ -470,9 +473,18 @@ bool Run::LeaveShop() {
   if (shop_level_ < 0) {
     return false;
   }
-  const int id = shop_level_;
   shop_level_ = -1;
-  return PassLevel(id);
+  return true;
+}
+
+bool Run::AtShopStop() const {
+  const auto* node = map_.Find(resume_level_);
+  return node && node->type == sandbox::LevelType::kShop;
+}
+
+bool Run::AdvanceShop() {
+  if (shop_level_ >= 0 || !AtShopStop()) return false;
+  return PassLevel(resume_level_);
 }
 
 void Run::CompleteLevel(int id) {

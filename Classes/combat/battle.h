@@ -29,7 +29,7 @@ enum class PlayResult {
   kInvalidTarget,
   kNotEnoughEnergy,
   kAwaitingRedraw,
-  kAttackLocked,  // Poisoned or frozen heroes cannot play attack cards.
+  kAttackLocked,  // Frozen heroes cannot play attack cards.
 };
 
 // What happened in one battle, for the settlement screen.
@@ -98,7 +98,7 @@ class Battle {
     return phase_ == BattlePhase::kVictory || phase_ == BattlePhase::kDefeat;
   }
   int turn() const { return turn_; }
-  // True during a hero turn that began poisoned or frozen: attack cards
+  // True during a hero turn that began frozen or fortified: attack cards
   // cannot be played, defend and recovery cards still can.
   bool attack_locked() const { return attack_locked_; }
   const Hero& hero() const { return hero_; }
