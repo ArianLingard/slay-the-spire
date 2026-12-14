@@ -39,11 +39,11 @@ std::vector<EnemyEntry> BuildEntries() {
                               EnemyTag::kNormal);
   shellback.block = 6;
   EnemySpec bat = Basic(EnemyKind::kBat, "洞穴蝙蝠", 15, 7,
-                        EnemyTag::kNormal);
+                        EnemyTag::kElite);
   bat.flying = true;
   // 孢子花: 5 damage normally, or a 5 damage poisonous attack.
   EnemySpec sporeling = Basic(EnemyKind::kSporeling, "孢子花", 12, 5,
-                              EnemyTag::kNormal);
+                              EnemyTag::kElite);
   sporeling.special_attacker = true;
   sporeling.special_damage = 5;
   sporeling.special_poison = 1;
@@ -99,11 +99,11 @@ const EnemyEntry* EnemyCatalog::Find(const std::string& id) const {
 std::string AllowedEnemyHint(LevelType type) {
   switch (type) {
     case LevelType::kNormalBattle:
-      return "普通战斗只能添加杂鱼怪和普通怪";
+      return "普通战斗至少需要 1 个普通怪或杂鱼怪，仅限这两类";
     case LevelType::kEliteBattle:
-      return "精英战斗可以添加杂鱼怪、普通怪和精英怪";
+      return "精英战斗至少需要 1 个精英怪，可搭配普通怪和杂鱼怪";
     case LevelType::kBossBattle:
-      return "Boss 战斗可以添加所有敌人，其中 Boss怪最多一个";
+      return "Boss 战必须有 1 个 Boss 怪，可搭配其他类型的敌人";
     case LevelType::kShop:
     case LevelType::kChest:
     case LevelType::kEvent:
@@ -145,6 +145,30 @@ std::string EnemyPlacementProblem(LevelType type,
       break;
   }
   return "这种关卡没有敌人";
+}
+
+std::string EnemyLineupProblem(LevelType type, const std::vector<std::string>& ids) {
+  if (!IsBattleType(type)) return "";
+  if (ids.size() > 4) return "最多可放置 4 个敌人";
+  std::vector<std::string> checked;
+  bool required = false;
+  for (const auto& id : ids) {
+    const auto* entry = EnemyCatalog::Default().Find(id);
+    if (!entry) return "含有图册里没有的敌人";
+    const auto problem = EnemyPlacementProblem(type, checked, *entry);
+    if (!problem.empty()) return problem + "：" + entry->spec.name;
+    checked.push_back(id);
+    const auto tag = entry->spec.tag;
+    if (type == LevelType::kNormalBattle ||
+        (type == LevelType::kEliteBattle && tag == combat::EnemyTag::kElite) ||
+        (type == LevelType::kBossBattle && tag == combat::EnemyTag::kBoss)) {
+      required = true;
+    }
+  }
+  if (required) return "";
+  if (type == LevelType::kEliteBattle) return "至少需要 1 个精英怪";
+  if (type == LevelType::kBossBattle) return "至少需要 1 个 Boss 怪";
+  return "至少需要 1 个普通怪或杂鱼怪";
 }
 
 std::string DescribeAction(const combat::EnemySpec& spec) {
