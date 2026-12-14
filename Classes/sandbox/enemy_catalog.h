@@ -48,6 +48,9 @@ std::string EnemyPlacementProblem(LevelType type,
 // One line naming the enemy tags a level of `type` accepts.
 std::string AllowedEnemyHint(LevelType type);
 
+// Complete lineup validation, also used when filling the final slot.
+std::string EnemyLineupProblem(LevelType type, const std::vector<std::string>& ids);
+
 // A one-line description of how the enemy acts, e.g. "每回合攻击，造成 6 点
 // 伤害".
 std::string DescribeAction(const combat::EnemySpec& spec);

@@ -593,7 +593,7 @@ void TestSlimeKingSplitsIntoTwoSlimes() {
   CHECK(f.battle.phase() == BattlePhase::kVictory);
   CHECK(f.battle.summary().enemies_defeated == 3);
 }
-void TestPoisonedHeroCannotPlayAttackCards() {
+void TestFrozenHeroCannotPlayAttackCards() {
   Cards cards;
   for (int i = 0; i < 3; ++i) {
     cards.push_back(std::make_unique<AttackCard>("打击", 1, 6));
@@ -1105,6 +1105,27 @@ void TestEnemyCatalog() {
   CHECK(catalog.Find("sporeling")->spec.max_hp == 12);
   CHECK(catalog.Find("sporeling")->spec.name == "孢子花");
   CHECK(catalog.Find("bat")->spec.max_hp == 15);
+  CHECK(catalog.Find("bat")->spec.tag == sts::combat::EnemyTag::kElite);
+  CHECK(catalog.Find("sporeling")->spec.tag == sts::combat::EnemyTag::kElite);
+  auto map = SingleLevelMap();
+  auto* node = map.FindMutable(0);
+  CHECK(map.PlayProblem().empty());
+  node->enemy_ids = {"slime", "bat"};
+  CHECK(!map.PlayProblem().empty());
+  node->type = LevelType::kEliteBattle;
+  CHECK(map.PlayProblem().empty());
+  node->enemy_ids = {"slime", "small_slime"};
+  CHECK(!map.PlayProblem().empty());
+  node->enemy_ids.push_back("sporeling");
+  CHECK(map.PlayProblem().empty());
+  node->type = LevelType::kBossBattle;
+  CHECK(!map.PlayProblem().empty());
+  node->enemy_ids.push_back("fire_dragon");
+  CHECK(map.PlayProblem().empty());
+  node->enemy_ids = {"fire_dragon", "fire_dragon"};
+  CHECK(!map.PlayProblem().empty());
+  node->enemy_ids = {"fire_dragon", "bat", "bat", "bat", "bat"};
+  CHECK(!map.PlayProblem().empty());
   CHECK(catalog.Find("shellback")->spec.value == 4);
   const auto& orc = catalog.Find("stone_guard")->spec;
   CHECK(orc.kind == EnemyKind::kOrc);
@@ -1327,6 +1348,15 @@ void TestRunCheckpoint() {
   CHECK(after_win->Buy(sts::run::ShopItem::kStrengthPotion).ok);
   CHECK(after_win->Buy(sts::run::ShopItem::kAdrenaline).ok);
   CHECK(after_win->LeaveShop());
+  CHECK(after_win->AtShopStop());
+  CHECK(!after_win->EnterLevel(2));
+  const auto paused = Run::Restore(after_win->Checkpoint(), 10);
+  CHECK(paused && paused->AtShopStop());
+  CHECK(after_win->EnterShop(shop));
+  CHECK(!after_win->AdvanceShop());
+  CHECK(after_win->LeaveShop());
+  CHECK(after_win->AdvanceShop());
+  CHECK(!after_win->AdvanceShop());
   const int last = after_win->available_levels().front();
   const auto data = after_win->Checkpoint(last);
   const auto resume = Run::Restore(data, 9);
@@ -1433,11 +1463,13 @@ void TestShopStockRoundTripAndPurchases() {
   CHECK(run.gold() == 30);
   CHECK(run.deck().total_cards() == before + 1);
   CHECK(run.LeaveShop());
+  CHECK(run.AdvanceShop());
   CHECK(run.EnterShop(second));
   CHECK(!run.Buy(ShopItem::kGoldenBell).ok);
   CHECK(!run.Buy(static_cast<ShopItem>(99)).ok);
   CHECK(run.gold() == 30);
   CHECK(run.LeaveShop());
+  CHECK(run.AdvanceShop());
   CHECK(run.state() == RunState::kWon);
   const std::string old = "STS-MAPS 2\nmap=1\nnode=0\ntype=rest\n";
   CHECK(MapLibrary::Parse(old, &loaded));
@@ -1463,6 +1495,7 @@ void TestShopNeedsARestPointAndGold() {
   CHECK(sts::run::ShopPrice(sts::run::ShopItem::kAdrenaline) == 4);
   CHECK(sts::run::ShopPrice(sts::run::ShopItem::kGoldenBell) == 10);
   CHECK(run->LeaveShop());
+  CHECK(run->AdvanceShop());
   CHECK(run->shop_level() == -1);
   CHECK(run->cleared_levels().size() == 2);
 }
@@ -1509,6 +1542,7 @@ void TestShopItemsWork() {
   CHECK(!run->Buy(sts::run::ShopItem::kStrengthPotion).ok);
   CHECK(run->gold() == gold2 - 22);
   CHECK(run->LeaveShop());
+  CHECK(run->AdvanceShop());
   const int strength_before = run->hero().strength();
   auto* battle = run->EnterLevel(2);
   CHECK(battle != nullptr);
@@ -2208,6 +2242,7 @@ void TestCatalogCarriesNewStatuses() {
   const auto* flow = catalog.Find("ultra_instinct");
   CHECK(flow != nullptr);
   CHECK(flow->flow);
+  CHECK(flow->cost == 2);
 
   const auto* quick = catalog.Find("quick_step");
   CHECK(quick != nullptr);
@@ -2448,7 +2483,7 @@ void TestConditionalCardDescription() {
         std::string::npos);
 }
 
-void TestPoisonCardSkipsTheEnemyTurn() {
+void TestPoisonReducesEnemyAttack() {
   CardSpec blade;
   blade.kind = CardKind::kActive;
   blade.name = "毒刃";
@@ -2467,7 +2502,7 @@ void TestPoisonCardSkipsTheEnemyTurn() {
   f.battle.EndPlayerTurn();
   CHECK(f.battle.enemies()[0]->hp() == 46);  // Poison ignores block.
   CHECK(f.battle.enemies()[0]->poison() == 0);
-  CHECK(f.hero.hp() == 80);  // The slime never attacked.
+  CHECK(f.hero.hp() == 76);  // 6 - 2.
 }
 
 void TestPoisonKillsEnemyDuringItsTurn() {
@@ -2481,24 +2516,28 @@ void TestPoisonKillsEnemyDuringItsTurn() {
 }
 
 void TestHeroPoisonAtTurnStart() {
-  Fixture f(Repeat(10, 1, 1), Slimes(1, 20, 0));
+  Fixture f(Repeat(10, 1, 6), Slimes(1, 20, 0));
   f.battle.Start();
   f.hero.AddPoison(2);
   f.battle.EndPlayerTurn();
-  // Each poison turn costs 2 hp and locks the attack cards, but the hero
+  // Each poison turn costs 2 hp and reduces attack damage, but the hero
   // still gets the turn: turn 2 and 3 are poisoned, turn 4 is normal.
   CHECK(f.battle.turn() == 2);
   CHECK(f.hero.hp() == 78);
-  CHECK(f.battle.attack_locked());
+  CHECK(!f.battle.attack_locked());
   CHECK(f.deck.hand_size() == 5);
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 16);
   f.battle.EndPlayerTurn();
   CHECK(f.battle.turn() == 3);
   CHECK(f.hero.hp() == 76);
-  CHECK(f.battle.attack_locked());
+  CHECK(!f.battle.attack_locked());
   f.battle.EndPlayerTurn();
   CHECK(f.battle.turn() == 4);
   CHECK(f.hero.hp() == 76);
   CHECK(!f.battle.attack_locked());
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 10);
 }
 
 void TestHeroDiesFromPoisonAtTurnStart() {
@@ -2842,28 +2881,37 @@ void TestFirstAidHeals() {
   CHECK(f.hero.hp() == 74);
 }
 
-void TestIronWallSkipsTheNextHeroTurn() {
-  CardSpec wall;
-  wall.kind = CardKind::kSkill;
-  wall.name = "铜墙铁壁";
-  wall.cost = 3;
-  wall.block = 20;
-  wall.fortify = 1;
+void TestIronWallLocksOnlyActiveCards() {
+  const auto& catalog = sts::gallery::CardCatalog::Default();
   Cards cards;
-  for (int i = 0; i < 5; ++i) {
-    cards.push_back(MakeCard(wall));
+  for (const char* id : {"iron_wall", "strike", "defend", "first_aid", "adrenaline"}) {
+    cards.push_back(MakeCard(sts::gallery::ToCardSpec(*catalog.Find(id))));
   }
-  Fixture f(std::move(cards), Slimes(1, 20, 0));
+  Fixture f(std::move(cards), Slimes(1, 50, 6));
   f.battle.Start();
-  CHECK(f.battle.TryPlayCard(0, Target::OnHero()) == PlayResult::kOk);
+  auto play = [&](const char* name) {
+    return f.battle.TryPlayCard(FindInHand(f.deck, name), Target::OnHero());
+  };
+  CHECK(play("铜墙铁壁") == PlayResult::kOk);
   CHECK(f.hero.block() == 20);
-  CHECK(f.hero.fortify() == 1);
-
   f.battle.EndPlayerTurn();
-  CHECK(f.battle.turn() == 3);  // Turn 2 was skipped by fortify.
-  CHECK(f.hero.fortify() == 0);
-  CHECK(f.battle.phase() == BattlePhase::kPlayerTurn);
-  CHECK(f.deck.hand_size() == 5);  // Only turn 3 drew a hand.
+  CHECK(f.battle.turn() == 2);
+  CHECK(f.hero.block() == 14);
+  CHECK(f.hero.energy() == 3);
+  CHECK(f.deck.hand_size() == 5);
+  CHECK(f.battle.TryPlayCard(FindInHand(f.deck, "打击"), Target::OnEnemy(0)) ==
+        PlayResult::kAttackLocked);
+  CHECK(f.hero.energy() == 3);
+  CHECK(play("防御") == PlayResult::kOk);
+  CHECK(f.hero.block() == 19);
+  CHECK(play("急救") == PlayResult::kOk);
+  CHECK(play("肾上腺素") == PlayResult::kOk);
+  f.battle.EndPlayerTurn();
+  CHECK(f.hero.hp() == 80);
+  CHECK(f.hero.block() == 0);
+  CHECK(!f.battle.attack_locked());
+  CHECK(f.battle.TryPlayCard(FindInHand(f.deck, "打击"), Target::OnEnemy(0)) ==
+        PlayResult::kOk);
 }
 
 void TestRegroupClearsNegativeStatuses() {
@@ -3134,8 +3182,8 @@ int main() {
       {"slime king splits into two slimes", TestSlimeKingSplitsIntoTwoSlimes},
       {"blocked poison hit does not poison",
        TestBlockedPoisonHitDoesNotPoison},
-      {"poisoned hero cannot play attack cards",
-       TestPoisonedHeroCannotPlayAttackCards},
+      {"frozen hero cannot play attack cards",
+       TestFrozenHeroCannotPlayAttackCards},
       {"enemy tags and gold", TestEnemyTagsAndGold},
       {"victory pays gold by enemy tag", TestVictoryPaysGoldByEnemyTag},
       {"run checkpoint", TestRunCheckpoint},
@@ -3224,8 +3272,8 @@ int main() {
       {"card catalog carries new statuses",
        TestCatalogCarriesNewStatuses},
       {"conditional card description", TestConditionalCardDescription},
-      {"poison card skips the enemy turn",
-       TestPoisonCardSkipsTheEnemyTurn},
+      {"poison reduces enemy attack",
+       TestPoisonReducesEnemyAttack},
       {"poison kills enemy during its turn",
        TestPoisonKillsEnemyDuringItsTurn},
       {"hero poison at turn start", TestHeroPoisonAtTurnStart},
@@ -3246,8 +3294,8 @@ int main() {
       {"quick step asks for a redraw", TestQuickStepAsksForARedraw},
       {"seven wounds hurts itself", TestSevenWoundsHurtsItself},
       {"first aid heals", TestFirstAidHeals},
-      {"iron wall skips the next hero turn",
-       TestIronWallSkipsTheNextHeroTurn},
+      {"iron wall locks only active cards",
+       TestIronWallLocksOnlyActiveCards},
       {"regroup clears negative statuses",
        TestRegroupClearsNegativeStatuses},
       {"damage pipeline order", TestDamagePipelineOrder},
