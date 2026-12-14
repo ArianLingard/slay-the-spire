@@ -15,6 +15,7 @@
 
 #include "combat/battle.h"
 #include "combat/card.h"
+#include "combat/relic.h"
 #include "gallery/card_catalog.h"
 #include "gallery/deck_library.h"
 #include "run/hero_roster.h"
@@ -2644,6 +2645,46 @@ void TestDamagePipelineOrder() {
   CHECK(slime.hp() == 91);
 }
 
+// 测试余烬护符的护盾效果和战斗日志
+void TestEmberCharm() {
+  sts::combat::EmberCharm charm;
+  sts::combat::Relic& relic = charm;
+
+  CHECK(relic.Name() == "余烬护符");
+  CHECK(relic.Description() == "战斗开始时获得5点基础护盾");
+
+  struct Case {
+    int initial_block;
+    int dexterity;
+    int frail;
+    int expected_block;
+  };
+
+  // 初始护盾、敏捷、脆弱、预期最终护盾
+  const Case cases[] = {
+      {0, 0, 0, 5}, {0, 2, 0, 7}, {0, 0, 1, 3}, {0, 3, 1, 6}, {4, 0, 0, 9},
+  };
+
+  for (const auto& c : cases) {
+    Hero hero("护卫", 90, 3);
+    BattleLog log;
+
+    hero.GainBlock(c.initial_block);
+    hero.AddDexterity(c.dexterity);
+    hero.AddFrail(c.frail);
+
+    relic.OnBattleStart(hero, log);
+
+    CHECK(hero.block() == c.expected_block);
+
+    const int gained = c.expected_block - c.initial_block;
+
+    CHECK(log.entries().size() == 1 &&
+          log.entries().front() ==
+              "[遗物] 余烬护符触发，获得" + std::to_string(gained) + "点护盾");
+  }
+}
+
 void TestBlockPipelineOrder() {
   Hero hero("战士", 30, 3);
   hero.AddDexterity(2);
@@ -2993,6 +3034,7 @@ int main() {
       {"regroup clears negative statuses",
        TestRegroupClearsNegativeStatuses},
       {"damage pipeline order", TestDamagePipelineOrder},
+      {"ember charm", TestEmberCharm},
       {"block pipeline order", TestBlockPipelineOrder},
       {"damage reduction and evasion", TestDamageReductionAndEvasion},
       {"thorns retaliate", TestThornsRetaliate},
