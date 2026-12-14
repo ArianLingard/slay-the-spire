@@ -99,12 +99,11 @@ void Battle::BeginPlayerTurn() {
     }
 
     // Poison and burn tick at the start of their owner's turn and ignore
-    // block. Poison also makes the hero skip the turn.
-    const bool poisoned = hero_.poison() > 0;
+    // block. Poison also reduces outgoing attack damage.
     const int poison_damage = hero_.TickPoison();
     if (poison_damage > 0) {
       log_.Add(hero_.name() + " 受到 " + std::to_string(poison_damage) +
-               " 点中毒伤害（剩余 " + std::to_string(hero_.poison()) +
+               " 点中毒伤害，本回合每段攻击伤害 -2（剩余 " + std::to_string(hero_.poison()) +
                " 层）");
     }
     if (!hero_.IsAlive()) {
@@ -128,15 +127,10 @@ void Battle::BeginPlayerTurn() {
       return;
     }
 
-    // Poison (already consumed by TickPoison(), so captured above) and
-    // freeze only take the attack cards away; fortify still skips the whole
-    // turn.
     const bool frozen = hero_.ConsumeFreeze();
     const bool skipped = hero_.ConsumeFortify();
-    attack_locked_ = poisoned || frozen;
-    attack_lock_reason_ = poisoned && frozen ? "中毒和冰冻"
-                          : poisoned         ? "中毒"
-                                             : "冰冻";
+    attack_locked_ = frozen;
+    attack_lock_reason_ = "冰冻";
     hero_.OnTurnStart();
     if (skipped) {
       log_.Add("第 " + std::to_string(turn_) + " 回合：" + hero_.name() +
@@ -372,6 +366,7 @@ void Battle::FinishPlayerActionPhase() {
   hero_.TickWeak();
   hero_.TickFrail();
   hero_.TickFocus();
+  hero_.EndPoisonPenalty();
   hero_.BeginDefensePhase();
 }
 

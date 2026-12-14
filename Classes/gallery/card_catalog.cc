@@ -34,7 +34,7 @@ std::vector<CardEntry> BuildEntries() {
        "回合）",
        4},
       {"poisoned_blade", CardKind::kActive, "毒刃", 1, "2伤 中毒",
-       "2伤 中毒（被打击的对象下一回合无法行动，且自动扣 2 血）", 2},
+       "2伤 中毒（目标下一回合扣 2 血，每段攻击伤害减 2）", 2},
       {"first_aid", CardKind::kSkill, "急救", 1, "回4血",
        "回4血（恢复 4 点生命）"},
       {"heavy_blade", CardKind::kActive, "重击", 2, "8伤 眩晕",
@@ -53,7 +53,7 @@ std::vector<CardEntry> BuildEntries() {
        "清除负面状态（取消自身所有负面状态）"},
       {"focus", CardKind::kActive, "全神贯注", 3, "9伤 专注",
        "9伤 专注（造成 9 点伤害；接下来 2 回合伤害 +3）", 9},
-      {"ultra_instinct", CardKind::kPassive, "自在极意", 3, "5防 心流",
+      {"ultra_instinct", CardKind::kPassive, "自在极意", 2, "5防 心流",
        "5防 心流（获得 5 点格挡；若此回合不再行动，则下一回合 100% "
        "闪避第一次攻击）",
        0, 1, 5},
