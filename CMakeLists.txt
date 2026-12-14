@@ -31,6 +31,7 @@ set(GAME_SOURCE
     Classes/combat/enemy.cc
     Classes/combat/hero.cc
     Classes/combat/relic.cc
+    Classes/combat/relic_manager.cc
     Classes/gallery/card_catalog.cc
     Classes/gallery/deck_library.cc
     Classes/run/hero_roster.cc

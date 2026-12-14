@@ -1,0 +1,44 @@
+// Copyright 2026 The Spire Echoes Authors.
+// Licensed under the MIT License.
+
+#include "combat/relic_manager.h"
+
+#include <algorithm>
+#include <utility>
+
+namespace sts::combat
+{
+
+// 查找是否已经装备指定遗物
+bool RelicManager::HasRelic(RelicId id) const
+{
+    return std::any_of(relics_.begin(), relics_.end(), [id](const auto &item) { return item->info().id == id; });
+}
+
+// 添加遗物并按照触发优先级排序
+bool RelicManager::AddRelic(std::unique_ptr<Relic> relic)
+{
+    if (!relic || HasRelic(relic->info().id))
+    {
+        return false;
+    }
+
+    relics_.push_back(std::move(relic));
+
+    // 优先级相同时保留原来的获得顺序
+    std::stable_sort(relics_.begin(), relics_.end(),
+                     [](const auto &a, const auto &b) { return a->info().priority < b->info().priority; });
+
+    return true;
+}
+
+// 依次触发所有遗物的开战效果
+void RelicManager::OnBattleStart(Hero &hero, BattleLog &log)
+{
+    for (const auto &relic : relics_)
+    {
+        relic->OnBattleStart(hero, log);
+    }
+}
+
+} // namespace sts::combat
