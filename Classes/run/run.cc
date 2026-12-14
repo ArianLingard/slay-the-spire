@@ -6,7 +6,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iomanip>
 #include <memory>
+#include <random>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -14,6 +17,7 @@
 #include "gallery/card_catalog.h"
 #include "gallery/deck_library.h"
 #include "sandbox/enemy_catalog.h"
+#include "sandbox/map_library.h"
 
 namespace sts::run {
 
@@ -39,7 +43,7 @@ std::vector<std::unique_ptr<combat::Card>> BuildStarterCards(
 // the same enemy appears more than once, the copies get a suffix so the log
 // and the screen can tell them apart.
 std::vector<std::unique_ptr<combat::Enemy>> BuildEnemies(
-    const sandbox::NodeDef& node) {
+    const sandbox::NodeDef& node, std::mt19937& rng) {
   const sandbox::EnemyCatalog& catalog = sandbox::EnemyCatalog::Default();
   std::vector<combat::EnemySpec> specs;
   for (const std::string& id : node.enemy_ids) {
@@ -66,9 +70,26 @@ std::vector<std::unique_ptr<combat::Enemy>> BuildEnemies(
           });
       spec.name += kSuffixes[static_cast<std::size_t>(before) % kSuffixCount];
     }
-    enemies.push_back(combat::MakeEnemy(spec));
+    enemies.push_back(combat::MakeEnemy(spec, rng()));
   }
   return enemies;
+}
+
+constexpr std::size_t kRewardCardCount = 3;
+constexpr int kStrengthPotionBonus = 1;
+constexpr int kStrengthPotionTurns = 5;
+
+// The gold a cleared level pays: the weight of every enemy it held.
+int GoldForNode(const sandbox::NodeDef& node) {
+  const sandbox::EnemyCatalog& catalog = sandbox::EnemyCatalog::Default();
+  int gold = 0;
+  for (const std::string& id : node.enemy_ids) {
+    const sandbox::EnemyEntry* entry = catalog.Find(id);
+    if (entry != nullptr) {
+      gold += combat::GoldForTag(entry->spec.tag);
+    }
+  }
+  return gold;
 }
 
 }  // namespace
@@ -99,7 +120,7 @@ std::vector<CardSpec> DeckRecipeForHero(const HeroTemplate& hero) {
   // Fallback for a missing preset deck: the plain warrior deck.
   for (int i = 0; i < 4; ++i) {
     CardSpec strike;
-    strike.kind = CardKind::kAttack;
+    strike.kind = CardKind::kActive;
     strike.name = "打击";
     strike.cost = 1;
     strike.damage = 6;
@@ -107,21 +128,21 @@ std::vector<CardSpec> DeckRecipeForHero(const HeroTemplate& hero) {
   }
   for (int i = 0; i < 4; ++i) {
     CardSpec defend;
-    defend.kind = CardKind::kSkill;
+    defend.kind = CardKind::kPassive;
     defend.name = "防御";
     defend.cost = 1;
     defend.block = 5;
     recipe.push_back(defend);
   }
   CardSpec cleave;
-  cleave.kind = CardKind::kAttack;
+  cleave.kind = CardKind::kActive;
   cleave.name = "劈砍";
   cleave.cost = 2;
   cleave.damage = 6;
   cleave.scope = TargetScope::kTargetAndBehind;
   recipe.push_back(cleave);
   CardSpec heavy;
-  heavy.kind = CardKind::kAttack;
+  heavy.kind = CardKind::kActive;
   heavy.name = "重击";
   heavy.cost = 2;
   heavy.damage = 8;
@@ -144,7 +165,8 @@ Run::Run(std::uint32_t seed, HeroTemplate hero, sandbox::MapDef map)
       hero_(hero_template_.name, hero_template_.max_hp,
             hero_template_.base_energy),
       deck_(BuildStarterCards(hero_template_), seed),
-      map_(std::move(map)) {
+      map_(std::move(map)),
+      rng_(seed ^ 0x9e3779b9u) {
   // A preset template keeps its slot, so restarting a run still reports the
   // hero it came from. A custom hero carries its own cards and has no slot.
   if (hero_template_.card_ids.empty()) {
@@ -158,6 +180,91 @@ Run::Run(std::uint32_t seed, HeroTemplate hero, sandbox::MapDef map)
   if (map_.PlayProblem().empty()) {
     available_ = map_.FirstLayer();
   }
+}
+
+std::string Run::Checkpoint(int pending) const {
+  if (state_ != RunState::kChoosingLevel) return {};
+  if (pending < 0) pending = shop_level_ >= 0 ? shop_level_ : resume_level_;
+  if (pending != -1 && !CanEnter(pending)) return {};
+  const auto& hero = hero_template_;
+  std::ostringstream out;
+  out << "SPIRE-RUN-1\n" << std::quoted(hero.name) << ' ' << std::quoted(hero.role)
+      << ' ' << hero.max_hp << ' ' << hero.base_energy << ' ' << hero.deck_id
+      << ' ' << hero_.hp() << ' ' << gold_ << ' ' << strength_potion_pending_
+      << ' ' << pending << '\n';
+  out << hero.card_ids.size();
+  for (const auto& id : hero.card_ids) out << ' ' << id;
+  const auto names = deck_.AllCardNames();
+  out << '\n' << names.size();
+  const auto& entries = gallery::CardCatalog::Default().entries();
+  for (const auto& name : names) {
+    const auto it = std::find_if(entries.begin(), entries.end(),
+        [&name](const auto& entry) { return entry.name == name; });
+    if (it == entries.end()) return {};
+    out << ' ' << it->id;
+  }
+  out << '\n' << cleared_.size();
+  for (int id : cleared_) out << ' ' << id;
+  out << '\n' << std::quoted(sandbox::MapLibrary::SerializeMap(map_)) << "\nEND\n";
+  return out.str();
+}
+
+std::shared_ptr<Run> Run::Restore(const std::string& data, std::uint32_t seed) {
+  std::istringstream in(data);
+  HeroTemplate hero;
+  std::string version, map_text, end;
+  int hp, gold, pending;
+  bool potion;
+  if (!(in >> version) || version != "SPIRE-RUN-1" ||
+      !(in >> std::quoted(hero.name) >> std::quoted(hero.role) >> hero.max_hp
+           >> hero.base_energy >> hero.deck_id >> hp >> gold >> potion >> pending) ||
+      hero.name.empty() || hp < 1 || hp > hero.max_hp || hero.max_hp > 200 ||
+      hero.base_energy < 1 || hero.base_energy > 5 || gold < 0) return nullptr;
+
+  const auto& catalog = gallery::CardCatalog::Default();
+  auto read_cards = [&](std::vector<std::string>& ids) {
+    int count;
+    if (!(in >> count) || count < 0 || count > 4096) return false;
+    for (int i = 0; i < count; ++i) {
+      std::string id;
+      if (!(in >> id) || !catalog.Find(id)) return false;
+      ids.push_back(id);
+    }
+    return true;
+  };
+  std::vector<std::string> remaining;
+  int count;
+  if (!read_cards(hero.card_ids) || !read_cards(remaining) ||
+      !(in >> count) || count < 0 || count > sandbox::kMaxLayers) return nullptr;
+  std::vector<int> route(count);
+  for (int& id : route) {
+    if (!(in >> id)) return nullptr;
+  }
+  sandbox::MapLibrary maps;
+  if (!(in >> std::quoted(map_text) >> end) || end != "END" ||
+      !(in >> std::ws).eof() || !sandbox::MapLibrary::Parse(map_text, &maps) ||
+      maps.maps().size() != 1 || !maps.maps().front().PlayProblem().empty()) {
+    return nullptr;
+  }
+  auto restored = std::make_shared<Run>(seed, hero, maps.maps().front());
+  // Replay only graph transitions, never rewards or combat effects.
+  for (int id : route) {
+    if (!restored->CanEnter(id)) return nullptr;
+    if (sandbox::IsBattleType(restored->map_.Find(id)->type)) {
+      restored->current_level_ = id;
+    }
+    restored->CompleteLevel(id);
+  }
+  if (restored->state_ != RunState::kChoosingLevel ||
+      (pending != -1 && !restored->CanEnter(pending))) return nullptr;
+  restored->resume_level_ = pending;
+  if (restored->AtShopStop()) restored->available_ = {pending};
+  restored->gold_ = gold;
+  restored->strength_potion_pending_ = potion;
+  restored->hero_.TakeDamage(hero.max_hp - hp);
+  restored->deck_ = combat::Deck({}, seed);
+  for (const auto& id : remaining) restored->AddCatalogCard(id);
+  return restored;
 }
 
 bool Run::CanEnter(int id) const {
@@ -177,12 +284,18 @@ combat::Battle* Run::EnterLevel(int id) {
   if (!sandbox::IsBattleType(node.type)) {
     return nullptr;
   }
-  std::vector<std::unique_ptr<combat::Enemy>> enemies = BuildEnemies(node);
+  std::vector<std::unique_ptr<combat::Enemy>> enemies = BuildEnemies(node, rng_);
   if (enemies.empty()) {
     return nullptr;
   }
   battle_ = std::make_unique<combat::Battle>(hero_, deck_, std::move(enemies));
+  rewards_.clear();
+  if (strength_potion_pending_) {
+    battle_->GrantStrength(kStrengthPotionBonus, kStrengthPotionTurns);
+    strength_potion_pending_ = false;
+  }
   current_level_ = id;
+  resume_level_ = -1;
   settled_ = false;
   state_ = RunState::kInBattle;
   return battle_.get();
@@ -192,11 +305,190 @@ bool Run::PassLevel(int id) {
   if (!CanEnter(id) || sandbox::IsBattleType(map_.Find(id)->type)) {
     return false;
   }
+  rewards_.clear();
   CompleteLevel(id);
   return true;
 }
 
+int ShopPrice(ShopItem item) {
+  switch (item) {
+    case ShopItem::kHealPotion:
+      return 4;
+    case ShopItem::kStrengthPotion:
+    case ShopItem::kMagicPotion:
+      return 8;
+    case ShopItem::kRattanArmor:
+      return 6;
+    case ShopItem::kAdrenaline:
+      return 4;
+    case ShopItem::kGoldenBell:
+      return 10;
+  }
+  return 0;
+}
+
+const char* ShopItemName(ShopItem item) {
+  switch (item) {
+    case ShopItem::kHealPotion:
+      return "恢复药水";
+    case ShopItem::kStrengthPotion:
+      return "力量药水";
+    case ShopItem::kMagicPotion:
+      return "魔法药水";
+    case ShopItem::kRattanArmor:
+      return "藤甲";
+    case ShopItem::kAdrenaline:
+      return "肾上腺素";
+    case ShopItem::kGoldenBell:
+      return "金钟罩";
+  }
+  return "";
+}
+
+void Run::AddCatalogCard(const std::string& card_id) {
+  const gallery::CardEntry* entry =
+      gallery::CardCatalog::Default().Find(card_id);
+  if (entry != nullptr) {
+    deck_.AddCard(combat::MakeCard(gallery::ToCardSpec(*entry)));
+  }
+}
+
+void Run::RollRewards() {
+  rewards_.clear();
+  const std::vector<std::string> owned = deck_.AllCardNames();
+  std::vector<std::string> pool;
+  for (const gallery::CardEntry& entry :
+       gallery::CardCatalog::Default().entries()) {
+    if (entry.kind == combat::CardKind::kConsumable) continue;
+    if (std::find(owned.begin(), owned.end(), entry.name) == owned.end()) {
+      pool.push_back(entry.id);
+    }
+  }
+  std::shuffle(pool.begin(), pool.end(), rng_);
+  for (std::size_t i = 0; i < pool.size() && i < kRewardCardCount; ++i) {
+    rewards_.push_back(RewardCard{pool[i], false});
+  }
+}
+
+bool Run::TakeRewardCard(std::size_t index) {
+  if (state_ == RunState::kInBattle || index >= rewards_.size()) {
+    return false;
+  }
+  // Only one of the offered cards may be taken.
+  for (const RewardCard& reward : rewards_) {
+    if (reward.taken) {
+      return false;
+    }
+  }
+  rewards_[index].taken = true;
+  AddCatalogCard(rewards_[index].card_id);
+  return true;
+}
+
+bool Run::EnterShop(int id) {
+  if (!CanEnter(id) || map_.Find(id)->type != sandbox::LevelType::kShop) {
+    return false;
+  }
+  rewards_.clear();
+  shop_level_ = id;
+  available_ = {id};
+  resume_level_ = id;
+  return true;
+}
+
+bool Run::ShopOffers(ShopItem item) const {
+  const auto* shop = map_.Find(shop_level_);
+  const auto index = static_cast<std::size_t>(item);
+  return shop && shop->type == sandbox::LevelType::kShop &&
+         index < shop->shop_stock.size() && shop->shop_stock[index];
+}
+
+PurchaseResult Run::Buy(ShopItem item) {
+  PurchaseResult result;
+  if (shop_level_ < 0) {
+    result.message = "只有在商店才能购买";
+    return result;
+  }
+  if (!ShopOffers(item)) {
+    result.message = "本店未上架该商品";
+    return result;
+  }
+  const int price = ShopPrice(item);
+  const std::string name = ShopItemName(item);
+  if (gold_ < price) {
+    result.message = "金币不足，" + name + "需要 " + std::to_string(price) +
+                     " 金币";
+    return result;
+  }
+  switch (item) {
+    case ShopItem::kHealPotion: {
+      if (hero_.hp() >= hero_.max_hp()) {
+        result.message = "生命已满，不需要恢复药水";
+        return result;
+      }
+      const int healed = hero_.Heal(std::max(1, hero_.max_hp() / 10));
+      result.message = "喝下恢复药水，恢复 " + std::to_string(healed) +
+                       " 点生命";
+      break;
+    }
+    case ShopItem::kStrengthPotion:
+      if (strength_potion_pending_) {
+        result.message = "已经有一瓶力量药水等着下一场战斗";
+        return result;
+      }
+      strength_potion_pending_ = true;
+      result.message = "买下力量药水，下一场战斗前 5 回合伤害 +1";
+      break;
+    case ShopItem::kMagicPotion: {
+      static const char* const kIds[] = {"frost", "spark", "lightning"};
+      std::uniform_int_distribution<int> pick(0, 2);
+      const std::string id = kIds[pick(rng_)];
+      AddCatalogCard(id);
+      const gallery::CardEntry* entry =
+          gallery::CardCatalog::Default().Find(id);
+      result.message = "魔法药水变成了「" +
+                       (entry != nullptr ? entry->name : id) +
+                       "」，已加入牌组";
+      break;
+    }
+    case ShopItem::kRattanArmor:
+      AddCatalogCard("rattan_armor");
+      result.message = "买下「藤甲」，已加入牌组";
+      break;
+    case ShopItem::kAdrenaline:
+      AddCatalogCard("adrenaline");
+      result.message = "买下「肾上腺素」，已加入牌组";
+      break;
+    case ShopItem::kGoldenBell:
+      AddCatalogCard("golden_bell");
+      result.message = "买下「金钟罩」，已加入牌组";
+      break;
+  }
+  gold_ -= price;
+  result.ok = true;
+  return result;
+}
+
+bool Run::LeaveShop() {
+  if (shop_level_ < 0) {
+    return false;
+  }
+  shop_level_ = -1;
+  return true;
+}
+
+bool Run::AtShopStop() const {
+  const auto* node = map_.Find(resume_level_);
+  return node && node->type == sandbox::LevelType::kShop;
+}
+
+bool Run::AdvanceShop() {
+  if (shop_level_ >= 0 || !AtShopStop()) return false;
+  return PassLevel(resume_level_);
+}
+
 void Run::CompleteLevel(int id) {
+  resume_level_ = -1;
   cleared_.push_back(id);
   const sandbox::NodeDef* node = map_.Find(id);
   available_ = node != nullptr ? node->next : std::vector<int>();
@@ -218,6 +510,14 @@ const Settlement* Run::Settle() {
   settlement_.summary = battle_->summary();
   settlement_.hero_hp = hero_.hp();
   settlement_.hero_max_hp = hero_.max_hp();
+  if (won) {
+    const sandbox::NodeDef* node = map_.Find(current_level_);
+    if (node != nullptr) {
+      settlement_.gold_earned = GoldForNode(*node);
+      gold_ += settlement_.gold_earned;
+    }
+  }
+  settlement_.gold_total = gold_;
 
   // Hp carries over; block, energy and statuses belong to a single battle.
   hero_.ClearBlock();
@@ -231,6 +531,9 @@ const Settlement* Run::Settle() {
     CompleteLevel(current_level_);
   }
   settlement_.run_finished = state_ != RunState::kChoosingLevel;
+  if (won && !settlement_.run_finished) {
+    RollRewards();
+  }
   return &settlement_;
 }
 

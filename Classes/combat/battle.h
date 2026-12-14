@@ -5,6 +5,7 @@
 #define STS_COMBAT_BATTLE_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -28,6 +29,7 @@ enum class PlayResult {
   kInvalidTarget,
   kNotEnoughEnergy,
   kAwaitingRedraw,
+  kAttackLocked,  // Frozen heroes cannot play attack cards.
 };
 
 // What happened in one battle, for the settlement screen.
@@ -68,6 +70,10 @@ class Battle {
   // begins the first player turn. Does nothing unless the phase is kSetup.
   void Start();
 
+  // Gives the hero `amount` extra strength (damage per hit) for the first
+  // `turns` turns of this battle. Call before Start().
+  void GrantStrength(int amount, int turns);
+
   // Tries to play the hand card at `hand_index` on `target`. The side must
   // match the card (attack -> enemy, defend -> hero). See PlayResult for why
   // a play can be refused; last_message() describes the outcome either way.
@@ -92,6 +98,9 @@ class Battle {
     return phase_ == BattlePhase::kVictory || phase_ == BattlePhase::kDefeat;
   }
   int turn() const { return turn_; }
+  // True during a hero turn that began frozen or fortified: attack cards
+  // cannot be played, defend and recovery cards still can.
+  bool attack_locked() const { return attack_locked_; }
   const Hero& hero() const { return hero_; }
   // Living enemies only, in action order.
   const std::vector<std::unique_ptr<Enemy>>& enemies() const {
@@ -115,6 +124,9 @@ class Battle {
   // Lets every living enemy act, then ticks stun and picks next intents.
   void RunEnemyPhase();
   void RemoveDeadEnemies();
+  // Builds the enemies that replace `dead` (a slime king splits in two),
+  // logs them and plans their first intent.
+  std::vector<std::unique_ptr<Enemy>> SpawnReplacements(const Enemy& dead);
   void Notify() const;
 
   Hero& hero_;
@@ -123,6 +135,12 @@ class Battle {
   BattleLog log_;
   BattlePhase phase_ = BattlePhase::kSetup;
   int turn_ = 0;
+  int loss_at_turn_start_ = 0;
+  std::uint32_t spawn_seed_ = 1000;
+  bool attack_locked_ = false;
+  std::string attack_lock_reason_;
+  int bonus_strength_ = 0;
+  int bonus_strength_turns_ = 0;
   int cards_played_ = 0;
   CardPlayContext play_context_;
   int enemies_defeated_ = 0;

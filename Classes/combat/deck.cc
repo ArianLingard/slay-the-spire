@@ -30,10 +30,26 @@ Deck::Deck(std::vector<std::unique_ptr<Card>> starting_cards,
            std::uint32_t seed)
     : draw_pile_(std::move(starting_cards)), rng_(seed) {}
 
+void Deck::AddCard(std::unique_ptr<Card> card) {
+  if (card != nullptr) {
+    draw_pile_.push_back(std::move(card));
+  }
+}
+
+std::vector<std::string> Deck::AllCardNames() const {
+  std::vector<std::string> names;
+  for (const auto* pile : {&draw_pile_, &hand_, &discard_pile_}) {
+    for (const std::unique_ptr<Card>& card : *pile) {
+      names.push_back(card->name());
+    }
+  }
+  return names;
+}
+
 void Deck::Reset() {
   MoveAll(&hand_, &draw_pile_);
   MoveAll(&discard_pile_, &draw_pile_);
-  MoveAll(&exhaust_pile_, &draw_pile_);
+  exhaust_pile_.clear();  // Spent copies never return in this run.
   Shuffle(&draw_pile_);
 }
 
@@ -64,7 +80,9 @@ bool Deck::PlayCard(std::size_t index, Hero& hero,
   std::unique_ptr<Card> card = std::move(hand_[index]);
   hand_.erase(hand_.begin() + static_cast<std::ptrdiff_t>(index));
   hero.SpendEnergy(card->cost());
-  card->Play(hero, targets, *this, log, context);
+  auto play = context;
+  play.hand_size_before_play = hand_size() + 1;  // Just removed this card.
+  card->Play(hero, targets, *this, log, play);
   Discard(std::move(card));
   return true;
 }

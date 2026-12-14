@@ -36,7 +36,7 @@ bool MainMenuScene::Init() {
   constexpr float kFirstY = 455.0f;
   constexpr float kStepY = 62.0f;
   ui::AddButton(this, "开始单机游戏", cocos2d::Vec2(center_x, kFirstY),
-                []() { GoTo(SceneId::kCharacterSelect); });
+                []() { GoTo(SceneId::kSinglePlayer); });
   ui::AddButton(this, "地图沙盒", cocos2d::Vec2(center_x, kFirstY - kStepY),
                 []() { GoTo(SceneId::kSandbox); });
   ui::AddButton(this, "敌人图册",
