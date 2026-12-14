@@ -375,7 +375,6 @@ std::string MapDef::PlayProblem() const {
   if (FirstLayer().empty()) {
     return "第一层还没有关卡，起点无处可去";
   }
-  const EnemyCatalog& catalog = EnemyCatalog::Default();
   for (const NodeDef& node : nodes_) {
     for (int id : node.next) {
       const auto* next = Find(id);
@@ -388,17 +387,8 @@ std::string MapDef::PlayProblem() const {
     }
   }
   for (const NodeDef& node : nodes_) {
-    if (!IsBattleType(node.type)) {
-      continue;
-    }
-    if (node.enemy_ids.empty()) {
-      return "「" + node.title + "」还没有设置敌人";
-    }
-    for (const std::string& enemy_id : node.enemy_ids) {
-      if (catalog.Find(enemy_id) == nullptr) {
-        return "「" + node.title + "」含有图册里没有的敌人";
-      }
-    }
+    const auto problem = EnemyLineupProblem(node.type, node.enemy_ids);
+    if (!problem.empty()) return "「" + node.title + "」" + problem;
   }
   return "";
 }

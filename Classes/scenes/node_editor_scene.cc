@@ -192,11 +192,11 @@ void NodeEditorScene::BuildBattlePanel(sandbox::NodeDef* level) {
                      ui::kSmallFontSize, ui::MutedTextColor(),
                      cocos2d::Vec2(kLabelX + 20.0f, add_y));
   }
-  if (level->enemy_ids.empty()) {
-    ui::AddLeftLabel(content_, "还没有敌人：游戏里这一关需要至少 1 个敌人",
-                     ui::kSmallFontSize, ui::WarningColor(),
-                     cocos2d::Vec2(kLabelX + 20.0f, kPanelTop - 30.0f));
-  }
+  const auto problem = sandbox::EnemyLineupProblem(level->type, level->enemy_ids);
+  ui::AddLabel(content_, problem.empty() ? sandbox::AllowedEnemyHint(level->type)
+                                         : "阵容未完成：" + problem,
+               ui::kSmallFontSize, problem.empty() ? ui::MutedTextColor() : ui::WarningColor(),
+               cocos2d::Vec2(640, 82));
 }
 
 void NodeEditorScene::BuildChestPanel(sandbox::NodeDef* level) {
@@ -273,9 +273,13 @@ void NodeEditorScene::ShowEnemyPicker(int replace_index) {
   std::vector<const sandbox::EnemyEntry*> entries;
   for (const sandbox::EnemyEntry& entry :
        sandbox::EnemyCatalog::Default().entries()) {
-    if (sandbox::EnemyPlacementProblem(level_type, others, entry).empty()) {
-      entries.push_back(&entry);
+    if (!sandbox::EnemyPlacementProblem(level_type, others, entry).empty()) continue;
+    if (others.size() + 1 == kMaxEnemies) {
+      auto lineup = others;
+      lineup.push_back(entry.id);
+      if (!sandbox::EnemyLineupProblem(level_type, lineup).empty()) continue;
     }
+    entries.push_back(&entry);
   }
   ui::AddLabel(overlay, sandbox::AllowedEnemyHint(level_type), 22.0f,
                ui::MutedTextColor(), cocos2d::Vec2(640.0f, 560.0f));
