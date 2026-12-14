@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.6)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
 set(APP_NAME SpireEchoes)
 project(${APP_NAME})
@@ -18,7 +19,8 @@ if(NOT DEFINED BUILD_ENGINE_DONE)
 endif()
 
 set(GAME_RES_FOLDER "${CMAKE_CURRENT_SOURCE_DIR}/Resources")
-
+file(GLOB_RECURSE GAME_HEADERS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Classes/*.h")
 set(GAME_SOURCE
     Classes/app/app_delegate.cc
     Classes/combat/battle.cc
@@ -28,6 +30,8 @@ set(GAME_SOURCE
     Classes/combat/deck.cc
     Classes/combat/enemy.cc
     Classes/combat/hero.cc
+    Classes/combat/relic.cc
+    Classes/combat/relic_manager.cc
     Classes/gallery/card_catalog.cc
     Classes/gallery/deck_library.cc
     Classes/run/hero_roster.cc
@@ -63,11 +67,19 @@ set(GAME_SOURCE
     Classes/scenes/level_map_scene.cc
     Classes/scenes/settings_scene.cc
     Classes/scenes/shop_scene.cc
-    Classes/scenes/multiplayer_scene.cc
-    proj.linux/main.cc
-    compat/finite_math_compat.c)
+    Classes/scenes/multiplayer_scene.cc)
 
-add_executable(${APP_NAME} ${GAME_SOURCE})
+if(WIN32)
+  list(APPEND GAME_SOURCE proj.win32/main.cc)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  list(APPEND GAME_SOURCE
+      proj.linux/main.cc
+      compat/finite_math_compat.c)
+else()
+  message(FATAL_ERROR "This project currently supports Windows and Linux.")
+endif()
+
+add_executable(${APP_NAME} ${GAME_SOURCE} ${GAME_HEADERS})
 
 target_link_libraries(${APP_NAME} cocos2d)
 target_include_directories(${APP_NAME} PRIVATE Classes)
@@ -78,8 +90,12 @@ set_target_properties(${APP_NAME} PROPERTIES
                       CXX_STANDARD 17
                       CXX_STANDARD_REQUIRED ON
                       CXX_EXTENSIONS OFF)
-
+if(MSVC)
+  target_compile_options(${APP_NAME} PRIVATE /utf-8)
+endif()
 setup_cocos_app_config(${APP_NAME})
-
+if(WIN32)
+  cocos_copy_target_dll(${APP_NAME})
+endif()
 set(APP_RES_DIR "$<TARGET_FILE_DIR:${APP_NAME}>/Resources")
 cocos_copy_target_res(${APP_NAME} COPY_TO ${APP_RES_DIR} FOLDERS ${GAME_RES_FOLDER})
