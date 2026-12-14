@@ -19,7 +19,8 @@ if(NOT DEFINED BUILD_ENGINE_DONE)
 endif()
 
 set(GAME_RES_FOLDER "${CMAKE_CURRENT_SOURCE_DIR}/Resources")
-
+file(GLOB_RECURSE GAME_HEADERS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Classes/*.h")
 set(GAME_SOURCE
     Classes/app/app_delegate.cc
     Classes/combat/battle.cc
@@ -29,6 +30,7 @@ set(GAME_SOURCE
     Classes/combat/deck.cc
     Classes/combat/enemy.cc
     Classes/combat/hero.cc
+    Classes/combat/relic.cc
     Classes/gallery/card_catalog.cc
     Classes/gallery/deck_library.cc
     Classes/run/hero_roster.cc
@@ -63,7 +65,7 @@ set(GAME_SOURCE
     Classes/scenes/game_scene.cc
     Classes/scenes/level_map_scene.cc
     Classes/scenes/settings_scene.cc
-       Classes/scenes/shop_scene.cc
+    Classes/scenes/shop_scene.cc
     Classes/scenes/multiplayer_scene.cc)
 
 if(WIN32)
@@ -76,7 +78,7 @@ else()
   message(FATAL_ERROR "This project currently supports Windows and Linux.")
 endif()
 
-add_executable(${APP_NAME} ${GAME_SOURCE})
+add_executable(${APP_NAME} ${GAME_SOURCE} ${GAME_HEADERS})
 
 target_link_libraries(${APP_NAME} cocos2d)
 target_include_directories(${APP_NAME} PRIVATE Classes)
