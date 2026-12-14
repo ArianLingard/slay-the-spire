@@ -44,7 +44,7 @@ struct DamageResult {
 //    weak applied by a retaliation during the owner's own attack) are skipped
 //    so they get to affect the next turn.
 //  - Regeneration heals at the end of the owner's turn, then loses one stack.
-//  - Poison makes its owner lose 2 hp and skip its next action, then loses one
+//  - Poison makes its owner lose 2 hp and deal 2 less damage per hit, then loses one
 //    stack. Burn loses 1 hp per stack turn at the start of the owner's turn.
 //  - Freeze and fortify each skip the owner's next action and then expire.
 //  - Stun lasts through the opponent's next turn and adds 2 damage per hit.
@@ -82,7 +82,7 @@ class Combatant {
   int thorn_armor() const { return thorn_armor_; }
   bool invincible() const { return invincible_; }
   bool HasSkipTurnStatus() const {
-    return poison_ > 0 || freeze_ > 0 || fortify_ > 0;
+    return freeze_ > 0 || fortify_ > 0;
   }
 
   // Applies `amount` damage from a non-attack source (negative values count
@@ -115,8 +115,7 @@ class Combatant {
   void AddVulnerable(int turns);
   void AddWeak(int turns);
   void AddFrail(int turns);
-  // Poison turns: each turn loses 2 hp. An enemy also skips its action; the
-  // hero instead cannot play attack cards that turn (see Battle).
+  // Poison turns: each turn loses 2 hp. Both sides deal 2 less damage per hit.
   void AddPoison(int turns);
   void AddRegeneration(int stacks);
   // Permanent thorns, kept for the whole battle.
@@ -153,6 +152,8 @@ class Combatant {
 
   // Loses 2 hp and removes one poison turn.
   int TickPoison();
+  bool poison_penalty() const { return poison_penalty_; }
+  void EndPoisonPenalty() { poison_penalty_ = false; }
   // Loses 1 hp and removes one burn turn.
   int TickBurn();
   // Freeze/fortify skip the next action. Returns true when one was consumed.
@@ -224,6 +225,7 @@ class Combatant {
   int weak_ = 0;
   int frail_ = 0;
   int poison_ = 0;
+  bool poison_penalty_ = false;
   int regeneration_ = 0;
   int thorns_ = 0;
   int turn_thorns_ = 0;

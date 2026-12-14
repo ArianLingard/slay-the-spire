@@ -88,6 +88,7 @@ std::string StatusText(const combat::Combatant& unit) {
     text += mark.name;
     text += " " + std::to_string(mark.stacks);
   }
+  if (unit.poison_penalty()) text += "  中毒伤害输出 -2";
   if (unit.flow()) {
     if (!text.empty()) {
       text += "    ";
