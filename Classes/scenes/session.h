@@ -39,6 +39,12 @@ gallery::DeckLibrary& Decks();
 // ignored; the decks stay usable for this session.
 void SaveDecks();
 
+// The custom deck that the deck editor should change, or -1 to create a new
+// deck. The editor takes the value when it opens and resets it to -1, so a
+// later visit to the editor creates a deck unless it is set again.
+int EditingDeckId();
+void SetEditingDeckId(int id);
+
 struct EditorTarget {
   int map_id = -1;
   int node_id = -1;

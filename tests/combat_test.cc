@@ -1672,6 +1672,43 @@ void TestDeckLibraryRemovesCustomDecks() {
   CHECK(parsed.custom_decks().back().id == second_id + 1);
 }
 
+void TestDeckLibraryUpdatesCustomDecks() {
+  sts::gallery::DeckLibrary library;
+  CHECK(library.AddDeck("甲", {"strike"}));
+  CHECK(library.AddDeck("乙", {"defend", "defend"}));
+  const int first_id = library.custom_decks()[0].id;
+  const int second_id = library.custom_decks()[1].id;
+
+  // Updating keeps the id, the description and the neighbouring decks.
+  CHECK(library.UpdateDeck(first_id, "甲改", {"strike", "strike", "cleave"}));
+  CHECK(library.custom_decks().size() == 2);
+  CHECK(library.custom_decks()[0].id == first_id);
+  CHECK(library.custom_decks()[0].name == "甲改");
+  CHECK(library.custom_decks()[0].description == "玩家自建的卡组。");
+  CHECK(library.custom_decks()[0].card_ids.size() == 3);
+  CHECK(library.custom_decks()[0].card_ids[2] == "cleave");
+  CHECK(library.custom_decks()[1].id == second_id);
+  CHECK(library.custom_decks()[1].name == "乙");
+
+  // Bad updates change nothing.
+  CHECK(!library.UpdateDeck(first_id, "", {"strike"}));
+  CHECK(!library.UpdateDeck(first_id, "甲改", {}));
+  CHECK(!library.UpdateDeck(999, "丙", {"strike"}));
+  CHECK(library.custom_decks()[0].name == "甲改");
+  CHECK(library.custom_decks()[0].card_ids.size() == 3);
+
+  // The updated deck survives a save/load round trip.
+  sts::gallery::DeckLibrary parsed;
+  CHECK(sts::gallery::DeckLibrary::Parse(library.Serialize(), &parsed));
+  CHECK(parsed.custom_decks().size() == 2);
+  CHECK(parsed.custom_decks()[0].id == first_id);
+  CHECK(parsed.custom_decks()[0].name == "甲改");
+  CHECK(parsed.custom_decks()[0].card_ids.size() == 3);
+  CHECK(parsed.custom_decks()[0].card_ids[2] == "cleave");
+  CHECK(parsed.AddDeck("丙", {"strike"}));
+  CHECK(parsed.custom_decks().back().id == second_id + 1);
+}
+
 void TestCardCatalogCarriesNumbers() {
   const auto* entry = sts::gallery::CardCatalog::Default().Find("heavy_blade");
   CHECK(entry != nullptr);
@@ -3244,6 +3281,8 @@ int main() {
       {"deck recipes", TestDeckRecipes},
       {"deck library removes custom decks",
        TestDeckLibraryRemovesCustomDecks},
+      {"deck library updates custom decks",
+       TestDeckLibraryUpdatesCustomDecks},
       {"card catalog carries numbers", TestCardCatalogCarriesNumbers},
       {"make card chooses the right class", TestMakeCardChoosesTheRightClass},
       {"run builds the selected hero", TestRunBuildsTheSelectedHero},

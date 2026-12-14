@@ -18,7 +18,9 @@ namespace sts::scenes {
 
 // The custom deck editor: a name box and every card of the gallery. Clicking
 // a card adds one copy, up to the total card limit; saving stores the deck in
-// the session's deck library and returns to the deck page.
+// the session's deck library and returns to the deck page. When the session
+// names a deck to edit, the editor starts from that deck and saving replaces
+// its name and cards instead of creating a new deck.
 class CustomDeckScene : public RebuildableScene {
  public:
   // Returns an autoreleased scene, or nullptr if initialization fails.
@@ -33,6 +35,7 @@ class CustomDeckScene : public RebuildableScene {
   int TotalCards() const;
   void Save();
 
+  int editing_id_ = -1;  // Custom deck being edited; -1 when creating.
   std::string name_;
   std::string error_;
   std::vector<int> counts_;  // One count per catalog entry.
