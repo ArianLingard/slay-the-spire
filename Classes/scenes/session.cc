@@ -15,6 +15,7 @@ constexpr char kMapsFileName[] = "sandbox_maps.txt";
 constexpr char kDecksFileName[] = "deck_library.txt";
 
 int g_selected_hero_slot = 0;
+int g_editing_deck_id = -1;
 EditorTarget g_editing;
 
 // Allocated once and never freed, so no static destructor runs.
@@ -101,6 +102,10 @@ void SaveDecks() {
     CCLOG("Could not write %s.", path.c_str());
   }
 }
+
+int EditingDeckId() { return g_editing_deck_id; }
+
+void SetEditingDeckId(int id) { g_editing_deck_id = id; }
 
 EditorTarget& Editing() { return g_editing; }
 

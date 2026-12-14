@@ -55,10 +55,55 @@ bool CustomDeckScene::Init() {
   if (!cocos2d::Scene::init()) {
     return false;
   }
-  counts_.assign(gallery::CardCatalog::Default().entries().size(), 0);
+  const auto& entries = gallery::CardCatalog::Default().entries();
+  counts_.assign(entries.size(), 0);
+
+  // The deck page asks for an edit by setting the session id; consume it so
+  // that a later visit without a request starts from an empty deck.
+  editing_id_ = EditingDeckId();
+  SetEditingDeckId(-1);
+  if (editing_id_ >= 0) {
+    const gallery::DeckEntry* deck = nullptr;
+    for (const gallery::DeckEntry& candidate : Decks().custom_decks()) {
+      if (candidate.id == editing_id_) {
+        deck = &candidate;
+        break;
+      }
+    }
+    if (deck == nullptr) {
+      editing_id_ = -1;
+      error_ = "这个卡组已不存在";
+    } else {
+      name_ = deck->name;
+      int loaded = 0;
+      int skipped = 0;
+      for (const std::string& card_id : deck->card_ids) {
+        if (loaded >= kMaxCards) {
+          ++skipped;
+          continue;
+        }
+        bool found = false;
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+          if (entries[i].id == card_id) {
+            ++counts_[i];
+            ++loaded;
+            found = true;
+            break;
+          }
+        }
+        if (!found) {
+          ++skipped;
+        }
+      }
+      if (skipped > 0) {
+        error_ = "有 " + std::to_string(skipped) +
+                 " 张牌无法载入，保存后会移除";
+      }
+    }
+  }
 
   ui::AddBackground(this);
-  ui::AddHeading(this, "新建自定义卡组");
+  ui::AddHeading(this, editing_id_ >= 0 ? "编辑自定义卡组" : "新建自定义卡组");
   ui::AddSizedButton(this, "取消", cocos2d::Size(180.0f, 52.0f),
                      cocos2d::Vec2(120.0f, 670.0f),
                      []() { GoTo(SceneId::kDecks); }, 24.0f);
@@ -106,9 +151,13 @@ void CustomDeckScene::Rebuild() {
   if (!error_.empty()) {
     ui::AddLabel(content_, error_, 22.0f, ui::WarningColor(),
                  cocos2d::Vec2(640.0f, 570.0f));
+  } else {
+    ui::AddLeftLabel(
+        content_,
+        editing_id_ >= 0 ? "点卡牌添加，点「−」移除；保存后更新原卡组"
+                         : "点卡牌添加，点「−」移除",
+        18.0f, ui::MutedTextColor(), cocos2d::Vec2(120.0f, 570.0f));
   }
-  ui::AddLeftLabel(content_, "点卡牌添加，点「−」移除", 18.0f,
-                   ui::MutedTextColor(), cocos2d::Vec2(120.0f, 570.0f));
 
   for (std::size_t i = 0; i < entries.size(); ++i) {
     const gallery::CardEntry& entry = entries[i];
@@ -196,8 +245,12 @@ void CustomDeckScene::Save() {
     return;
   }
 
-  if (!Decks().AddDeck(name, std::move(card_ids))) {
-    error_ = "无法保存这个卡组";
+  const bool saved =
+      editing_id_ >= 0
+          ? Decks().UpdateDeck(editing_id_, name, std::move(card_ids))
+          : Decks().AddDeck(name, std::move(card_ids));
+  if (!saved) {
+    error_ = editing_id_ >= 0 ? "无法更新这个卡组" : "无法保存这个卡组";
     RequestRebuild();
     return;
   }

@@ -126,6 +126,22 @@ bool DeckLibrary::AddDeck(std::string name, std::vector<std::string> card_ids) {
   return true;
 }
 
+bool DeckLibrary::UpdateDeck(int id, std::string name,
+                             std::vector<std::string> card_ids) {
+  if (name.empty() || card_ids.empty()) {
+    return false;
+  }
+  const auto it = std::find_if(
+      custom_decks_.begin(), custom_decks_.end(),
+      [id](const DeckEntry& deck) { return deck.id == id; });
+  if (it == custom_decks_.end()) {
+    return false;
+  }
+  it->name = std::move(name);
+  it->card_ids = std::move(card_ids);
+  return true;
+}
+
 bool DeckLibrary::RemoveDeck(int id) {
   const auto it = std::find_if(
       custom_decks_.begin(), custom_decks_.end(),
