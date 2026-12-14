@@ -337,7 +337,7 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
   }
   if (spec_.fortify > 0) {
     hero.AddFortify(spec_.fortify);
-    log.Add(hero.name() + " 进入固守，下一回合无法行动");
+    log.Add(hero.name() + " 进入固守，下回合保留剩余格挡，仅禁用红色主动牌");
   }
   if (spec_.purify) {
     hero.ClearNegativeStatuses();

@@ -2860,28 +2860,37 @@ void TestFirstAidHeals() {
   CHECK(f.hero.hp() == 74);
 }
 
-void TestIronWallSkipsTheNextHeroTurn() {
-  CardSpec wall;
-  wall.kind = CardKind::kSkill;
-  wall.name = "铜墙铁壁";
-  wall.cost = 3;
-  wall.block = 20;
-  wall.fortify = 1;
+void TestIronWallLocksOnlyActiveCards() {
+  const auto& catalog = sts::gallery::CardCatalog::Default();
   Cards cards;
-  for (int i = 0; i < 5; ++i) {
-    cards.push_back(MakeCard(wall));
+  for (const char* id : {"iron_wall", "strike", "defend", "first_aid", "adrenaline"}) {
+    cards.push_back(MakeCard(sts::gallery::ToCardSpec(*catalog.Find(id))));
   }
-  Fixture f(std::move(cards), Slimes(1, 20, 0));
+  Fixture f(std::move(cards), Slimes(1, 50, 6));
   f.battle.Start();
-  CHECK(f.battle.TryPlayCard(0, Target::OnHero()) == PlayResult::kOk);
+  auto play = [&](const char* name) {
+    return f.battle.TryPlayCard(FindInHand(f.deck, name), Target::OnHero());
+  };
+  CHECK(play("铜墙铁壁") == PlayResult::kOk);
   CHECK(f.hero.block() == 20);
-  CHECK(f.hero.fortify() == 1);
-
   f.battle.EndPlayerTurn();
-  CHECK(f.battle.turn() == 3);  // Turn 2 was skipped by fortify.
-  CHECK(f.hero.fortify() == 0);
-  CHECK(f.battle.phase() == BattlePhase::kPlayerTurn);
-  CHECK(f.deck.hand_size() == 5);  // Only turn 3 drew a hand.
+  CHECK(f.battle.turn() == 2);
+  CHECK(f.hero.block() == 14);
+  CHECK(f.hero.energy() == 3);
+  CHECK(f.deck.hand_size() == 5);
+  CHECK(f.battle.TryPlayCard(FindInHand(f.deck, "打击"), Target::OnEnemy(0)) ==
+        PlayResult::kAttackLocked);
+  CHECK(f.hero.energy() == 3);
+  CHECK(play("防御") == PlayResult::kOk);
+  CHECK(f.hero.block() == 19);
+  CHECK(play("急救") == PlayResult::kOk);
+  CHECK(play("肾上腺素") == PlayResult::kOk);
+  f.battle.EndPlayerTurn();
+  CHECK(f.hero.hp() == 80);
+  CHECK(f.hero.block() == 0);
+  CHECK(!f.battle.attack_locked());
+  CHECK(f.battle.TryPlayCard(FindInHand(f.deck, "打击"), Target::OnEnemy(0)) ==
+        PlayResult::kOk);
 }
 
 void TestRegroupClearsNegativeStatuses() {
@@ -3264,8 +3273,8 @@ int main() {
       {"quick step asks for a redraw", TestQuickStepAsksForARedraw},
       {"seven wounds hurts itself", TestSevenWoundsHurtsItself},
       {"first aid heals", TestFirstAidHeals},
-      {"iron wall skips the next hero turn",
-       TestIronWallSkipsTheNextHeroTurn},
+      {"iron wall locks only active cards",
+       TestIronWallLocksOnlyActiveCards},
       {"regroup clears negative statuses",
        TestRegroupClearsNegativeStatuses},
       {"damage pipeline order", TestDamagePipelineOrder},

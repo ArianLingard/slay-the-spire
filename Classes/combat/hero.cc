@@ -23,7 +23,7 @@ bool Hero::SpendEnergy(int cost) {
 }
 
 void Hero::OnTurnStart() {
-  ClearBlock();
+  if (fortify() == 0) ClearBlock();
   ClearTurnEffects();
   BeginAction();
   RefillEnergy();
