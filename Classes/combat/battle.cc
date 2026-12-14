@@ -80,83 +80,67 @@ void Battle::Start() {
 }
 
 void Battle::BeginPlayerTurn() {
-  // A skipped turn runs the enemy phase and then starts the next turn, so the
-  // loop keeps a long poison from recursing through EndPlayerTurn().
-  for (;;) {
-    phase_ = BattlePhase::kPlayerTurn;
-    ++turn_;
-    play_context_ = CardPlayContext();
-    // Snapshot before start-of-turn effects, including after a skipped turn.
-    if (turn_ > 1) {
-      play_context_.previous_hp_loss =
-          hero_.total_hp_lost() - loss_at_turn_start_;
-    }
-    loss_at_turn_start_ = hero_.total_hp_lost();
-    if (bonus_strength_ > 0 && turn_ == bonus_strength_turns_ + 1) {
-      hero_.RemoveStrength(bonus_strength_);
-      bonus_strength_ = 0;
-      log_.Add(hero_.name() + " 的伤害加成消失了");
-    }
+  phase_ = BattlePhase::kPlayerTurn;
+  ++turn_;
+  play_context_ = CardPlayContext();
+  // Snapshot before start-of-turn effects.
+  if (turn_ > 1) {
+    play_context_.previous_hp_loss =
+        hero_.total_hp_lost() - loss_at_turn_start_;
+  }
+  loss_at_turn_start_ = hero_.total_hp_lost();
+  if (bonus_strength_ > 0 && turn_ == bonus_strength_turns_ + 1) {
+    hero_.RemoveStrength(bonus_strength_);
+    bonus_strength_ = 0;
+    log_.Add(hero_.name() + " 的伤害加成消失了");
+  }
 
-    // Poison and burn tick at the start of their owner's turn and ignore
-    // block. Poison also reduces outgoing attack damage.
-    const int poison_damage = hero_.TickPoison();
-    if (poison_damage > 0) {
-      log_.Add(hero_.name() + " 受到 " + std::to_string(poison_damage) +
-               " 点中毒伤害，本回合每段攻击伤害 -2（剩余 " + std::to_string(hero_.poison()) +
-               " 层）");
-    }
-    if (!hero_.IsAlive()) {
-      phase_ = BattlePhase::kDefeat;
-      log_.Add(hero_.name() + " 被毒倒了，战斗失败");
-      last_message_ = "战斗失败……";
-      Notify();
-      return;
-    }
-    const int burn_damage = hero_.TickBurn();
-    if (burn_damage > 0) {
-      log_.Add(hero_.name() + " 受到 " + std::to_string(burn_damage) +
-               " 点灼烧伤害（剩余 " + std::to_string(hero_.burn()) +
-               " 层）");
-    }
-    if (!hero_.IsAlive()) {
-      phase_ = BattlePhase::kDefeat;
-      log_.Add(hero_.name() + " 被烧倒了，战斗失败");
-      last_message_ = "战斗失败……";
-      Notify();
-      return;
-    }
-
-    const bool frozen = hero_.ConsumeFreeze();
-    const bool skipped = hero_.ConsumeFortify();
-    attack_locked_ = frozen;
-    attack_lock_reason_ = "冰冻";
-    hero_.OnTurnStart();
-    if (skipped) {
-      log_.Add("第 " + std::to_string(turn_) + " 回合：" + hero_.name() +
-               " 无法行动，跳过本回合");
-      last_message_ = "你无法行动，回合被跳过";
-      Notify();
-      FinishPlayerActionPhase();
-      RunEnemyPhase();
-      if (IsOver()) {
-        return;
-      }
-      continue;
-    }
-
-    const int drawn = deck_.Draw(kCardsPerTurn);
-    log_.Add("第 " + std::to_string(turn_) + " 回合：" + hero_.name() +
-             " 恢复能量至 " + std::to_string(hero_.energy()) + "，抽 " +
-             std::to_string(drawn) + " 张牌");
-    last_message_ = "第 " + std::to_string(turn_) + " 回合，轮到你了";
-    if (attack_locked_) {
-      log_.Add(hero_.name() + attack_lock_reason_ + "，本回合无法使用主动牌");
-      last_message_ += "（" + attack_lock_reason_ + "：无法使用主动牌）";
-    }
+  // Poison and burn tick at the start of their owner's turn and ignore
+  // block. Poison also reduces outgoing attack damage.
+  const int poison_damage = hero_.TickPoison();
+  if (poison_damage > 0) {
+    log_.Add(hero_.name() + " 受到 " + std::to_string(poison_damage) +
+             " 点中毒伤害，本回合每段攻击伤害 -2（剩余 " + std::to_string(hero_.poison()) +
+             " 层）");
+  }
+  if (!hero_.IsAlive()) {
+    phase_ = BattlePhase::kDefeat;
+    log_.Add(hero_.name() + " 被毒倒了，战斗失败");
+    last_message_ = "战斗失败……";
     Notify();
     return;
   }
+  const int burn_damage = hero_.TickBurn();
+  if (burn_damage > 0) {
+    log_.Add(hero_.name() + " 受到 " + std::to_string(burn_damage) +
+             " 点灼烧伤害（剩余 " + std::to_string(hero_.burn()) +
+             " 层）");
+  }
+  if (!hero_.IsAlive()) {
+    phase_ = BattlePhase::kDefeat;
+    log_.Add(hero_.name() + " 被烧倒了，战斗失败");
+    last_message_ = "战斗失败……";
+    Notify();
+    return;
+  }
+
+  const bool frozen = hero_.ConsumeFreeze();
+  // OnTurnStart checks fortify before the last stack is consumed.
+  hero_.OnTurnStart();
+  const bool fortified = hero_.ConsumeFortify();
+  attack_locked_ = frozen || fortified;
+  attack_lock_reason_ = frozen && fortified ? "冰冻和固守"
+                        : fortified ? "固守" : "冰冻";
+  const int drawn = deck_.Draw(kCardsPerTurn);
+  log_.Add("第 " + std::to_string(turn_) + " 回合：" + hero_.name() +
+           " 恢复能量至 " + std::to_string(hero_.energy()) + "，抽 " +
+           std::to_string(drawn) + " 张牌");
+  last_message_ = "第 " + std::to_string(turn_) + " 回合，轮到你了";
+  if (attack_locked_) {
+    log_.Add(hero_.name() + attack_lock_reason_ + "，本回合无法使用主动牌");
+    last_message_ += "（" + attack_lock_reason_ + "：无法使用主动牌）";
+  }
+  Notify();
 }
 
 std::vector<std::unique_ptr<Enemy>> Battle::SpawnReplacements(

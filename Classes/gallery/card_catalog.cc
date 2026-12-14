@@ -48,7 +48,7 @@ std::vector<CardEntry> BuildEntries() {
       {"seven_wounds", CardKind::kActive, "七伤拳", 2, "12伤 自伤4",
        "12伤 自伤4（造成 12 点伤害，自身失去 4 点生命）", 12},
       {"iron_wall", CardKind::kPassive, "铜墙铁壁", 3, "20防 固守",
-       "20防 固守（获得 20 点格挡；下一回合无法行动）", 0, 1, 20},
+       "20防 固守（获得 20 点格挡，下回合保留剩余格挡，仅禁用红色主动牌）", 0, 1, 20},
       {"regroup", CardKind::kSkill, "重整旗鼓", 1, "清除负面状态",
        "清除负面状态（取消自身所有负面状态）"},
       {"focus", CardKind::kActive, "全神贯注", 3, "9伤 专注",
