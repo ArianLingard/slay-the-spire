@@ -13,16 +13,31 @@ void Relic::OnBattleStart(Hero &, BattleLog &)
 {
 }
 
-// 返回余烬护符的名称
-std::string EmberCharm::Name() const
+// 余烬护符的基础信息
+const RelicInfo EmberCharm::kInfo{RelicId::kEmberCharm,
+                                  RelicCategory::kDefense,
+                                  RelicRarity::kCommon,
+                                  "余烬护符",
+                                  "战斗开始时获得5点基础护盾",
+                                  true,
+                                  10};
+
+// 返回共享的遗物信息
+const RelicInfo &EmberCharm::info() const
 {
-    return "余烬护符";
+    return kInfo;
 }
 
-// 返回余烬护符的效果说明
-std::string EmberCharm::Description() const
+// 从遗物信息中读取名称
+const std::string &Relic::Name() const
 {
-    return "战斗开始时获得5点基础护盾";
+    return info().name;
+}
+
+// 从遗物信息中读取效果说明
+const std::string &Relic::Description() const
+{
+    return info().description;
 }
 
 // 战斗开始时增加护盾
