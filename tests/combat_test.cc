@@ -2650,6 +2650,15 @@ void TestEmberCharm() {
   sts::combat::EmberCharm charm;
   sts::combat::Relic& relic = charm;
 
+  // 检查遗物基础信息
+  const auto& info = relic.info();
+
+  CHECK(info.id == sts::combat::RelicId::kEmberCharm);
+  CHECK(info.category == sts::combat::RelicCategory::kDefense);
+  CHECK(info.rarity == sts::combat::RelicRarity::kCommon);
+  CHECK(info.starter);
+  CHECK(info.priority == 10);
+
   CHECK(relic.Name() == "余烬护符");
   CHECK(relic.Description() == "战斗开始时获得5点基础护盾");
 
