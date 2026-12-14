@@ -20,6 +20,7 @@ struct DamageResult {
   int weak_applied = 0;     // Weak stacks applied to the attacker.
   bool dodged = false;      // The attack was fully avoided by flow.
   bool armor_burned = false;  // A fire attack removed the target's rattan armor.
+  bool invincible = false;    // The target ignored the damage.
 };
 
 // Abstract base of everything that fights: it owns hit points, block and the
@@ -43,7 +44,7 @@ struct DamageResult {
 //    weak applied by a retaliation during the owner's own attack) are skipped
 //    so they get to affect the next turn.
 //  - Regeneration heals at the end of the owner's turn, then loses one stack.
-//  - Poison makes its owner lose 2 hp and skip its next action, then loses one
+//  - Poison makes its owner lose 2 hp and deal 2 less damage per hit, then loses one
 //    stack. Burn loses 1 hp per stack turn at the start of the owner's turn.
 //  - Freeze and fortify each skip the owner's next action and then expire.
 //  - Stun lasts through the opponent's next turn and adds 2 damage per hit.
@@ -57,6 +58,7 @@ class Combatant {
   const std::string& name() const { return name_; }
   int max_hp() const { return max_hp_; }
   int hp() const { return hp_; }
+  int total_hp_lost() const { return total_hp_lost_; }
   int block() const { return block_; }
   bool IsAlive() const { return hp_ > 0; }
   int strength() const { return strength_; }
@@ -78,8 +80,9 @@ class Combatant {
   bool flow() const { return flow_; }
   bool dodge_next_attack() const { return dodge_next_attack_; }
   int thorn_armor() const { return thorn_armor_; }
+  bool invincible() const { return invincible_; }
   bool HasSkipTurnStatus() const {
-    return poison_ > 0 || freeze_ > 0 || fortify_ > 0;
+    return freeze_ > 0 || fortify_ > 0;
   }
 
   // Applies `amount` damage from a non-attack source (negative values count
@@ -106,11 +109,13 @@ class Combatant {
 
   // Adds status stacks. Negative values count as 0.
   void AddStrength(int stacks);
+  // Removes up to `stacks` strength, never going below 0.
+  void RemoveStrength(int stacks);
   void AddDexterity(int stacks);
   void AddVulnerable(int turns);
   void AddWeak(int turns);
   void AddFrail(int turns);
-  // Poison turns: each turn loses 2 hp and skips the action.
+  // Poison turns: each turn loses 2 hp. Both sides deal 2 less damage per hit.
   void AddPoison(int turns);
   void AddRegeneration(int stacks);
   // Permanent thorns, kept for the whole battle.
@@ -123,11 +128,15 @@ class Combatant {
   void AddDamageReduction(int points);
   // Doubles block for the next incoming attack that has block to double.
   void EnableEvasion();
+  // Invincible: ignores all damage (attacks, self damage, poison and burn)
+  // until the owner's next turn starts.
+  void EnableInvincible() { invincible_ = true; }
   // Applies `stacks` weak to every attacker until the owner's next turn.
   void AddWeakRetaliation(int stacks);
   // Burn turns: 1 hp loss at the start of each of the owner's turns.
   void AddBurn(int turns);
-  // Freeze: skip the owner's next action.
+  // Freeze: an enemy skips its next action; the hero cannot play attack cards
+  // on its next turn.
   void AddFreeze(int turns);
   // Fortify: skip the owner's next action (used by iron wall cards).
   void AddFortify(int turns);
@@ -143,10 +152,17 @@ class Combatant {
 
   // Loses 2 hp and removes one poison turn.
   int TickPoison();
+  bool poison_penalty() const { return poison_penalty_; }
+  void EndPoisonPenalty() { poison_penalty_ = false; }
   // Loses 1 hp and removes one burn turn.
   int TickBurn();
   // Freeze/fortify skip the next action. Returns true when one was consumed.
   bool ConsumeSkipTurn();
+  // Consume only the freeze or only the fortify stack. The hero does not skip
+  // a turn for freeze (it only loses its attack cards), so Battle needs them
+  // apart.
+  bool ConsumeFreeze();
+  bool ConsumeFortify();
   // Stun ticks at the end of the opponent's turn. A stun applied during that
   // turn is skipped once so it covers the following turn.
   void TickStunEndOfOpponentTurn();
@@ -200,6 +216,8 @@ class Combatant {
   std::string name_;
   int max_hp_;
   int hp_;
+  int total_hp_lost_ = 0;  // Cumulative actual loss, independent of healing.
+  int LoseHp(int amount);
   int block_ = 0;
   int strength_ = 0;
   int dexterity_ = 0;
@@ -207,6 +225,7 @@ class Combatant {
   int weak_ = 0;
   int frail_ = 0;
   int poison_ = 0;
+  bool poison_penalty_ = false;
   int regeneration_ = 0;
   int thorns_ = 0;
   int turn_thorns_ = 0;
@@ -222,6 +241,7 @@ class Combatant {
   bool flow_ = false;
   int flow_at_cards_ = 0;
   bool dodge_next_attack_ = false;
+  bool invincible_ = false;
   bool in_action_ = false;
   int vulnerable_added_in_action_ = 0;
   int weak_added_in_action_ = 0;

@@ -23,7 +23,8 @@ class CardGalleryScene : public RebuildableScene {
   bool Init();
   void Rebuild() override;
 
-  cocos2d::Node* content_ = nullptr;  // Owned by this scene's children.
+  cocos2d::Node* grid_ = nullptr;
+  cocos2d::Node* preview_ = nullptr;
   int selected_ = -1;  // Catalog index of the preview, -1 for none.
 };
 

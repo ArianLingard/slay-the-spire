@@ -4,8 +4,11 @@
 #ifndef STS_RUN_RUN_H_
 #define STS_RUN_RUN_H_
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <random>
+#include <string>
 #include <vector>
 
 #include "combat/battle.h"
@@ -24,6 +27,25 @@ enum class RunState {
   kLost,           // The hero died.
 };
 
+using ShopItem = sandbox::ShopItem;
+
+// The price in gold and the Chinese name of `item`.
+int ShopPrice(ShopItem item);
+const char* ShopItemName(ShopItem item);
+
+// The outcome of Run::Buy(). `message` is one line for the player; it names
+// the card for a magic potion.
+struct PurchaseResult {
+  bool ok = false;
+  std::string message;
+};
+
+// One card offered after a battle.
+struct RewardCard {
+  std::string card_id;  // An id of the card catalog.
+  bool taken = false;
+};
+
 // The result of a finished battle, shown on the settlement screen.
 struct Settlement {
   int level_id = 0;
@@ -32,6 +54,8 @@ struct Settlement {
   int hero_hp = 0;
   int hero_max_hp = 0;
   bool run_finished = false;  // True after the last level or a defeat.
+  int gold_earned = 0;        // Paid for the enemies of the level.
+  int gold_total = 0;
 };
 
 // One playthrough of one map. It owns everything that outlives a single
@@ -80,10 +104,42 @@ class Run {
   // available or is a battle.
   bool PassLevel(int id);
 
+  // The gold carried through the run.
+  int gold() const { return gold_; }
+  void AddGold(int amount) { gold_ = std::max(0, gold_ + amount); }
+
+  // The cards offered after the last won battle: up to 3 catalog cards the
+  // hero does not own. They stay open until the next level is entered.
+  const std::vector<RewardCard>& reward_cards() const { return rewards_; }
+  // Adds reward card `index` to the deck. Only one of the offered cards can
+  // be taken: returns false for a bad index, once any card was taken, or
+  // while a battle is going on.
+  bool TakeRewardCard(std::size_t index);
+
+  // Steps into the rest point `id` (it must be available and of kind rest)
+  // so that Buy() works. The level is only cleared by LeaveShop().
+  bool EnterShop(int id);
+  // The rest point being visited, or -1.
+  int shop_level() const { return shop_level_; }
+  bool ShopOffers(ShopItem item) const;
+  // True while a strength potion waits for the next battle.
+  bool strength_potion_pending() const { return strength_potion_pending_; }
+  // Buys `item` at the rest point being visited. Nothing is spent when the
+  // purchase fails.
+  PurchaseResult Buy(ShopItem item);
+  // Return to the map without advancing.
+  bool LeaveShop();
+  bool AdvanceShop();
+  bool AtShopStop() const;
+
   // The current battle, or nullptr when none was entered yet. It stays valid
   // until the next EnterLevel() call or the end of the run.
   combat::Battle* battle() { return battle_.get(); }
   int current_level() const { return current_level_; }
+  // Checkpoints are map positions, never partially executed battles.
+  std::string Checkpoint(int pending = -1) const;
+  static std::shared_ptr<Run> Restore(const std::string& data, std::uint32_t seed);
+  int resume_level() const { return resume_level_; }
 
   // Settles the finished battle: records the result, moves to the next state
   // and resets the hero's block and energy. The hero's hp is kept as it is.
@@ -93,6 +149,8 @@ class Run {
 
  private:
   bool CanEnter(int id) const;
+  void AddCatalogCard(const std::string& card_id);
+  void RollRewards();
   // Marks `id` as cleared and moves to the next state.
   void CompleteLevel(int id);
 
@@ -106,8 +164,14 @@ class Run {
   std::vector<int> cleared_;
   std::unique_ptr<combat::Battle> battle_;
   int current_level_ = -1;
+  int resume_level_ = -1;
   bool settled_ = false;
   Settlement settlement_;
+  std::mt19937 rng_;
+  int gold_ = 0;
+  std::vector<RewardCard> rewards_;
+  int shop_level_ = -1;
+  bool strength_potion_pending_ = false;
 };
 
 // The starting cards of `hero`: its own `card_ids` when set, otherwise the

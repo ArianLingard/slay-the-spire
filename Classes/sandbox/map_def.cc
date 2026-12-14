@@ -17,7 +17,7 @@ namespace {
 
 constexpr LevelType kLevelTypes[kLevelTypeCount] = {
     LevelType::kNormalBattle, LevelType::kEliteBattle, LevelType::kBossBattle,
-    LevelType::kRest,         LevelType::kChest,       LevelType::kEvent};
+    LevelType::kShop,         LevelType::kChest,       LevelType::kEvent};
 
 constexpr ChestTemplate kChestTemplates[kChestTemplateCount] = {
     ChestTemplate::kWooden, ChestTemplate::kIron, ChestTemplate::kGolden};
@@ -39,8 +39,8 @@ const char* LevelTypeName(LevelType type) {
       return "精英战斗";
     case LevelType::kBossBattle:
       return "Boss 战";
-    case LevelType::kRest:
-      return "休息点";
+    case LevelType::kShop:
+      return "商店";
     case LevelType::kChest:
       return "宝箱";
     case LevelType::kEvent:
@@ -81,8 +81,8 @@ const char* LevelTypeToken(LevelType type) {
       return "elite";
     case LevelType::kBossBattle:
       return "boss";
-    case LevelType::kRest:
-      return "rest";
+    case LevelType::kShop:
+      return "shop";
     case LevelType::kChest:
       return "chest";
     case LevelType::kEvent:
@@ -92,6 +92,11 @@ const char* LevelTypeToken(LevelType type) {
 }
 
 bool ParseLevelType(const std::string& token, LevelType* type) {
+  // Old map files call the shop "rest".
+  if (token == "rest") {
+    *type = LevelType::kShop;
+    return true;
+  }
   for (LevelType candidate : kLevelTypes) {
     if (token == LevelTypeToken(candidate)) {
       *type = candidate;
@@ -370,7 +375,6 @@ std::string MapDef::PlayProblem() const {
   if (FirstLayer().empty()) {
     return "第一层还没有关卡，起点无处可去";
   }
-  const EnemyCatalog& catalog = EnemyCatalog::Default();
   for (const NodeDef& node : nodes_) {
     for (int id : node.next) {
       const auto* next = Find(id);
@@ -383,17 +387,8 @@ std::string MapDef::PlayProblem() const {
     }
   }
   for (const NodeDef& node : nodes_) {
-    if (!IsBattleType(node.type)) {
-      continue;
-    }
-    if (node.enemy_ids.empty()) {
-      return "「" + node.title + "」还没有设置敌人";
-    }
-    for (const std::string& enemy_id : node.enemy_ids) {
-      if (catalog.Find(enemy_id) == nullptr) {
-        return "「" + node.title + "」含有图册里没有的敌人";
-      }
-    }
+    const auto problem = EnemyLineupProblem(node.type, node.enemy_ids);
+    if (!problem.empty()) return "「" + node.title + "」" + problem;
   }
   return "";
 }

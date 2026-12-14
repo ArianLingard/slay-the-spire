@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "combat/enemy.h"
+#include "sandbox/map_def.h"
 
 namespace sts::sandbox {
 
@@ -22,7 +23,7 @@ struct EnemyEntry {
 // picks from it. Read-only.
 class EnemyCatalog {
  public:
-  // The built-in catalog: slime, small slime and shellback.
+  // The built-in catalog: every enemy a level can use.
   static const EnemyCatalog& Default();
 
   const std::vector<EnemyEntry>& entries() const { return entries_; }
@@ -35,6 +36,20 @@ class EnemyCatalog {
 
   std::vector<EnemyEntry> entries_;
 };
+
+// Why `entry` cannot be added to a level of `type` that already holds the
+// enemies `current_ids`; empty when it can. A normal battle takes minions and
+// normal enemies, an elite battle also elites, and a boss battle also bosses,
+// at most one.
+std::string EnemyPlacementProblem(LevelType type,
+                                  const std::vector<std::string>& current_ids,
+                                  const EnemyEntry& entry);
+
+// One line naming the enemy tags a level of `type` accepts.
+std::string AllowedEnemyHint(LevelType type);
+
+// Complete lineup validation, also used when filling the final slot.
+std::string EnemyLineupProblem(LevelType type, const std::vector<std::string>& ids);
 
 // A one-line description of how the enemy acts, e.g. "每回合攻击，造成 6 点
 // 伤害".

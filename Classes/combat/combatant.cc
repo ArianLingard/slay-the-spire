@@ -51,9 +51,15 @@ void Combatant::ResolveDamage(int amount, Combatant* attacker, bool fire,
   if (stun_ > 0) {
     damage += 2;
   }
+  if (attacker && attacker->poison_penalty_) damage = std::max(0, damage - 2);
   if (damage_reduction_ > 0) {
     damage = std::max(0, damage - damage_reduction_);
     damage_reduction_ = 0;
+  }
+  if (invincible_) {
+    // All damage is ignored; thorns below still answer the attacker.
+    damage = 0;
+    result->invincible = true;
   }
   result->damage = damage;
 
@@ -65,13 +71,12 @@ void Combatant::ResolveDamage(int amount, Combatant* attacker, bool fire,
   result->blocked = std::min(available_block, damage);
   block_ = std::max(0, block_ - result->blocked);
   damage -= result->blocked;
-  result->hp_lost = std::min(hp_, damage);
-  hp_ -= result->hp_lost;
+  result->hp_lost = LoseHp(damage);
 
   if (attacker == nullptr || !attacker->IsAlive()) {
     return;
   }
-  if (fire && thorn_armor_ > 0) {
+  if (fire && result->hp_lost > 0 && thorn_armor_ > 0) {
     thorn_armor_ = 0;
     result->armor_burned = true;
   }
@@ -108,6 +113,10 @@ int Combatant::Heal(int amount) {
 
 void Combatant::AddStrength(int stacks) {
   strength_ += std::max(0, stacks);
+}
+
+void Combatant::RemoveStrength(int stacks) {
+  strength_ = std::max(0, strength_ - std::max(0, stacks));
 }
 
 void Combatant::AddDexterity(int stacks) {
@@ -203,12 +212,19 @@ bool Combatant::ResolveFlow(int cards_played_this_turn) {
   return true;
 }
 
+int Combatant::LoseHp(int amount) {
+  const int lost = invincible_ ? 0 : std::min(amount, hp_);
+  hp_ -= lost;
+  total_hp_lost_ += lost;
+  return lost;
+}
+
 int Combatant::TickPoison() {
+  poison_penalty_ = poison_ > 0;
   if (poison_ <= 0) {
     return 0;
   }
-  const int lost = std::min(2, hp_);
-  hp_ -= lost;
+  const int lost = LoseHp(2);
   --poison_;
   return lost;
 }
@@ -217,10 +233,25 @@ int Combatant::TickBurn() {
   if (burn_ <= 0) {
     return 0;
   }
-  const int lost = std::min(1, hp_);
-  hp_ -= lost;
+  const int lost = LoseHp(1);
   --burn_;
   return lost;
+}
+
+bool Combatant::ConsumeFreeze() {
+  if (freeze_ > 0) {
+    --freeze_;
+    return true;
+  }
+  return false;
+}
+
+bool Combatant::ConsumeFortify() {
+  if (fortify_ > 0) {
+    --fortify_;
+    return true;
+  }
+  return false;
 }
 
 bool Combatant::ConsumeSkipTurn() {
@@ -304,6 +335,7 @@ void Combatant::ClearTurnEffects() {
   damage_reduction_ = 0;
   evasion_ = 0;
   weak_retaliation_ = 0;
+  invincible_ = false;
 }
 
 void Combatant::ClearNegativeStatuses() {
@@ -311,6 +343,7 @@ void Combatant::ClearNegativeStatuses() {
   weak_ = 0;
   frail_ = 0;
   poison_ = 0;
+  EndPoisonPenalty();
   burn_ = 0;
   freeze_ = 0;
   stun_ = 0;
@@ -328,6 +361,7 @@ void Combatant::ClearStatuses() {
   weak_ = 0;
   frail_ = 0;
   poison_ = 0;
+  EndPoisonPenalty();
   regeneration_ = 0;
   thorns_ = 0;
   thorn_armor_ = 0;

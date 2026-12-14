@@ -59,7 +59,8 @@ bool LevelMapScene::Init() {
                cocos2d::Vec2(center_x, 660.0f));
   ui::AddLabel(this,
                hero.name() + "  生命 " + std::to_string(hero.hp()) + "/" +
-                   std::to_string(hero.max_hp()) + "    牌组 " +
+                   std::to_string(hero.max_hp()) + "    金币 " +
+                   std::to_string(run->gold()) + "    牌组 " +
                    std::to_string(run->deck().total_cards()) + " 张",
                ui::kBodyFontSize, ui::MutedTextColor(),
                cocos2d::Vec2(center_x, 605.0f));
@@ -112,15 +113,19 @@ bool LevelMapScene::Init() {
   }
 
   const bool choosing = run->state() == run::RunState::kChoosingLevel;
+  const bool preview = run->state() == run::RunState::kInBattle;
   for (const NodePlacement& placement : layout.placements) {
     const sandbox::NodeDef* node = map.Find(placement.id);
     if (node == nullptr) {
       continue;
     }
     const int id = node->id;
+    const bool here = preview && id == run->current_level();
     const bool cleared = Contains(run->cleared_levels(), id);
     const bool available =
         choosing && Contains(run->available_levels(), id);
+    const bool marked = available && (id == run->resume_level() ||
+        (run->resume_level() < 0 && run->available_levels().size() == 1));
     auto* button = ui::AddSizedButton(
         canvas, ui::Shorten(node->title, 8), node_size, placement.center,
         [id]() {
@@ -128,8 +133,11 @@ bool LevelMapScene::Init() {
           if (current == nullptr) {
             return;
           }
+          SaveProgress(id);
           if (current->EnterLevel(id) != nullptr) {
             GoTo(SceneId::kGame);
+          } else if (current->EnterShop(id)) {
+            GoTo(SceneId::kShop);
           } else if (current->PassLevel(id)) {
             GoTo(SceneId::kLevelMap);  // Show the updated map.
           }
@@ -142,13 +150,41 @@ bool LevelMapScene::Init() {
     // Only the level's name and kind; the enemies stay a surprise.
     ui::AddLabel(canvas,
                  std::string(sandbox::LevelTypeName(node->type)) +
-                     (cleared ? "（已通过）" : ""),
-                 18.0f, available ? ui::TextColor() : ui::MutedTextColor(),
+                     (here ? "（当前战斗）" : marked ? "（当前关卡）" :
+                      cleared ? "（已通过）" : available && run->resume_level() < 0
+                          ? "（可进入）" : ""),
+                 18.0f, (here || marked) ? ui::TitleColor() :
+                     (available ? ui::TextColor() : ui::MutedTextColor()),
                  placement.center - cocos2d::Vec2(0.0f, 44.0f));
   }
 
-  if (choosing) {
-    ui::AddLabel(this, "请选择一个可进入的关卡", ui::kBodyFontSize,
+  if (preview) {
+    const auto* level = map.Find(run->current_level());
+    if (level != nullptr) {
+      ui::AddLabel(this, "当前战斗：" + ui::Shorten(level->title, 16),
+                   ui::kBodyFontSize, ui::TitleColor(),
+                   cocos2d::Vec2(center_x, 125.0f));
+    }
+    ui::AddSizedButton(this, "返回对局", cocos2d::Size(240, 52),
+                       cocos2d::Vec2(center_x, 60), []() {
+                         cocos2d::Director::getInstance()->popScene();
+                       }, 24);
+    return true;
+  }
+  if (choosing && run->AtShopStop()) {
+    ui::AddLabel(this, "点击商店可再次进入，点击「下一关」结束购物", 24,
+                 ui::TitleColor(), cocos2d::Vec2(center_x, 125));
+    ui::AddSizedButton(this, "下一关", {220, 52}, {950, 60}, [run]() {
+      if (run->AdvanceShop()) GoTo(SceneId::kLevelMap);
+    }, 24);
+  } else if (choosing) {
+    const auto* pending = map.Find(run->resume_level());
+    const auto* next = map.Find(run->available_levels().front());
+    const std::string hint = pending
+        ? "当前关卡：第 " + std::to_string(pending->layer) + " 层 · " +
+              ui::Shorten(pending->title, 16)
+        : "第 " + std::to_string(next->layer) + " 层 · 请选择可进入的关卡";
+    ui::AddLabel(this, hint, ui::kBodyFontSize,
                  ui::TitleColor(), cocos2d::Vec2(center_x, 125.0f));
   } else if (run->state() == run::RunState::kWon) {
     ui::AddLabel(this, "通关！", ui::kHeadingFontSize, ui::TitleColor(),
@@ -161,7 +197,8 @@ bool LevelMapScene::Init() {
                        },
                        24.0f);
   }
-  ui::AddSizedButton(this, "返回主菜单", cocos2d::Size(240.0f, 52.0f),
+  ui::AddSizedButton(this, "返回主菜单",
+                     cocos2d::Size(240.0f, 52.0f),
                      cocos2d::Vec2(center_x, 60.0f),
                      []() { GoTo(SceneId::kMainMenu); }, 24.0f);
   return true;

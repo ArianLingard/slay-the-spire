@@ -12,6 +12,7 @@
 #include "scenes/scene_manager.h"
 #include "ui/card_view.h"
 #include "ui/scene_widgets.h"
+#include "ui/scroll_area.h"
 #include "ui/ui_theme.h"
 
 namespace sts::scenes {
@@ -19,9 +20,8 @@ namespace sts::scenes {
 namespace {
 
 constexpr std::size_t kColumns = 7;
-constexpr float kFirstColumnX = 159.0f;
-constexpr float kColumnStep = 130.0f;
-constexpr float kFirstRowY = 480.0f;
+constexpr float kFirstColumnX = 76.0f;
+constexpr float kColumnStep = 138.0f;
 constexpr float kRowStep = 190.0f;
 
 // The deck icon in the right margin. The node is anchored at its bottom-left
@@ -110,7 +110,7 @@ bool CardGalleryScene::Init() {
   ui::AddSizedButton(this, "返回主菜单", cocos2d::Size(200.0f, 52.0f),
                      cocos2d::Vec2(120.0f, 665.0f),
                      []() { GoTo(SceneId::kMainMenu); }, 24.0f);
-  ui::AddLeftLabel(this, "点击卡牌查看详情；图册仅供浏览，卡牌不可修改",
+  ui::AddLeftLabel(this, "红色主动  ·  蓝色被动  ·  绿色技能  ·  灰色消耗（本局仅一次）     滚轮浏览，点击查看详情",
                    ui::kSmallFontSize, ui::MutedTextColor(),
                    cocos2d::Vec2(120.0f, 612.0f));
 
@@ -121,27 +121,23 @@ bool CardGalleryScene::Init() {
                          cocos2d::Color4F(ui::ButtonBorderColor()));
     addChild(divider, -1);
   }
-  Rebuild();
-  return true;
-}
-void CardGalleryScene::Rebuild() {
-  if (content_ != nullptr) {
-    content_->removeFromParent();
-  }
-  content_ = cocos2d::Node::create();
-  addChild(content_);
-
+  AddDeckIcon(this);
   const auto& entries = gallery::CardCatalog::Default().entries();
-  if (selected_ >= static_cast<int>(entries.size())) {
-    selected_ = -1;
-  }
+  auto* scroll = ui::ScrollArea::Create(cocos2d::Size(996.0f, 560.0f));
+  if (scroll == nullptr) return false;
+  scroll->setPosition(12.0f, 20.0f);
+  addChild(scroll);
+  grid_ = scroll;
+  const auto rows = (entries.size() + kColumns - 1) / kColumns;
+  const float height = kRowStep * static_cast<float>(rows);
+  scroll->SetContentHeight(height);
 
   for (std::size_t i = 0; i < entries.size(); ++i) {
     const gallery::CardEntry& entry = entries[i];
     const float x =
         kFirstColumnX + kColumnStep * static_cast<float>(i % kColumns);
     const float y =
-        kFirstRowY - kRowStep * static_cast<float>(i / kColumns);
+        height - kRowStep * (0.5f + static_cast<float>(i / kColumns));
     auto* view = ui::CardView::Create(
         entry.name, entry.cost, entry.kind, entry.description, true, false,
         [this, i]() {
@@ -150,12 +146,22 @@ void CardGalleryScene::Rebuild() {
         });
     if (view != nullptr) {
       view->setPosition(x, y);
-      content_->addChild(view);
+      scroll->content()->addChild(view);
     }
   }
 
-  if (selected_ < 0) {
-    AddDeckIcon(content_);
+  return true;
+}
+
+void CardGalleryScene::Rebuild() {
+  // Keep the grid alive so closing a preview preserves its scroll offset.
+  if (preview_ != nullptr) {
+    preview_->removeFromParent();
+    preview_ = nullptr;
+    _eventDispatcher->resumeEventListenersForTarget(grid_, true);
+  }
+  const auto& entries = gallery::CardCatalog::Default().entries();
+  if (selected_ < 0 || selected_ >= static_cast<int>(entries.size())) {
     return;
   }
 
@@ -165,7 +171,9 @@ void CardGalleryScene::Rebuild() {
   if (overlay == nullptr) {
     return;
   }
-  content_->addChild(overlay, 20);
+  _eventDispatcher->pauseEventListenersForTarget(grid_, true);
+  preview_ = overlay;
+  addChild(overlay, 20);
 
   auto* view = ui::CardView::Create(entry.name, entry.cost, entry.kind,
                                     entry.description, true, false, []() {});

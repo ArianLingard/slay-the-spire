@@ -11,7 +11,9 @@
 
 #include "cocos2d.h"
 #include "combat/battle.h"
+#include "gallery/card_catalog.h"
 #include "run/run.h"
+#include "scenes/level_map_scene.h"
 #include "scenes/scene_manager.h"
 #include "ui/card_view.h"
 #include "ui/hp_bar.h"
@@ -24,6 +26,7 @@ namespace sts::scenes {
 namespace {
 
 constexpr char kRefreshKey[] = "game_scene_refresh";
+constexpr char kRewardKey[] = "game_scene_rewards";
 constexpr float kHeroPanelX = 210.0f;
 constexpr float kHeroZoneWidth = 330.0f;
 constexpr float kHeroBarWidth = 280.0f;
@@ -39,11 +42,19 @@ constexpr float kZoneHeight = 150.0f;
 constexpr float kHandY = 130.0f;
 constexpr float kSelectedCardLift = 26.0f;
 constexpr std::size_t kVisibleLogLines = 4;
+constexpr float kNoteX = 24.0f;
+constexpr float kNoteGap = 12.0f;
+constexpr float kNoteMinWidth = 150.0f;
+constexpr float kNoteMaxWidth = 280.0f;
+constexpr float kNoteRaise = 150.0f;
 
 std::string IntentText(const combat::Intent& intent) {
   switch (intent.kind) {
     case combat::IntentKind::kAttack:
-      return "意图：攻击 " + std::to_string(intent.value);
+      // A special attack names itself instead of the plain "attack".
+      return "意图：" + (intent.special.empty() ? std::string("攻击")
+                                                 : intent.special) +
+             " " + std::to_string(intent.value);
     case combat::IntentKind::kDefend:
       return "意图：防御 " + std::to_string(intent.value);
     case combat::IntentKind::kUnknown:
@@ -77,11 +88,18 @@ std::string StatusText(const combat::Combatant& unit) {
     text += mark.name;
     text += " " + std::to_string(mark.stacks);
   }
+  if (unit.poison_penalty()) text += "  中毒伤害输出 -2";
   if (unit.flow()) {
     if (!text.empty()) {
       text += "    ";
     }
     text += "心流";
+  }
+  if (unit.invincible()) {
+    if (!text.empty()) {
+      text += "    ";
+    }
+    text += "无敌";
   }
   if (unit.dodge_next_attack()) {
     if (!text.empty()) {
@@ -188,6 +206,13 @@ void GameScene::BuildHud() {
       []() { GoTo(SceneId::kMainMenu); });
   menu_button->setPosition(1170.0f, 685.0f);
   addChild(menu_button, 5);
+  ui::AddSizedButton(this, "地图 MAP", cocos2d::Size(180.0f, 44.0f),
+                     cocos2d::Vec2(1170.0f, 625.0f), [this]() {
+                       if (battle_->IsOver() || result_overlay_) return;
+                       if (auto* map = LevelMapScene::Create()) {
+                         cocos2d::Director::getInstance()->pushScene(map);
+                       }
+                     }, 22.0f);
 }
 
 void GameScene::RequestRefresh() {
@@ -222,6 +247,10 @@ void GameScene::Refresh() {
   const std::string hero_marks = StatusText(hero);
   if (!hero_marks.empty()) {
     hero_status += "    " + hero_marks;
+  }
+  if (battle_->attack_locked() &&
+      battle_->phase() == combat::BattlePhase::kPlayerTurn) {
+    hero_status += "\n无法使用主动牌";
   }
   hero_status_label_->setString(hero_status);
   RefreshEnemies(selected);
@@ -339,8 +368,10 @@ void GameScene::RefreshHand() {
   for (std::size_t i = 0; i < hand.size(); ++i) {
     const combat::Card& card = *hand[i];
     const bool selected = selected_index_.has_value() && *selected_index_ == i;
+    const bool locked = battle_->attack_locked() &&
+                        card.kind() == combat::CardKind::kActive;
     auto* view = ui::CardView::Create(
-        card, battle_->hero().CanAfford(card.cost()), selected,
+        card, battle_->hero().CanAfford(card.cost()) && !locked, selected,
         [this, i]() { OnCardClicked(i); });
     if (view == nullptr) {
       continue;
@@ -348,6 +379,27 @@ void GameScene::RefreshHand() {
     view->setPosition(first_x + ui::kCardSpacing * i,
                       kHandY + (selected ? kSelectedCardLift : 0.0f));
     hand_layer_->addChild(view);
+  }
+
+  // The selected card's note goes to the left of the hand; a crowded hand
+  // leaves no room there, so the note moves above the hand's left end.
+  const combat::Card* picked =
+      selected_index_.has_value() ? battle_->deck().CardAt(*selected_index_)
+                                  : nullptr;
+  if (picked != nullptr && !picked->note().empty()) {
+    const float hand_left = first_x - ui::kCardWidth / 2.0f;
+    const bool beside = hand_left - kNoteX - kNoteGap >= kNoteMinWidth;
+    const float width =
+        beside ? std::min(kNoteMaxWidth, hand_left - kNoteX - kNoteGap)
+               : kNoteMaxWidth;
+    auto* note = ui::AddLeftLabel(
+        hand_layer_, picked->name() + "\n" + picked->note(),
+        ui::kSmallFontSize, ui::TextColor(),
+        cocos2d::Vec2(kNoteX, beside ? kHandY : kHandY + kNoteRaise));
+    if (note != nullptr) {
+      note->setMaxLineWidth(width);
+      note->setAlignment(cocos2d::TextHAlignment::LEFT);
+    }
   }
 }
 
@@ -359,6 +411,7 @@ void GameScene::ShowResultOverlay() {
   if (settlement == nullptr) {
     return;
   }
+  SaveProgress();
   const float center_x = ui::kDesignWidth / 2.0f;
   auto* overlay = cocos2d::LayerColor::create(cocos2d::Color4B(0, 0, 0, 190));
 
@@ -368,7 +421,7 @@ void GameScene::ShowResultOverlay() {
   }
   ui::AddLabel(overlay, title, ui::kTitleFontSize,
                settlement->won ? ui::TitleColor() : ui::WarningColor(),
-               cocos2d::Vec2(center_x, 560.0f));
+               cocos2d::Vec2(center_x, 650.0f));
 
   const combat::BattleSummary& summary = settlement->summary;
   auto* stats = ui::AddLabel(
@@ -379,12 +432,24 @@ void GameScene::ShowResultOverlay() {
           std::to_string(settlement->hero_hp) + "/" +
           std::to_string(settlement->hero_max_hp) + "（本关损失 " +
           std::to_string(summary.hero_hp_lost) + "）",
-      ui::kBodyFontSize, ui::TextColor(), cocos2d::Vec2(center_x, 440.0f));
+      ui::kBodyFontSize, ui::TextColor(), cocos2d::Vec2(center_x, 565.0f));
   if (stats != nullptr) {
     stats->setAlignment(cocos2d::TextHAlignment::CENTER);
   }
+  if (settlement->won) {
+    ui::AddLabel(overlay,
+                 "获得金币 +" + std::to_string(settlement->gold_earned) +
+                     "（共 " + std::to_string(settlement->gold_total) + "）",
+                 ui::kBodyFontSize, ui::TitleColor(),
+                 cocos2d::Vec2(center_x, 495.0f));
+  }
 
-  float button_y = 330.0f;
+  reward_layer_ = cocos2d::Node::create();
+  overlay->addChild(reward_layer_);
+  result_overlay_ = overlay;
+  BuildRewards();
+
+  float button_y = 150.0f;
   if (settlement->won && !settlement->run_finished) {
     ui::AddButton(overlay, "选择下一关", cocos2d::Vec2(center_x, button_y),
                   []() { GoTo(SceneId::kLevelMap); });
@@ -401,7 +466,65 @@ void GameScene::ShowResultOverlay() {
   ui::AddButton(overlay, "返回主菜单", cocos2d::Vec2(center_x, button_y),
                 []() { GoTo(SceneId::kMainMenu); });
   addChild(overlay, 10);
-  result_overlay_ = overlay;
+}
+
+void GameScene::BuildRewards() {
+  reward_layer_->removeAllChildren();
+  const std::vector<run::RewardCard>& rewards = run_->reward_cards();
+  if (rewards.empty()) {
+    return;
+  }
+  const float center_x = ui::kDesignWidth / 2.0f;
+  const gallery::CardCatalog& catalog = gallery::CardCatalog::Default();
+  bool any_taken = false;
+  for (const run::RewardCard& reward : rewards) {
+    any_taken = any_taken || reward.taken;
+  }
+  ui::AddLabel(reward_layer_, any_taken ? "已领取奖励" :
+               "点击预选，再确认加入牌组。直接进入下一关将放弃未确认的奖励。",
+               22.0f, ui::MutedTextColor(), cocos2d::Vec2(center_x, 440.0f));
+  const auto refresh = [this]() {
+    scheduleOnce([this](float) { BuildRewards(); }, 0.0f, kRewardKey);
+  };
+  const float first_x =
+      center_x - 170.0f * static_cast<float>(rewards.size() - 1) / 2.0f;
+  for (std::size_t i = 0; i < rewards.size(); ++i) {
+    const gallery::CardEntry* entry = catalog.Find(rewards[i].card_id);
+    if (entry == nullptr) {
+      continue;
+    }
+    const float x = first_x + 170.0f * static_cast<float>(i);
+    const bool taken = rewards[i].taken;
+    const bool pending = !any_taken && pending_reward_ == static_cast<int>(i);
+    auto* view = ui::CardView::Create(
+        entry->name, entry->cost, entry->kind, entry->description,
+        !any_taken, pending, [this, i, any_taken, refresh]() {
+          if (any_taken) return;
+          pending_reward_ = static_cast<int>(i);
+          refresh();
+        });
+    if (pending) {
+      ui::AddSizedButton(reward_layer_, "确认加入", cocos2d::Size(180, 50),
+                         cocos2d::Vec2(1010, 320), [this, i, refresh]() {
+                           if (pending_reward_ == static_cast<int>(i) &&
+                               run_->TakeRewardCard(i)) {
+                             SaveProgress();
+                             pending_reward_ = -1;
+                             refresh();
+                           }
+                         }, 24);
+    }
+    if (view != nullptr) {
+      view->setPosition(x, 320.0f);
+      reward_layer_->addChild(view);
+    }
+    ui::AddLabel(reward_layer_,
+                 taken ? "已加入牌组" : any_taken ? "未选" :
+                         pending ? "待确认" : "点击预选",
+                 ui::kSmallFontSize,
+                 any_taken ? ui::MutedTextColor() : ui::TextColor(),
+                 cocos2d::Vec2(x, 212.0f));
+  }
 }
 
 void GameScene::OnCardClicked(std::size_t hand_index) {

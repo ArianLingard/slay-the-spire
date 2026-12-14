@@ -24,8 +24,8 @@ namespace {
 
 constexpr int kMaxCards = 20;
 
-constexpr std::size_t kColumns = 7;
-constexpr float kFirstColumnX = 250.0f;
+constexpr std::size_t kColumns = 9;
+constexpr float kFirstColumnX = 120.0f;
 constexpr float kColumnStep = 130.0f;
 constexpr float kFirstRowY = 460.0f;
 constexpr float kRowStep = 180.0f;

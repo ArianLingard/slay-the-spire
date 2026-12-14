@@ -18,10 +18,8 @@
 
 namespace sts::combat {
 
-// Owns every card of the hero's deck and keeps it in exactly one of three
-// piles: draw pile, hand or discard pile. The card count is therefore
-// constant, and no card can be in two places at once. The deck outlives a
-// single battle: Reset() gathers all cards again at the start of the next one.
+// Draw, hand and discard comprise the playable deck. The exhaust pile
+// records spent copies only until the next battle starts.
 //
 // Shuffling uses a seeded std::mt19937, so the same seed gives the same
 // battle.
@@ -34,8 +32,16 @@ class Deck {
 
   Deck(const Deck&) = delete;
   Deck& operator=(const Deck&) = delete;
+  Deck& operator=(Deck&&) = default;
 
-  // Collects all cards into the draw pile and shuffles it. Call at the start
+  // Adds `card` to the deck for good (a reward or a purchase). Call it
+  // between battles; the card joins the draw pile.
+  void AddCard(std::unique_ptr<Card> card);
+
+  // Remaining cards, excluding spent consumables.
+  std::vector<std::string> AllCardNames() const;
+
+  // Collects remaining cards into the draw pile and shuffles it. Call at the start
   // of a battle.
   void Reset();
 
@@ -47,7 +53,7 @@ class Deck {
   // Plays the hand card at `index` on `targets`. Returns false and changes
   // nothing when `index` is invalid or the hero cannot afford the cost.
   // Otherwise spends the energy, applies the effect, moves the card to the
-  // discard pile and returns true. `targets` holds one enemy for a single
+  // discard or exhaust pile and returns true. `targets` holds one enemy for a single
   // target card, every living enemy for an all-enemies card, or the hero for
   // a self-target card. `context` describes earlier plays this turn; callers
   // outside Battle may omit it, in which case no condition counts as
@@ -86,7 +92,7 @@ class Deck {
   int hand_size() const { return static_cast<int>(hand_.size()); }
   int total_cards() const {
     return static_cast<int>(draw_pile_.size() + hand_.size() +
-                            discard_pile_.size() + exhaust_pile_.size());
+                            discard_pile_.size());
   }
 
   // Returns the hand card at `index`, or nullptr when out of range.

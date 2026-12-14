@@ -19,7 +19,7 @@ namespace {
 
 constexpr float kListX = 300.0f;
 constexpr float kListFirstY = 540.0f;
-constexpr float kListStepY = 70.0f;
+constexpr float kListStepY = 58.0f;
 constexpr float kDetailX = 880.0f;
 
 }  // namespace
@@ -40,9 +40,6 @@ bool EnemyGalleryScene::Init() {
   }
   ui::AddBackground(this);
   ui::AddHeading(this, "敌人图册");
-  ui::AddSizedButton(this, "敌人卡组", cocos2d::Size(200.0f, 48.0f),
-                     cocos2d::Vec2(1130.0f, 665.0f),
-                     []() { GoTo(SceneId::kEnemyDecks); }, 24.0f);
   ui::AddLeftLabel(this, "点击左侧的敌人，查看基本信息", ui::kSmallFontSize,
                    ui::MutedTextColor(), cocos2d::Vec2(120.0f, 610.0f));
   ui::AddSizedButton(this, "返回主菜单", cocos2d::Size(240.0f, 56.0f),
@@ -66,7 +63,7 @@ void EnemyGalleryScene::Rebuild() {
   for (std::size_t i = 0; i < entries.size(); ++i) {
     const std::string name = entries[i].spec.name;
     ui::AddSizedButton(content_, i == selected_ ? "【" + name + "】" : name,
-                       cocos2d::Size(300.0f, 60.0f),
+                       cocos2d::Size(300.0f, 50.0f),
                        cocos2d::Vec2(kListX, kListFirstY - kListStepY * i),
                        [this, i]() {
                          selected_ = i;
@@ -79,8 +76,10 @@ void EnemyGalleryScene::Rebuild() {
   }
 
   const combat::EnemySpec& spec = entries[selected_].spec;
-  ui::AddLabel(content_, spec.name, 44.0f, ui::TitleColor(),
-               cocos2d::Vec2(kDetailX, 520.0f));
+  ui::AddLabel(content_, spec.name, 38.0f, ui::TitleColor(),
+               cocos2d::Vec2(kDetailX, 548.0f));
+  ui::AddLabel(content_, combat::TagLine(spec), 22.0f,
+               ui::MutedTextColor(), cocos2d::Vec2(kDetailX, 496.0f));
   auto* bar = ui::HpBar::Create(cocos2d::Size(400.0f, 26.0f));
   if (bar != nullptr) {
     bar->SetValue(spec.max_hp, spec.max_hp, 0);
@@ -90,14 +89,27 @@ void EnemyGalleryScene::Rebuild() {
   ui::AddLabel(content_, "生命值上限：" + std::to_string(spec.max_hp),
                ui::kBodyFontSize, ui::TextColor(),
                cocos2d::Vec2(kDetailX, 400.0f));
-  ui::AddLabel(content_, "行动模式", 30.0f, ui::TitleColor(),
-               cocos2d::Vec2(kDetailX, 335.0f));
+  ui::AddLabel(content_, "行动模式", 28.0f, ui::TitleColor(),
+               cocos2d::Vec2(kDetailX, 348.0f));
+  constexpr float kPatternTop = 314.0f;
+  constexpr float kPatternHeight = kPatternTop - 104.0f;
   auto* pattern = ui::AddLabel(content_, sandbox::DescribeAction(spec),
-                               ui::kBodyFontSize, ui::TextColor(),
-                               cocos2d::Vec2(kDetailX, 265.0f));
+                               24.0f, ui::TextColor(),
+                               cocos2d::Vec2(kDetailX, kPatternTop));
   if (pattern != nullptr) {
-    pattern->setMaxLineWidth(520.0f);
+    pattern->setAnchorPoint(cocos2d::Vec2(0.5f, 1.0f));
+    pattern->setMaxLineWidth(620.0f);
     pattern->setAlignment(cocos2d::TextHAlignment::CENTER);
+    // Reflow before scaling so longer descriptions retain crisp glyphs.
+    for (float size = 22.0f;
+         size >= 18.0f && pattern->getContentSize().height > kPatternHeight;
+         size -= 2.0f) {
+      pattern->setTTFConfig(cocos2d::TTFConfig(ui::kFontPath, size));
+    }
+    const float height = pattern->getContentSize().height;
+    if (height > kPatternHeight) {
+      pattern->setScale(kPatternHeight / height);
+    }
   }
 }
 

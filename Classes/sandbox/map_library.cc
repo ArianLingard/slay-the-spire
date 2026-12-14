@@ -182,6 +182,12 @@ bool MapLibrary::RemoveMap(int id) {
   return true;
 }
 
+std::string MapLibrary::SerializeMap(const MapDef& map) {
+  MapLibrary snapshot;
+  snapshot.maps_.push_back(map);
+  return snapshot.Serialize();
+}
+
 std::string MapLibrary::Serialize() const {
   std::string out = std::string(kHeader) + "\n";
   for (const MapDef& map : maps_) {
@@ -195,6 +201,9 @@ std::string MapLibrary::Serialize() const {
         AddLine(&out, "layout_y", std::to_string(node.layout_y));
       }
       AddLine(&out, "type", LevelTypeToken(node.type));
+      if (node.type == LevelType::kShop) {
+        AddLine(&out, "shop_stock", node.shop_stock.to_string());
+      }
       AddLine(&out, "chest", ChestTemplateToken(node.chest));
       AddLine(&out, "text", node.text);
       for (const std::string& enemy_id : node.enemy_ids) {
@@ -301,6 +310,12 @@ bool MapLibrary::Parse(const std::string& text, MapLibrary* out) {
         if (!ParseLevelType(value, &node->type)) {
           return false;
         }
+      } else if (key == "shop_stock") {
+        if (value.size() != node->shop_stock.size() ||
+            value.find_first_not_of("01") != std::string::npos) {
+          return false;
+        }
+        node->shop_stock = ShopStock(value);
       } else if (key == "chest") {
         if (!ParseChestTemplate(value, &node->chest)) {
           return false;
