@@ -439,7 +439,12 @@ void GameScene::ShowResultOverlay() {
   if (settlement->won) {
     ui::AddLabel(overlay,
                  "获得金币 +" + std::to_string(settlement->gold_earned) +
-                     "（共 " + std::to_string(settlement->gold_total) + "）",
+                     "（共 " + std::to_string(settlement->gold_total) + "）" +
+                     (settlement->compass_heal > 0
+                          ? "  罗盘回血+" + std::to_string(settlement->compass_heal)
+                          : "") +
+                     (settlement->relic_reward.empty()
+                          ? "" : "  获得遗物：" + settlement->relic_reward),
                  ui::kBodyFontSize, ui::TitleColor(),
                  cocos2d::Vec2(center_x, 495.0f));
   }

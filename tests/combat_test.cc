@@ -1200,6 +1200,147 @@ void TestRunOnUnplayableMapOffersNothing() {
   CHECK(run.EnterLevel(0) == nullptr);
 }
 
+void TestDropPool() {
+  using namespace sts::combat;
+  RelicManager manager;
+  CHECK(DropPool().size() == 15);
+  CHECK(!MakeDropRelic(RelicId::kEmberCharm));
+  std::set<RelicId> ids;
+  for (const auto& info : DropPool()) {
+    CHECK(ids.insert(info.id).second);
+    CHECK(!info.starter && !info.name.empty() && !info.description.empty());
+    CHECK(manager.AddRelic(MakeDropRelic(info.id)));
+    CHECK(!manager.AddRelic(MakeDropRelic(info.id)));
+  }
+  Hero hero("测试", 50, 3);
+  hero.TakeDamage(10);
+  Deck deck(Repeat(20, 0, 1), 1);
+  Battle battle(hero, deck, Slimes(1, 200, 0), &manager);
+  battle.Start();
+  CHECK(hero.energy() == 5);
+  CHECK(hero.hp() == 42 && hero.regeneration() == 2);
+  CHECK(hero.dexterity() == 1 && hero.block() == 5);
+  CHECK(hero.thorns() == 1 && hero.strength() == 1);
+  CHECK(deck.hand_size() == 6);
+  for (int i = 0; i < 3; ++i) {
+    CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  }
+  CHECK(hero.strength() == 2);
+  battle.EndPlayerTurn();
+  CHECK(deck.hand_size() == 6 && hero.energy() == 4);
+  battle.EndPlayerTurn();
+  CHECK(deck.hand_size() == 5 && hero.energy() == 5);
+  BattleLog log;
+  hero.ClearBlock();
+  manager.OnTurnEnd(hero, log);
+  CHECK(hero.block() == 6);
+  manager.OnTurnEnd(hero, log);
+  CHECK(hero.block() == 6);
+}
+
+void TestDropSettlement() {
+  for (auto type : {LevelType::kEliteBattle, LevelType::kBossBattle,
+                    LevelType::kNormalBattle}) {
+    auto map = SingleLevelMap();
+    auto* node = map.FindMutable(0);
+    node->type = type;
+    if (type == LevelType::kEliteBattle) node->enemy_ids = {"sporeling"};
+    if (type == LevelType::kBossBattle) node->enemy_ids = {"fire_dragon"};
+    const int next = map.AddNode("下一关", 2);
+    map.FindMutable(next)->enemy_ids = {"small_slime"};
+    map.AddEdge(0, next);
+    CHECK(map.PlayProblem().empty());
+    Run run(3, 0, map);
+    auto* battle = run.EnterLevel(0);
+    CHECK(battle != nullptr);
+    if (!battle) return;
+    battle->GrantStrength(999, 5);
+    battle->Start();
+    CHECK(!run.Settle());
+    AutoPlay(battle);
+    const auto* result = run.Settle();
+    CHECK(result && result->won);
+    if (!result || !result->won) return;
+    const bool drops = type != LevelType::kNormalBattle;
+    CHECK(result->relic_reward.empty() == !drops);
+    const auto gold = run.gold();
+    CHECK(run.Settle() == result && run.gold() == gold);
+    CHECK(run.drops().size() == (drops ? 1u : 0u));
+    auto copy = Run::Restore(run.Checkpoint(), 7);
+    CHECK(copy && copy->drops() == run.drops());
+    if (copy && !run.drops().empty()) CHECK(copy->HasRelic(run.drops()[0]));
+  }
+}
+
+void TestDropSave() {
+  using namespace sts::combat;
+  auto map = DefaultMap();
+  const int fork = map.AddNode("岔路", 2);
+  map.FindMutable(fork)->enemy_ids = {"small_slime"};
+  map.AddEdge(0, fork);
+  Run run(1, 0, map);
+  auto data = run.Checkpoint();
+  std::size_t pos = 0;
+  for (int line = 0; line < 5; ++line) {
+    pos = data.find('\n', pos + 1);
+  }
+  CHECK(pos != std::string::npos);
+  if (pos == std::string::npos) return;
+  auto old = data;
+  old.erase(pos, 2);
+  old.replace(0, 11, "SPIRE-RUN-1");
+  auto legacy = Run::Restore(old, 3);
+  CHECK(legacy && legacy->drops().empty());
+  const auto with = [&](const std::string& record) {
+    auto changed = data;
+    changed.replace(pos + 1, 1, record);
+    return Run::Restore(changed, 3);
+  };
+  CHECK(!with("2 101 101"));
+  CHECK(!with("1 1"));
+  CHECK(!with("1 9999"));
+  CHECK(!with("-1"));
+  CHECK(!with("16"));
+  auto equipped = with("2 114 115");
+  CHECK(equipped != nullptr);
+  if (!equipped) return;
+  auto* first = equipped->EnterLevel(0);
+  CHECK(first != nullptr);
+  if (!first) return;
+  first->Start();
+  first->EndPlayerTurn();
+  AutoPlay(first);
+  const int hp = equipped->hero().hp();
+  const auto* result = equipped->Settle();
+  CHECK(result && result->won);
+  if (!result || !result->won) return;
+  CHECK(result->compass_heal == std::min(3, 80 - hp));
+  auto* normal = run.EnterLevel(0);
+  normal->Start();
+  AutoPlay(normal);
+  const auto* base = run.Settle();
+  CHECK(base && result->gold_earned == base->gold_earned + 2);
+  map.FindMutable(0)->type = LevelType::kEliteBattle;
+  map.FindMutable(0)->enemy_ids = {"sporeling"};
+  data = Run(1, 0, map).Checkpoint();
+  std::string all = "15";
+  for (const auto& item : DropPool()) {
+    all += " " + std::to_string(static_cast<int>(item.id));
+  }
+  auto full = with(all);
+  CHECK(full != nullptr);
+  if (!full) return;
+  auto* last = full->EnterLevel(0);
+  CHECK(last != nullptr);
+  if (!last) return;
+  last->GrantStrength(999, 5);
+  last->Start();
+  AutoPlay(last);
+  const auto* exhausted = full->Settle();
+  CHECK(exhausted && exhausted->won && exhausted->relic_reward.empty());
+  CHECK(full->drops().size() == 15);
+}
+
 void TestStarterAssignments() {
   using sts::combat::RelicId;
   const RelicId ids[] = {RelicId::kMoltenBadge, RelicId::kEmberCharm,
@@ -3523,6 +3664,9 @@ int main() {
       {"run starts with the first layer", TestRunStartsWithTheFirstLayer},
       {"run on unplayable map offers nothing",
        TestRunOnUnplayableMapOffersNothing},
+      {"drop pool", TestDropPool},
+      {"drop settlement", TestDropSettlement},
+      {"drop save", TestDropSave},
       {"starter assignments", TestStarterAssignments},
       {"turn end order", TestTurnEndOrder},
       {"badge and fang", TestBadgeAndFang},

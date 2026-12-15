@@ -137,4 +137,121 @@ void ForestHeart::OnBattleWon(Hero& hero, BattleLog& log) {
           std::to_string(hero.max_hp()) + "）");
 }
 
+// 只保存不可变的定义。触发次数属于每个玩家装备的实例
+const std::vector<RelicInfo>& DropPool() {
+  static const std::vector<RelicInfo> pool = {
+      {RelicId::kDawnCell, RelicCategory::kEnergy, RelicRarity::kCommon,
+       "朝露电池", "开战获得1点能量", false, 20},
+      {RelicId::kTideClock, RelicCategory::kEnergy, RelicRarity::kRare,
+       "潮汐钟", "每3回合获得1点能量", false, 20},
+      {RelicId::kSunCore, RelicCategory::kEnergy, RelicRarity::kLegendary,
+       "曜石核心", "每回合开始获得1点能量", false, 20},
+      {RelicId::kIronSeal, RelicCategory::kAttack, RelicRarity::kRare,
+       "铸铁印", "开战获得1点力量", false, 20},
+      {RelicId::kRedQuill, RelicCategory::kAttack, RelicRarity::kLegendary,
+       "赤羽笔", "每打出3张主动牌获得1点力量", false, 20},
+      {RelicId::kBriar, RelicCategory::kAttack, RelicRarity::kCommon,
+       "荆棘种", "开战获得1层荆棘", false, 20},
+      {RelicId::kShell, RelicCategory::kDefense, RelicRarity::kCommon,
+       "贝壳扣", "开战获得4点基础护盾", false, 20},
+      {RelicId::kSilk, RelicCategory::kDefense, RelicRarity::kRare,
+       "流云绸", "开战获得1点敏捷", false, 5},
+      {RelicId::kNightWall, RelicCategory::kDefense, RelicRarity::kLegendary,
+       "暮色城墙", "回合结束时若无护盾，获得5点基础护盾", false, 20},
+      {RelicId::kNotebook, RelicCategory::kDraw, RelicRarity::kCommon,
+       "旧手札", "首回合额外抽1张牌", false, 20},
+      {RelicId::kAtlas, RelicCategory::kDraw, RelicRarity::kRare,
+       "星图卷", "每个偶数回合额外抽1张牌", false, 20},
+      {RelicId::kDew, RelicCategory::kHealth, RelicRarity::kCommon,
+       "甘露瓶", "开战恢复2点生命", false, 20},
+      {RelicId::kRoot, RelicCategory::kHealth, RelicRarity::kRare,
+       "长青根", "开战获得2层再生", false, 20},
+      {RelicId::kPurse, RelicCategory::kGold, RelicRarity::kCommon,
+       "铜铃钱袋", "每场胜利多获2枚金币", false, 20},
+      {RelicId::kCompass, RelicCategory::kMap, RelicRarity::kRare,
+       "岔路罗盘", "战胜有多条出口的关卡后恢复3点生命", false, 20},
+  };
+  return pool;
+}
+
+namespace {
+
+class DropRelic final : public Relic {
+ public:
+  explicit DropRelic(const RelicInfo& info) : info_(info) {}
+  const RelicInfo& info() const override { return info_; }
+  void OnBattleStart(Hero& hero, BattleLog& log) override;
+  void OnTurnStart(Hero& hero, BattleLog& log) override;
+  void OnTurnEnd(Hero& hero, BattleLog& log) override;
+  void OnCardPlayed(const RelicCardEvent& event, Hero& hero,
+                    BattleLog& log) override;
+
+ private:
+  const RelicInfo& info_;
+  int turn_ = 0;
+  int attacks_ = 0;
+};
+
+void DropRelic::OnBattleStart(Hero& hero, BattleLog& log) {
+  turn_ = 0;
+  attacks_ = 0;
+  const int hp = hero.hp();
+  const int block = hero.block();
+  switch (info_.id) {
+    case RelicId::kDawnCell: hero.GainEnergy(1); break;
+    case RelicId::kIronSeal: hero.AddStrength(1); break;
+    case RelicId::kBriar: hero.AddThorns(1); break;
+    case RelicId::kShell: hero.GainBlock(4); break;
+    case RelicId::kSilk: hero.AddDexterity(1); break;
+    case RelicId::kDew: hero.Heal(2); break;
+    case RelicId::kRoot: hero.AddRegeneration(2); break;
+    default: return;
+  }
+  std::string text = Description();
+  if (info_.id == RelicId::kDew) {
+    text = "恢复" + std::to_string(hero.hp() - hp) + "点生命（当前" +
+           std::to_string(hero.hp()) + "）";
+  } else if (info_.id == RelicId::kShell) {
+    text = "获得" + std::to_string(hero.block() - block) + "点护盾（当前" +
+           std::to_string(hero.block()) + "）";
+  }
+  log.Add("[遗物] " + Name() + "：" + text);
+}
+
+void DropRelic::OnTurnStart(Hero& hero, BattleLog& log) {
+  ++turn_;
+  if (info_.id == RelicId::kSunCore ||
+      (info_.id == RelicId::kTideClock && turn_ % 3 == 0)) {
+    hero.GainEnergy(1);
+    log.Add("[遗物] " + Name() + "：获得1点能量（当前" +
+            std::to_string(hero.energy()) + "）");
+  }
+}
+
+void DropRelic::OnTurnEnd(Hero& hero, BattleLog& log) {
+  if (info_.id != RelicId::kNightWall || hero.block() != 0) return;
+  hero.GainBlock(5);
+  log.Add("[遗物] " + Name() + "：获得" + std::to_string(hero.block()) +
+          "点护盾");
+}
+
+void DropRelic::OnCardPlayed(const RelicCardEvent& event, Hero& hero,
+                             BattleLog& log) {
+  if (info_.id != RelicId::kRedQuill || event.kind != CardKind::kActive) return;
+  if (++attacks_ % 3 == 0) {
+    hero.AddStrength(1);
+    log.Add("[遗物] " + Name() + "：力量+1（当前" +
+            std::to_string(hero.strength()) + "）");
+  }
+}
+
+}  // namespace
+
+std::unique_ptr<Relic> MakeDropRelic(RelicId id) {
+  for (const auto& info : DropPool()) {
+    if (info.id == id) return std::make_unique<DropRelic>(info);
+  }
+  return nullptr;
+}
+
 } // namespace sts::combat

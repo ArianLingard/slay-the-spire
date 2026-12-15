@@ -140,7 +140,17 @@ void Battle::BeginPlayerTurn() {
   attack_locked_ = frozen || fortified;
   attack_lock_reason_ = frozen && fortified ? "冰冻和固守"
                         : fortified ? "固守" : "冰冻";
-  const int drawn = deck_.Draw(kCardsPerTurn);
+  int drawn = deck_.Draw(kCardsPerTurn);
+  if (relics_) {
+    const bool first = turn_ == 1 && relics_->HasRelic(RelicId::kNotebook);
+    const bool even = turn_ % 2 == 0 && relics_->HasRelic(RelicId::kAtlas);
+    if (first || even) {
+      const int extra = deck_.Draw(1);
+      drawn += extra;
+      log_.Add(std::string("[遗物] ") + (first ? "旧手札" : "星图卷") +
+               "：额外抽牌" + std::to_string(extra) + "张");
+    }
+  }
   log_.Add("第 " + std::to_string(turn_) + " 回合：" + hero_.name() +
            " 恢复能量至 " + std::to_string(hero_.energy()) + "，抽 " +
            std::to_string(drawn) + " 张牌");
