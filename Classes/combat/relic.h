@@ -4,7 +4,9 @@
 #ifndef STS_COMBAT_RELIC_H_
 #define STS_COMBAT_RELIC_H_
 
+#include <memory>
 #include <string>
+#include <vector>
 
 #include "combat/battle_log.h"
 #include "combat/card.h"
@@ -19,7 +21,23 @@ enum class RelicId
     kMoltenBadge,
     kVenomFang,
     kStarCrystal,
-    kForestHeart
+    kForestHeart,
+    // 存档使用这些编号，新增时不要重排
+    kDawnCell = 101,
+    kTideClock = 102,
+    kSunCore = 103,
+    kIronSeal = 104,
+    kRedQuill = 105,
+    kBriar = 106,
+    kShell = 107,
+    kSilk = 108,
+    kNightWall = 109,
+    kNotebook = 110,
+    kAtlas = 111,
+    kDew = 112,
+    kRoot = 113,
+    kPurse = 114,
+    kCompass = 115,
 };
 // 遗物功能分类
 enum class RelicCategory
@@ -79,6 +97,10 @@ class Relic
     virtual void OnTurnEnd(Hero&, BattleLog&) {}
     virtual void OnBattleWon(Hero&, BattleLog&) {}
 };
+
+// 掉落池不含初始遗物，未知编号返回空指针
+const std::vector<RelicInfo>& DropPool();
+std::unique_ptr<Relic> MakeDropRelic(RelicId id);
 
 // 余烬护符
 class EmberCharm final : public Relic

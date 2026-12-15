@@ -57,6 +57,8 @@ struct Settlement {
   bool run_finished = false;  // True after the last level or a defeat.
   int gold_earned = 0;        // Paid for the enemies of the level.
   int gold_total = 0;
+  std::string relic_reward;  // 本关新获得的遗物，空字符串表示未掉落
+  int compass_heal = 0;
 };
 
 // One playthrough of one map. It owns everything that outlives a single
@@ -86,6 +88,7 @@ class Run {
   const sandbox::MapDef& map() const { return map_; }
   // The template the hero was built from. A custom hero has slot -1.
   const HeroTemplate& hero_template() const { return hero_template_; }
+  const std::vector<combat::RelicId>& drops() const { return drops_; }
   bool HasRelic(combat::RelicId id) const { return relics_.HasRelic(id); }
   int hero_slot() const { return hero_slot_; }
 
@@ -153,6 +156,7 @@ class Run {
   bool CanEnter(int id) const;
   void AddCatalogCard(const std::string& card_id);
   void RollRewards();
+  void AwardRelic(bool boss);
   // Marks `id` as cleared and moves to the next state.
   void CompleteLevel(int id);
 
@@ -161,6 +165,7 @@ class Run {
   combat::Hero hero_;
   combat::Deck deck_;
   combat::RelicManager relics_;
+  std::vector<combat::RelicId> drops_;  // 按获得顺序重建同优先级的遗物
   sandbox::MapDef map_;
   RunState state_ = RunState::kChoosingLevel;
   std::vector<int> available_;

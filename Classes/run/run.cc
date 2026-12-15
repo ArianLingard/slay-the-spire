@@ -210,7 +210,7 @@ std::string Run::Checkpoint(int pending) const {
   if (pending != -1 && !CanEnter(pending)) return {};
   const auto& hero = hero_template_;
   std::ostringstream out;
-  out << "SPIRE-RUN-1\n" << std::quoted(hero.name) << ' ' << std::quoted(hero.role)
+  out << "SPIRE-RUN-2\n" << std::quoted(hero.name) << ' ' << std::quoted(hero.role)
       << ' ' << hero.max_hp << ' ' << hero.base_energy << ' ' << hero.deck_id
       << ' ' << hero_.hp() << ' ' << gold_ << ' ' << strength_potion_pending_
       << ' ' << pending << '\n';
@@ -227,6 +227,8 @@ std::string Run::Checkpoint(int pending) const {
   }
   out << '\n' << cleared_.size();
   for (int id : cleared_) out << ' ' << id;
+  out << '\n' << drops_.size();
+  for (auto id : drops_) out << ' ' << static_cast<int>(id);
   out << '\n' << std::quoted(sandbox::MapLibrary::SerializeMap(map_)) << "\nEND\n";
   return out.str();
 }
@@ -237,7 +239,7 @@ std::shared_ptr<Run> Run::Restore(const std::string& data, std::uint32_t seed) {
   std::string version, map_text, end;
   int hp, gold, pending;
   bool potion;
-  if (!(in >> version) || version != "SPIRE-RUN-1" ||
+  if (!(in >> version) || (version != "SPIRE-RUN-1" && version != "SPIRE-RUN-2") ||
       !(in >> std::quoted(hero.name) >> std::quoted(hero.role) >> hero.max_hp
            >> hero.base_energy >> hero.deck_id >> hp >> gold >> potion >> pending) ||
       hero.name.empty() || hp < 1 || hp > hero.max_hp || hero.max_hp > 200 ||
@@ -262,6 +264,17 @@ std::shared_ptr<Run> Run::Restore(const std::string& data, std::uint32_t seed) {
   for (int& id : route) {
     if (!(in >> id)) return nullptr;
   }
+  std::vector<combat::RelicId> drops;
+  if (version == "SPIRE-RUN-2") {
+    int size;
+    if (!(in >> size) || size < 0 ||
+        size > static_cast<int>(combat::DropPool().size())) return nullptr;
+    for (int i = 0; i < size; ++i) {
+      int id;
+      if (!(in >> id)) return nullptr;
+      drops.push_back(static_cast<combat::RelicId>(id));
+    }
+  }
   sandbox::MapLibrary maps;
   if (!(in >> std::quoted(map_text) >> end) || end != "END" ||
       !(in >> std::ws).eof() || !sandbox::MapLibrary::Parse(map_text, &maps) ||
@@ -279,6 +292,10 @@ std::shared_ptr<Run> Run::Restore(const std::string& data, std::uint32_t seed) {
   }
   if (restored->state_ != RunState::kChoosingLevel ||
       (pending != -1 && !restored->CanEnter(pending))) return nullptr;
+  for (auto id : drops) {
+    if (!restored->relics_.AddRelic(combat::MakeDropRelic(id))) return nullptr;
+    restored->drops_.push_back(id);
+  }
   restored->resume_level_ = pending;
   if (restored->AtShopStop()) restored->available_ = {pending};
   restored->gold_ = gold;
@@ -518,6 +535,35 @@ void Run::CompleteLevel(int id) {
   state_ = available_.empty() ? RunState::kWon : RunState::kChoosingLevel;
 }
 
+// 每件候选遗物有自己的权重。同职业偏好的类别权重翻倍
+void Run::AwardRelic(bool boss) {
+  using combat::RelicCategory;
+  using combat::RelicRarity;
+  std::vector<const combat::RelicInfo*> candidates;
+  std::vector<int> weights;
+  for (const auto& info : combat::DropPool()) {
+    if (HasRelic(info.id)) continue;
+    int weight = boss ? 1 : 6;
+    if (info.rarity == RelicRarity::kRare) weight = boss ? 4 : 3;
+    if (info.rarity == RelicRarity::kLegendary) weight = boss ? 8 : 1;
+    const bool preferred =
+        (hero_slot_ == 0 && info.category == RelicCategory::kAttack) ||
+        (hero_slot_ == 1 && info.category == RelicCategory::kDefense) ||
+        (hero_slot_ == 2 && info.category == RelicCategory::kDraw) ||
+        (hero_slot_ == 3 && info.category == RelicCategory::kEnergy) ||
+        (hero_slot_ == 4 && info.category == RelicCategory::kHealth);
+    candidates.push_back(&info);
+    weights.push_back(preferred ? weight * 2 : weight);
+  }
+  if (candidates.empty()) return;
+  std::discrete_distribution<int> pick(weights.begin(), weights.end());
+  const auto& info = *candidates[pick(rng_)];
+  if (relics_.AddRelic(combat::MakeDropRelic(info.id))) {
+    drops_.push_back(info.id);
+    settlement_.relic_reward = info.name + " · " + info.description;
+  }
+}
+
 const Settlement* Run::Settle() {
   if (battle_ == nullptr || !battle_->IsOver()) {
     return nullptr;
@@ -528,6 +574,7 @@ const Settlement* Run::Settle() {
   settled_ = true;
 
   const bool won = battle_->phase() == combat::BattlePhase::kVictory;
+  settlement_ = Settlement{};
   settlement_.level_id = current_level_;
   settlement_.won = won;
   settlement_.summary = battle_->summary();
@@ -537,7 +584,17 @@ const Settlement* Run::Settle() {
     const sandbox::NodeDef* node = map_.Find(current_level_);
     if (node != nullptr) {
       settlement_.gold_earned = GoldForNode(*node);
+      // 先结算已有遗物，再发放新遗物，避免追溯奖励
+      if (HasRelic(combat::RelicId::kPurse)) settlement_.gold_earned += 2;
       gold_ += settlement_.gold_earned;
+      if (node->next.size() > 1 && HasRelic(combat::RelicId::kCompass)) {
+        settlement_.compass_heal = hero_.Heal(3);
+        settlement_.hero_hp = hero_.hp();
+      }
+      if (node->type == sandbox::LevelType::kEliteBattle ||
+          node->type == sandbox::LevelType::kBossBattle) {
+        AwardRelic(node->type == sandbox::LevelType::kBossBattle);
+      }
     }
   }
   settlement_.gold_total = gold_;
