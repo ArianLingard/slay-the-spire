@@ -86,6 +86,7 @@ class Run {
   const sandbox::MapDef& map() const { return map_; }
   // The template the hero was built from. A custom hero has slot -1.
   const HeroTemplate& hero_template() const { return hero_template_; }
+  bool HasRelic(combat::RelicId id) const { return relics_.HasRelic(id); }
   int hero_slot() const { return hero_slot_; }
 
   // Levels the player may enter now. Empty unless state() is kChoosingLevel.

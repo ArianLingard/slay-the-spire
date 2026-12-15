@@ -120,6 +120,8 @@ class Battle {
 
  private:
   void BeginPlayerTurn();
+  void RecordCardPlayed(const RelicCardEvent& event);
+  void FinishVictory();
   // Discards the hand, ticks the hero's end-of-action statuses and resolves
   // flow and focus.
   void FinishPlayerActionPhase();
