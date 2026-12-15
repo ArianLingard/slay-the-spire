@@ -30,8 +30,12 @@ std::string EnemyNames(const std::vector<std::unique_ptr<Enemy>>& enemies) {
 }  // namespace
 
 Battle::Battle(Hero& hero, Deck& deck,
-               std::vector<std::unique_ptr<Enemy>> enemies)
-    : hero_(hero), deck_(deck), enemies_(std::move(enemies)) {}
+               std::vector<std::unique_ptr<Enemy>> enemies,
+               RelicManager* relics)
+    : hero_(hero),
+      deck_(deck),
+      relics_(relics),
+      enemies_(std::move(enemies)) {}
 
 void Battle::SetOnChanged(std::function<void()> on_changed) {
   on_changed_ = std::move(on_changed);
@@ -127,6 +131,10 @@ void Battle::BeginPlayerTurn() {
   const bool frozen = hero_.ConsumeFreeze();
   // OnTurnStart checks fortify before the last stack is consumed.
   hero_.OnTurnStart();
+  // 首回合清盾后再结算开战遗物
+  if (turn_ == 1 && relics_ != nullptr) {
+    relics_->OnBattleStart(hero_, log_);
+  }
   const bool fortified = hero_.ConsumeFortify();
   attack_locked_ = frozen || fortified;
   attack_lock_reason_ = frozen && fortified ? "冰冻和固守"

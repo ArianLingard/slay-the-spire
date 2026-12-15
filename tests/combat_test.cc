@@ -1200,6 +1200,37 @@ void TestRunOnUnplayableMapOffersNothing() {
   CHECK(run.EnterLevel(0) == nullptr);
 }
 
+void TestGuardStarterRelic() {
+  Run guard(5, 1, DefaultMap());
+  Battle* first = guard.EnterLevel(0);
+  CHECK(first != nullptr);
+  if (!first) return;
+  first->Start();
+  CHECK(guard.hero().block() == 5);
+  first->Start();
+  CHECK(guard.hero().block() == 5);
+  first->EndPlayerTurn();
+  CHECK(guard.hero().block() == 0);
+  AutoPlay(first);
+  const auto* result = guard.Settle();
+  CHECK(result && result->won);
+  if (!result || !result->won) return;
+  auto restored = Run::Restore(guard.Checkpoint(), 7);
+  CHECK(restored != nullptr);
+  if (!restored) return;
+  for (Run* run : {&guard, restored.get()}) {
+    Battle* next = run->EnterLevel(2);
+    CHECK(next != nullptr);
+    if (!next) return;
+    next->Start();
+    CHECK(run->hero().block() == 5);
+  }
+
+  Run warrior(5, 0, DefaultMap());
+  warrior.EnterLevel(0)->Start();
+  CHECK(warrior.hero().block() == 0);
+}
+
 void TestRunWinOpensTheSuccessors() {
   auto run = MakeRun(5);
   run->EnterLevel(0)->Start();
@@ -3319,6 +3350,7 @@ int main() {
       {"run starts with the first layer", TestRunStartsWithTheFirstLayer},
       {"run on unplayable map offers nothing",
        TestRunOnUnplayableMapOffersNothing},
+      {"guard starter relic", TestGuardStarterRelic},
       {"run win opens the successors", TestRunWinOpensTheSuccessors},
       {"hero hp and deck carry over", TestHeroHpAndDeckCarryOver},
       {"duplicate enemies get suffixes", TestDuplicateEnemiesGetSuffixes},
