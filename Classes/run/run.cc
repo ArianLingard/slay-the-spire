@@ -177,6 +177,11 @@ Run::Run(std::uint32_t seed, HeroTemplate hero, sandbox::MapDef map)
       }
     }
   }
+  // 预设护卫的初始遗物，每局只装备一次
+  constexpr int kGuardSlot = 1;
+  if (hero_slot_ == kGuardSlot) {
+    relics_.AddRelic(std::make_unique<combat::EmberCharm>());
+  }
   if (map_.PlayProblem().empty()) {
     available_ = map_.FirstLayer();
   }
@@ -288,7 +293,8 @@ combat::Battle* Run::EnterLevel(int id) {
   if (enemies.empty()) {
     return nullptr;
   }
-  battle_ = std::make_unique<combat::Battle>(hero_, deck_, std::move(enemies));
+  battle_ = std::make_unique<combat::Battle>(
+      hero_, deck_, std::move(enemies), &relics_);
   rewards_.clear();
   if (strength_potion_pending_) {
     battle_->GrantStrength(kStrengthPotionBonus, kStrengthPotionTurns);

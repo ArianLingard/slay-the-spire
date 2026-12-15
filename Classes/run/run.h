@@ -15,6 +15,7 @@
 #include "combat/card.h"
 #include "combat/deck.h"
 #include "combat/hero.h"
+#include "combat/relic_manager.h"
 #include "run/hero_roster.h"
 #include "sandbox/map_def.h"
 
@@ -158,6 +159,7 @@ class Run {
   HeroTemplate hero_template_;
   combat::Hero hero_;
   combat::Deck deck_;
+  combat::RelicManager relics_;
   sandbox::MapDef map_;
   RunState state_ = RunState::kChoosingLevel;
   std::vector<int> available_;
