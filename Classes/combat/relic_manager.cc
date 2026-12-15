@@ -41,4 +41,28 @@ void RelicManager::OnBattleStart(Hero &hero, BattleLog &log)
     }
 }
 
+void RelicManager::OnTurnStart(Hero& hero, BattleLog& log) {
+  for (const auto& relic : relics_) {
+    relic->OnTurnStart(hero, log);
+  }
+}
+
+void RelicManager::OnCardPlayed(const RelicCardEvent& event, Hero& hero, BattleLog& log) {
+  for (const auto& relic : relics_) {
+    relic->OnCardPlayed(event, hero, log);
+  }
+}
+
+void RelicManager::OnTurnEnd(Hero& hero, BattleLog& log) {
+  for (const auto& relic : relics_) {
+    relic->OnTurnEnd(hero, log);
+  }
+}
+
+void RelicManager::OnBattleWon(Hero& hero, BattleLog& log) {
+  for (const auto& relic : relics_) {
+    relic->OnBattleWon(hero, log);
+  }
+}
+
 } // namespace sts::combat

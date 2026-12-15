@@ -171,16 +171,33 @@ Run::Run(std::uint32_t seed, HeroTemplate hero, sandbox::MapDef map)
   // hero it came from. A custom hero carries its own cards and has no slot.
   if (hero_template_.card_ids.empty()) {
     for (int slot = 0; slot < kHeroSlotCount; ++slot) {
-      if (HeroForSlot(slot).name == hero_template_.name) {
+      const auto preset = HeroForSlot(slot);
+      if (preset.name == hero_template_.name && preset.role == hero_template_.role &&
+          preset.max_hp == hero_template_.max_hp &&
+          preset.base_energy == hero_template_.base_energy &&
+          preset.deck_id == hero_template_.deck_id) {
         hero_slot_ = slot;
         break;
       }
     }
   }
-  // 预设护卫的初始遗物，每局只装备一次
-  constexpr int kGuardSlot = 1;
-  if (hero_slot_ == kGuardSlot) {
-    relics_.AddRelic(std::make_unique<combat::EmberCharm>());
+  // 槽位顺序与 HeroForSlot 一致。自定义英雄不自动装备预设遗物
+  switch (hero_slot_) {
+    case 0:  // 战士
+      relics_.AddRelic(std::make_unique<combat::MoltenBadge>());
+      break;
+    case 1:  // 护卫
+      relics_.AddRelic(std::make_unique<combat::EmberCharm>());
+      break;
+    case 2:  // 刺客
+      relics_.AddRelic(std::make_unique<combat::VenomFang>());
+      break;
+    case 3:  // 法师
+      relics_.AddRelic(std::make_unique<combat::StarCrystal>());
+      break;
+    case 4:  // 猎人
+      relics_.AddRelic(std::make_unique<combat::ForestHeart>());
+      break;
   }
   if (map_.PlayProblem().empty()) {
     available_ = map_.FirstLayer();

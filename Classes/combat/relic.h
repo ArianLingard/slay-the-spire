@@ -7,6 +7,7 @@
 #include <string>
 
 #include "combat/battle_log.h"
+#include "combat/card.h"
 #include "combat/hero.h"
 
 namespace sts::combat
@@ -14,7 +15,11 @@ namespace sts::combat
 // 遗物唯一编号
 enum class RelicId
 {
-    kEmberCharm = 1
+    kEmberCharm = 1,
+    kMoltenBadge,
+    kVenomFang,
+    kStarCrystal,
+    kForestHeart
 };
 // 遗物功能分类
 enum class RelicCategory
@@ -47,6 +52,13 @@ struct RelicInfo
     bool starter;
     int priority;
 };
+// 只在本次回调内借用目标，移除死亡敌人后不能再访问
+struct RelicCardEvent {
+  CardKind kind;
+  Combatant* poisoned = nullptr;
+  bool applied_element = false;
+};
+
 // 遗物抽象基类
 class Relic
 {
@@ -62,6 +74,10 @@ class Relic
 
     // 战斗开始时触发
     virtual void OnBattleStart(Hero &hero, BattleLog &log);
+    virtual void OnTurnStart(Hero&, BattleLog&) {}
+    virtual void OnCardPlayed(const RelicCardEvent&, Hero&, BattleLog&) {}
+    virtual void OnTurnEnd(Hero&, BattleLog&) {}
+    virtual void OnBattleWon(Hero&, BattleLog&) {}
 };
 
 // 余烬护符
@@ -74,6 +90,52 @@ class EmberCharm final : public Relic
 
   private:
     static const RelicInfo kInfo;
+};
+
+// 熔火徽章
+class MoltenBadge final : public Relic {
+ public:
+  const RelicInfo& info() const override;
+  void OnTurnStart(Hero&, BattleLog&) override;
+  void OnCardPlayed(const RelicCardEvent& event, Hero& hero, BattleLog& log) override;
+
+ private:
+  static const RelicInfo kInfo;
+  bool used_ = false;
+};
+
+// 淬毒獠牙
+class VenomFang final : public Relic {
+ public:
+  const RelicInfo& info() const override;
+  void OnTurnStart(Hero&, BattleLog&) override;
+  void OnCardPlayed(const RelicCardEvent& event, Hero& hero, BattleLog& log) override;
+
+ private:
+  static const RelicInfo kInfo;
+  bool used_ = false;
+};
+
+// 星辉水晶
+class StarCrystal final : public Relic {
+ public:
+  const RelicInfo& info() const override;
+  void OnBattleStart(Hero&, BattleLog&) override;
+  void OnCardPlayed(const RelicCardEvent& event, Hero& hero, BattleLog& log) override;
+
+ private:
+  static const RelicInfo kInfo;
+  bool used_ = false;
+};
+
+// 森林之心
+class ForestHeart final : public Relic {
+ public:
+  const RelicInfo& info() const override;
+  void OnBattleWon(Hero& hero, BattleLog& log) override;
+
+ private:
+  static const RelicInfo kInfo;
 };
 
 } // namespace sts::combat

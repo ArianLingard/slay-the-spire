@@ -135,6 +135,7 @@ void Battle::BeginPlayerTurn() {
   if (turn_ == 1 && relics_ != nullptr) {
     relics_->OnBattleStart(hero_, log_);
   }
+  if (relics_) relics_->OnTurnStart(hero_, log_);
   const bool fortified = hero_.ConsumeFortify();
   attack_locked_ = frozen || fortified;
   attack_lock_reason_ = frozen && fortified ? "冰冻和固守"
@@ -251,13 +252,7 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
       log_.Add(hero_.name() + " 使用「" + card_name + "」，选择一张手牌重抽");
       last_message_ = "选择一张手牌重抽";
     }
-    if (card_kind == CardKind::kActive) {
-      ++play_context_.attacks_played_this_turn;
-    } else if (card_kind == CardKind::kSkill) {
-      ++play_context_.skills_played_this_turn;
-    }
-    ++play_context_.cards_played_this_turn;
-    ++cards_played_;
+    RecordCardPlayed({card_kind});
     Notify();
     return awaiting_redraw() ? PlayResult::kAwaitingRedraw : PlayResult::kOk;
   }
@@ -278,26 +273,38 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
   } else {
     victims.push_back(enemies_[target.enemy_index].get());
   }
-  std::vector<int> dodges_before;
+  // 对比实际状态，闪避或已被击败的目标不会误触发遗物
+  struct BeforePlay {
+    int dodges;
+    int poison;
+    int freeze;
+    int burn;
+  };
+  std::vector<BeforePlay> before;
+  before.reserve(enemies_.size());
   for (const auto& enemy : enemies_) {
-    dodges_before.push_back(enemy->dodges());
+    before.push_back({enemy->dodges(), enemy->poison(), enemy->freeze(),
+                      enemy->burn()});
   }
   deck_.PlayCard(hand_index, hero_, victims, log_, play_context_);
-  if (card_kind == CardKind::kActive) {
-    ++play_context_.attacks_played_this_turn;
-  } else if (card_kind == CardKind::kSkill) {
-    ++play_context_.skills_played_this_turn;
-  }
-  ++play_context_.cards_played_this_turn;
-  ++cards_played_;
+  RelicCardEvent event{card_kind};
   last_message_ = "使用了「" + card_name + "」";
-  // A flying enemy that dodged is named in the message line.
+  bool reported_dodge = false;
   for (std::size_t i = 0; i < enemies_.size(); ++i) {
-    if (enemies_[i]->dodges() > dodges_before[i]) {
-      last_message_ = enemies_[i]->name() + " 闪避了「" + card_name + "」！";
-      break;
+    auto& enemy = *enemies_[i];
+    if (!reported_dodge && enemy.dodges() > before[i].dodges) {
+      last_message_ = enemy.name() + " 闪避了「" + card_name + "」！";
+      reported_dodge = true;
+    }
+    if (!enemy.IsAlive()) continue;
+    if (!event.poisoned && enemy.poison() > before[i].poison) {
+      event.poisoned = &enemy;
+    }
+    if (enemy.freeze() > before[i].freeze || enemy.burn() > before[i].burn) {
+      event.applied_element = true;
     }
   }
+  RecordCardPlayed(event);
   RemoveDeadEnemies();
   if (!hero_.IsAlive()) {
     phase_ = BattlePhase::kDefeat;
@@ -307,12 +314,30 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
     return PlayResult::kOk;
   }
   if (enemies_.empty()) {
-    phase_ = BattlePhase::kVictory;
-    log_.Add("所有敌人都被击败，战斗胜利");
-    last_message_ = "战斗胜利！";
+    FinishVictory();
   }
   Notify();
   return PlayResult::kOk;
+}
+
+// 普通牌和重抽牌共用一次记账，选择重抽目标时不会再次触发
+void Battle::RecordCardPlayed(const RelicCardEvent& event) {
+  if (event.kind == CardKind::kActive) {
+    ++play_context_.attacks_played_this_turn;
+  } else if (event.kind == CardKind::kSkill) {
+    ++play_context_.skills_played_this_turn;
+  }
+  ++play_context_.cards_played_this_turn;
+  ++cards_played_;
+  if (relics_ && hero_.IsAlive()) relics_->OnCardPlayed(event, hero_, log_);
+}
+
+// 直接击杀和敌方回合的持续伤害都能结束战斗
+void Battle::FinishVictory() {
+  phase_ = BattlePhase::kVictory;
+  log_.Add("所有敌人都被击败，战斗胜利");
+  last_message_ = "战斗胜利！";
+  if (relics_) relics_->OnBattleWon(hero_, log_);
 }
 
 bool Battle::ChooseRedraw(std::size_t hand_index) {
@@ -393,9 +418,7 @@ void Battle::RunEnemyPhase() {
     }
   }
   if (enemies_.empty()) {
-    phase_ = BattlePhase::kVictory;
-    log_.Add("所有敌人都被击败，战斗胜利");
-    last_message_ = "战斗胜利！";
+    FinishVictory();
     Notify();
     return;
   }
@@ -416,6 +439,7 @@ void Battle::EndPlayerTurn() {
   if (phase_ != BattlePhase::kPlayerTurn || awaiting_redraw()) {
     return;
   }
+  if (relics_) relics_->OnTurnEnd(hero_, log_);
   FinishPlayerActionPhase();
   RunEnemyPhase();
   if (IsOver()) {
