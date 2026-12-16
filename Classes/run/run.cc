@@ -560,7 +560,7 @@ void Run::AwardRelic(bool boss) {
   const auto& info = *candidates[pick(rng_)];
   if (relics_.AddRelic(combat::MakeDropRelic(info.id))) {
     drops_.push_back(info.id);
-    settlement_.relic_reward = info.name + " · " + info.description;
+    settlement_.relic_reward = info;
   }
 }
 

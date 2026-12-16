@@ -32,6 +32,13 @@ bool RelicManager::AddRelic(std::unique_ptr<Relic> relic)
     return true;
 }
 
+std::vector<RelicInfo> RelicManager::EquippedInfo() const {
+  std::vector<RelicInfo> result;
+  result.reserve(relics_.size());
+  for (const auto& relic : relics_) result.push_back(relic->info());
+  return result;
+}
+
 // 依次触发所有遗物的开战效果
 void RelicManager::OnBattleStart(Hero &hero, BattleLog &log)
 {
