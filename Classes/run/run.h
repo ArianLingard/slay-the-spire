@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -57,7 +58,7 @@ struct Settlement {
   bool run_finished = false;  // True after the last level or a defeat.
   int gold_earned = 0;        // Paid for the enemies of the level.
   int gold_total = 0;
-  std::string relic_reward;  // 本关新获得的遗物，空字符串表示未掉落
+  std::optional<combat::RelicInfo> relic_reward;  // 本关新获得的遗物
   int compass_heal = 0;
 };
 
@@ -89,6 +90,9 @@ class Run {
   // The template the hero was built from. A custom hero has slot -1.
   const HeroTemplate& hero_template() const { return hero_template_; }
   const std::vector<combat::RelicId>& drops() const { return drops_; }
+  std::vector<combat::RelicInfo> EquippedRelics() const {
+    return relics_.EquippedInfo();
+  }
   bool HasRelic(combat::RelicId id) const { return relics_.HasRelic(id); }
   int hero_slot() const { return hero_slot_; }
 

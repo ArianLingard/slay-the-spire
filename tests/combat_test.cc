@@ -1262,7 +1262,14 @@ void TestDropSettlement() {
     CHECK(result && result->won);
     if (!result || !result->won) return;
     const bool drops = type != LevelType::kNormalBattle;
-    CHECK(result->relic_reward.empty() == !drops);
+    CHECK(result->relic_reward.has_value() == drops);
+    const auto equipped = run.EquippedRelics();
+    CHECK(equipped.size() == (drops ? 2u : 1u));
+    if (result->relic_reward) {
+      CHECK(!result->relic_reward->starter);
+      CHECK(run.HasRelic(result->relic_reward->id));
+      CHECK(!result->relic_reward->description.empty());
+    }
     const auto gold = run.gold();
     CHECK(run.Settle() == result && run.gold() == gold);
     CHECK(run.drops().size() == (drops ? 1u : 0u));
@@ -1337,8 +1344,12 @@ void TestDropSave() {
   last->Start();
   AutoPlay(last);
   const auto* exhausted = full->Settle();
-  CHECK(exhausted && exhausted->won && exhausted->relic_reward.empty());
+  CHECK(exhausted && exhausted->won && !exhausted->relic_reward);
   CHECK(full->drops().size() == 15);
+  auto display = full->EquippedRelics();
+  CHECK(display.size() == 16);
+  display.clear();
+  CHECK(full->EquippedRelics().size() == 16);
 }
 
 void TestStarterAssignments() {
@@ -1364,6 +1375,7 @@ void TestStarterAssignments() {
   custom.card_ids = {"strike"};
   Run named(5, custom, DefaultMap());
   CHECK(!named.HasRelic(RelicId::kMoltenBadge));
+  CHECK(named.EquippedRelics().empty());
 }
 
 // 测试遗物只记录回合结束事件，便于检查优先级和重复触发
