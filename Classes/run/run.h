@@ -62,12 +62,19 @@ struct Settlement {
   int compass_heal = 0;
 };
 
+// 宝箱与战斗各自保存奖励，避免覆盖上一场的结算
+struct ChestReward {
+  sandbox::ChestTemplate type;
+  int gold;
+  std::optional<combat::RelicInfo> relic;
+  bool pool_empty = false;
+};
+
 // One playthrough of one map. It owns everything that outlives a single
 // battle: the hero (so hp carries over), the deck (so the card collection
 // and its piles carry over), a copy of the map and the position on it.
 //
-// Battle levels (normal, elite, boss) are played. The other kinds (rest,
-// chest, event) are not implemented yet: PassLevel() walks through them.
+// 战斗、商店和宝箱使用各自的入口，事件仍可直接通过
 //
 //   kChoosingLevel --EnterLevel--> kInBattle --Settle--> kChoosingLevel
 //                                                    \-> kWon / kLost
@@ -107,10 +114,10 @@ class Run {
   // Battle::Start().
   combat::Battle* EnterLevel(int id);
 
-  // Walks through a level that is not a battle (rest, chest, event): marks
-  // it cleared and opens its successors, or finishes the run if it was the
-  // last one. Returns false (and changes nothing) for a level that is not
-  // available or is a battle.
+  // 只接受当前可达的宝箱，成功后立即完成该节点
+  std::optional<ChestReward> OpenChest(int id);
+
+  // 事件和商店可直接通过，宝箱必须先结算
   bool PassLevel(int id);
 
   // The gold carried through the run.
@@ -160,7 +167,7 @@ class Run {
   bool CanEnter(int id) const;
   void AddCatalogCard(const std::string& card_id);
   void RollRewards();
-  void AwardRelic(bool boss);
+  std::optional<combat::RelicInfo> AwardRelic(bool high_tier);
   // Marks `id` as cleared and moves to the next state.
   void CompleteLevel(int id);
 

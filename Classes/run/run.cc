@@ -341,8 +341,47 @@ combat::Battle* Run::EnterLevel(int id) {
   return battle_.get();
 }
 
+std::optional<ChestReward> Run::OpenChest(int id) {
+  if (!CanEnter(id)) return std::nullopt;
+  const auto& node = *map_.Find(id);
+  if (node.type != sandbox::LevelType::kChest) return std::nullopt;
+
+  using sandbox::ChestTemplate;
+  int low = 0;
+  int high = 0;
+  switch (node.chest) {
+    case ChestTemplate::kWooden:
+      low = 3;
+      high = 6;
+      break;
+    case ChestTemplate::kIron:
+      low = 6;
+      high = 10;
+      break;
+    case ChestTemplate::kGolden:
+      low = 10;
+      high = 16;
+      break;
+    default:
+      return std::nullopt;
+  }
+
+  const int coins = std::uniform_int_distribution<int>(low, high)(rng_);
+  ChestReward reward{node.chest, coins, std::nullopt};
+  if (node.chest != ChestTemplate::kWooden ||
+      std::bernoulli_distribution(0.30)(rng_)) {
+    reward.relic = AwardRelic(node.chest == ChestTemplate::kGolden);
+    reward.pool_empty = !reward.relic.has_value();
+  }
+  gold_ += coins;
+  rewards_.clear();
+  CompleteLevel(id);
+  return reward;
+}
+
 bool Run::PassLevel(int id) {
-  if (!CanEnter(id) || sandbox::IsBattleType(map_.Find(id)->type)) {
+  if (!CanEnter(id) || sandbox::IsBattleType(map_.Find(id)->type) ||
+      map_.Find(id)->type == sandbox::LevelType::kChest) {
     return false;
   }
   rewards_.clear();
@@ -536,16 +575,16 @@ void Run::CompleteLevel(int id) {
 }
 
 // 每件候选遗物有自己的权重。同职业偏好的类别权重翻倍
-void Run::AwardRelic(bool boss) {
+std::optional<combat::RelicInfo> Run::AwardRelic(bool high_tier) {
   using combat::RelicCategory;
   using combat::RelicRarity;
   std::vector<const combat::RelicInfo*> candidates;
   std::vector<int> weights;
   for (const auto& info : combat::DropPool()) {
     if (HasRelic(info.id)) continue;
-    int weight = boss ? 1 : 6;
-    if (info.rarity == RelicRarity::kRare) weight = boss ? 4 : 3;
-    if (info.rarity == RelicRarity::kLegendary) weight = boss ? 8 : 1;
+    int weight = high_tier ? 1 : 6;
+    if (info.rarity == RelicRarity::kRare) weight = high_tier ? 4 : 3;
+    if (info.rarity == RelicRarity::kLegendary) weight = high_tier ? 8 : 1;
     const bool preferred =
         (hero_slot_ == 0 && info.category == RelicCategory::kAttack) ||
         (hero_slot_ == 1 && info.category == RelicCategory::kDefense) ||
@@ -555,13 +594,12 @@ void Run::AwardRelic(bool boss) {
     candidates.push_back(&info);
     weights.push_back(preferred ? weight * 2 : weight);
   }
-  if (candidates.empty()) return;
+  if (candidates.empty()) return std::nullopt;
   std::discrete_distribution<int> pick(weights.begin(), weights.end());
   const auto& info = *candidates[pick(rng_)];
-  if (relics_.AddRelic(combat::MakeDropRelic(info.id))) {
-    drops_.push_back(info.id);
-    settlement_.relic_reward = info;
-  }
+  if (!relics_.AddRelic(combat::MakeDropRelic(info.id))) return std::nullopt;
+  drops_.push_back(info.id);
+  return info;
 }
 
 const Settlement* Run::Settle() {
@@ -593,7 +631,8 @@ const Settlement* Run::Settle() {
       }
       if (node->type == sandbox::LevelType::kEliteBattle ||
           node->type == sandbox::LevelType::kBossBattle) {
-        AwardRelic(node->type == sandbox::LevelType::kBossBattle);
+        settlement_.relic_reward =
+            AwardRelic(node->type == sandbox::LevelType::kBossBattle);
       }
     }
   }

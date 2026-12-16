@@ -29,6 +29,46 @@ bool Contains(const std::vector<int>& ids, int id) {
   return std::find(ids.begin(), ids.end(), id) != ids.end();
 }
 
+// 开箱和存档已经完成，这个场景只显示结果
+void ShowChestReward(const run::ChestReward& reward, const run::Run& current) {
+  auto* scene = cocos2d::Scene::create();
+  if (!scene) {
+    GoTo(SceneId::kLevelMap);
+    return;
+  }
+  ui::AddBackground(scene);
+  const float x = ui::kDesignWidth / 2;
+  using sandbox::ChestTemplate;
+  const auto accent = reward.type == ChestTemplate::kGolden ? ui::TitleColor()
+      : reward.type == ChestTemplate::kIron ? cocos2d::Color4B(145, 201, 255, 255)
+                                            : cocos2d::Color4B(236, 177, 127, 255);
+  ui::AddLabel(scene, sandbox::ChestTemplateName(reward.type), 48, accent,
+               {x, 615});
+  ui::AddLabel(scene, "金币 +" + std::to_string(reward.gold) + "    当前 " +
+               std::to_string(current.gold()), 30, ui::TitleColor(), {x, 525});
+  auto* card = cocos2d::LayerColor::create({32, 36, 55, 255}, 650, 238);
+  card->setPosition(x - 325, 238);
+  scene->addChild(card);
+  card->addChild(cocos2d::LayerColor::create(accent, 650, 4));
+  if (reward.relic) {
+    const auto& info = *reward.relic;
+    using combat::RelicRarity;
+    const std::string rank = info.rarity == RelicRarity::kLegendary ? "传说"
+                           : info.rarity == RelicRarity::kRare ? "稀有" : "普通";
+    ui::AddLabel(card, rank + "遗物 · 已装备", 22, accent, {325, 191});
+    ui::AddLabel(card, info.name, 38, ui::TextColor(), {325, 130});
+    ui::AddLabel(card, info.description, 23, ui::TextColor(), {325, 62});
+  } else {
+    ui::AddLabel(card, reward.pool_empty ? "本局已集齐全部掉落遗物"
+                                         : "这只宝箱里只有金币",
+                 27, ui::TextColor(), {325, 119});
+  }
+  const bool won = current.state() == run::RunState::kWon;
+  ui::AddButton(scene, won ? "查看通关结果" : "返回地图", {x, 135},
+                []() { GoTo(SceneId::kLevelMap); });
+  cocos2d::Director::getInstance()->replaceScene(scene);
+}
+
 }  // namespace
 
 LevelMapScene* LevelMapScene::Create() {
@@ -131,6 +171,14 @@ bool LevelMapScene::Init() {
         [id]() {
           const std::shared_ptr<run::Run> current = CurrentRun();
           if (current == nullptr) {
+            return;
+          }
+          const auto* target = current->map().Find(id);
+          if (target && target->type == sandbox::LevelType::kChest) {
+            if (auto reward = current->OpenChest(id)) {
+              SaveProgress();
+              ShowChestReward(*reward, *current);
+            }
             return;
           }
           SaveProgress(id);

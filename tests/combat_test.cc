@@ -1200,6 +1200,87 @@ void TestRunOnUnplayableMapOffersNothing() {
   CHECK(run.EnterLevel(0) == nullptr);
 }
 
+// 第一层宝箱，第二层普通战斗，便于检查读档后不能再次开箱
+MapDef ChestMap(sts::sandbox::ChestTemplate type) {
+  auto map = SingleLevelMap();
+  auto* chest = map.FindMutable(0);
+  chest->type = LevelType::kChest;
+  chest->chest = type;
+  chest->enemy_ids.clear();
+  const int next = map.AddNode("出口", 2);
+  map.FindMutable(next)->enemy_ids = {"small_slime"};
+  map.AddEdge(0, next);
+  return map;
+}
+
+void TestChestRewards() {
+  using sts::sandbox::ChestTemplate;
+  bool with_relic = false;
+  bool coins_only = false;
+  for (auto type : {ChestTemplate::kWooden, ChestTemplate::kIron,
+                    ChestTemplate::kGolden}) {
+    auto map = ChestMap(type);
+    CHECK(map.PlayProblem().empty());
+    for (int seed = 1; seed <= 24; ++seed) {
+      Run run(seed, 1, map);
+      CHECK(!run.PassLevel(0));
+      CHECK(!run.OpenChest(-1) && !run.OpenChest(1));
+      CHECK(run.gold() == 0 && run.drops().empty());
+      const auto result = run.OpenChest(0);
+      CHECK(result && result->type == type);
+      if (!result) return;
+      CHECK(run.gold() == result->gold && !result->pool_empty);
+      if (type == ChestTemplate::kWooden) {
+        CHECK(result->gold >= 3 && result->gold <= 6);
+        if (result->relic) with_relic = true;
+        else coins_only = true;
+      } else {
+        const bool iron = type == ChestTemplate::kIron;
+        CHECK(result->gold >= (iron ? 6 : 10));
+        CHECK(result->gold <= (iron ? 10 : 16));
+        CHECK(result->relic.has_value());
+      }
+      if (result->relic) CHECK(run.HasRelic(result->relic->id));
+      const auto data = run.Checkpoint();
+      CHECK(!run.OpenChest(0) && !run.OpenChest(1));
+      CHECK(run.Checkpoint() == data);
+      auto restored = Run::Restore(data, 77);
+      CHECK(restored && !restored->OpenChest(0));
+      if (!restored) return;
+      CHECK(restored->gold() == result->gold);
+      CHECK(restored->drops() == run.drops());
+      CHECK(restored->EnterLevel(1) != nullptr);
+    }
+  }
+  CHECK(with_relic && coins_only);
+}
+
+void TestChestChain() {
+  auto map = EmptyMap();
+  constexpr int count = sts::sandbox::kMaxLayers;
+  for (int i = 0; i < count; ++i) {
+    const int id = map.AddNode("宝箱", i + 1);
+    map.FindMutable(id)->type = LevelType::kChest;
+    map.FindMutable(id)->chest = sts::sandbox::ChestTemplate::kIron;
+    if (i) map.AddEdge(i - 1, id);
+  }
+  CHECK(map.PlayProblem().empty());
+  Run run(42, 2, map);
+  int total = 0;
+  for (int id = 0; id < count; ++id) {
+    const auto result = run.OpenChest(id);
+    CHECK(result.has_value());
+    if (!result) return;
+    CHECK(!result->pool_empty);
+    CHECK(result->relic.has_value());
+    total += result->gold;
+    CHECK(run.gold() == total);
+    CHECK(!run.OpenChest(id));
+  }
+  CHECK(run.drops().size() == static_cast<std::size_t>(count));
+  CHECK(run.state() == RunState::kWon && run.Checkpoint().empty());
+}
+
 void TestDropPool() {
   using namespace sts::combat;
   RelicManager manager;
@@ -1335,6 +1416,15 @@ void TestDropSave() {
     all += " " + std::to_string(static_cast<int>(item.id));
   }
   auto full = with(all);
+  // 用同一份满池数据测试宝箱，避免构造超过地图层数上限的路线
+  data = Run(1, 0, ChestMap(sts::sandbox::ChestTemplate::kGolden)).Checkpoint();
+  auto rich = with(all);
+  CHECK(rich != nullptr);
+  if (!rich) return;
+  auto chest = rich->OpenChest(0);
+  CHECK(chest && !chest->relic && chest->pool_empty);
+  CHECK(rich->gold() >= 10 && rich->gold() <= 16);
+  CHECK(rich->drops().size() == DropPool().size());
   CHECK(full != nullptr);
   if (!full) return;
   auto* last = full->EnterLevel(0);
@@ -3676,6 +3766,8 @@ int main() {
       {"run starts with the first layer", TestRunStartsWithTheFirstLayer},
       {"run on unplayable map offers nothing",
        TestRunOnUnplayableMapOffersNothing},
+      {"chest rewards", TestChestRewards},
+      {"chest chain", TestChestChain},
       {"drop pool", TestDropPool},
       {"drop settlement", TestDropSettlement},
       {"drop save", TestDropSave},
