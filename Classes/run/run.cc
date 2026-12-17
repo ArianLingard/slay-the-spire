@@ -76,6 +76,33 @@ std::vector<std::unique_ptr<combat::Enemy>> BuildEnemies(
 }
 
 constexpr std::size_t kRewardCardCount = 3;
+
+// 根据实际效果判断，避免卡牌改名后失效。自定义英雄保持等权
+std::string RewardReason(int slot, const gallery::CardEntry& card) {
+  switch (slot) {
+    case 0:
+      if (card.kind == CardKind::kActive && card.cost >= 2) return "高费主动牌";
+      break;
+    case 1:
+      if (card.block > 0 || card.fortify > 0) return "增强防御";
+      break;
+    case 2:
+      if (card.poison > 0 || card.refresh_hand || card.redraw_choice ||
+          card.draw > 0) return "施毒或过牌";
+      if (card.kind == CardKind::kActive && card.cost <= 1) return "低费主动牌";
+      break;
+    case 3:
+      if (card.kind == CardKind::kSkill || card.burn > 0 || card.freeze > 0) {
+        return "配合星辉水晶";
+      }
+      break;
+    case 4:
+      if (card.heal > 0) return "恢复生命";
+      if (card.stun > 0 || card.freeze > 0) return "眩晕或冰冻";
+      break;
+  }
+  return {};
+}
 constexpr int kStrengthPotionBonus = 1;
 constexpr int kStrengthPotionTurns = 5;
 
@@ -435,17 +462,22 @@ void Run::AddCatalogCard(const std::string& card_id) {
 void Run::RollRewards() {
   rewards_.clear();
   const std::vector<std::string> owned = deck_.AllCardNames();
-  std::vector<std::string> pool;
-  for (const gallery::CardEntry& entry :
-       gallery::CardCatalog::Default().entries()) {
+  std::vector<RewardCard> pool;
+  std::vector<int> weights;
+  for (const auto& entry : gallery::CardCatalog::Default().entries()) {
     if (entry.kind == combat::CardKind::kConsumable) continue;
-    if (std::find(owned.begin(), owned.end(), entry.name) == owned.end()) {
-      pool.push_back(entry.id);
-    }
+    if (std::find(owned.begin(), owned.end(), entry.name) != owned.end()) continue;
+    const auto reason = RewardReason(hero_slot_, entry);
+    pool.push_back({entry.id, false, reason});
+    weights.push_back(reason.empty() ? 1 : 2);
   }
-  std::shuffle(pool.begin(), pool.end(), rng_);
-  for (std::size_t i = 0; i < pool.size() && i < kRewardCardCount; ++i) {
-    rewards_.push_back(RewardCard{pool[i], false});
+  // 每次抽取后同步移除候选和权重，剩余不足三张时全部提供
+  while (!pool.empty() && rewards_.size() < kRewardCardCount) {
+    std::discrete_distribution<int> pick(weights.begin(), weights.end());
+    const int index = pick(rng_);
+    rewards_.push_back(pool[index]);
+    pool.erase(pool.begin() + index);
+    weights.erase(weights.begin() + index);
   }
 }
 

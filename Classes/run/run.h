@@ -46,6 +46,7 @@ struct PurchaseResult {
 struct RewardCard {
   std::string card_id;  // An id of the card catalog.
   bool taken = false;
+  std::string reason;  // 非空表示这张牌符合当前英雄的偏好
 };
 
 // The result of a finished battle, shown on the settlement screen.
