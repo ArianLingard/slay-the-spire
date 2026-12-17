@@ -1857,6 +1857,68 @@ void TestVictoryPaysGoldByEnemyTag() {
   CHECK(run->gold() == 3);
 }
 
+void TestRewardPreferences() {
+  const auto& catalog = sts::gallery::CardCatalog::Default();
+  for (int slot = 0; slot < sts::run::kHeroSlotCount; ++slot) {
+    bool recommended = false;
+    bool other = false;
+    for (int seed = 1; seed <= 24; ++seed) {
+      Run run(seed, slot, DefaultMap());
+      auto* battle = run.EnterLevel(0);
+      if (!battle) {
+        CHECK(false);
+        return;
+      }
+      battle->GrantStrength(999, 5);
+      battle->Start();
+      AutoPlay(battle);
+      const auto* result = run.Settle();
+      CHECK(result && result->won && run.reward_cards().size() == 3);
+      std::set<std::string> ids;
+      for (const auto& reward : run.reward_cards()) {
+        CHECK(ids.insert(reward.card_id).second);
+        const auto* entry = catalog.Find(reward.card_id);
+        CHECK(entry && entry->kind != CardKind::kConsumable);
+        if (reward.reason.empty()) other = true;
+        else recommended = true;
+        if (slot == 3 && entry) {
+          CHECK(!reward.reason.empty() == (entry->kind == CardKind::kSkill ||
+                entry->burn > 0 || entry->freeze > 0));
+        }
+      }
+    }
+    CHECK(recommended && other);
+  }
+}
+
+void TestSmallRewardPool() {
+  for (int count = 0; count <= 2; ++count) {
+    auto hero = HeroForSlot(0);
+    for (const auto& entry : sts::gallery::CardCatalog::Default().entries()) {
+      if (entry.kind == CardKind::kConsumable) continue;
+      if (count >= 1 && entry.id == "heavy_blade") continue;
+      if (count == 2 && entry.id == "first_aid") continue;
+      hero.card_ids.push_back(entry.id);
+    }
+    Run run(7, hero, DefaultMap());
+    auto* battle = run.EnterLevel(0);
+    CHECK(battle != nullptr);
+    if (!battle) return;
+    battle->GrantStrength(999, 10);
+    battle->Start();
+    AutoPlay(battle);
+    const auto* result = run.Settle();
+    CHECK(result && result->won);
+    CHECK(run.reward_cards().size() == static_cast<std::size_t>(count));
+    for (const auto& reward : run.reward_cards()) CHECK(reward.reason.empty());
+    CHECK(!run.TakeRewardCard(count));
+    if (count > 0) {
+      CHECK(run.TakeRewardCard(0));
+      CHECK(!run.TakeRewardCard(0));
+    }
+  }
+}
+
 void TestRewardCardsAreNewAndTakenOnce() {
   int rest = 0;
   auto run = RunAtShop(7, &rest);
@@ -3722,6 +3784,8 @@ int main() {
       {"victory pays gold by enemy tag", TestVictoryPaysGoldByEnemyTag},
       {"run checkpoint", TestRunCheckpoint},
       {"custom hero checkpoint", TestCustomCheckpoint},
+      {"reward preferences", TestRewardPreferences},
+      {"small reward pool", TestSmallRewardPool},
       {"reward cards are new and taken once",
        TestRewardCardsAreNewAndTakenOnce},
       {"shop needs a rest point and gold", TestShopNeedsARestPointAndGold},

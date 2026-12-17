@@ -641,7 +641,12 @@ void GameScene::BuildRewards() {
           pending_reward_ = static_cast<int>(i);
           refresh();
         });
+    const auto& reason = rewards[i].reason;
     if (pending) {
+      if (!reason.empty()) {
+        ui::AddLabel(reward_layer_, "推荐理由 · " + reason, 19,
+                     ui::TitleColor(), {1050, 379});
+      }
       ui::AddSizedButton(reward_layer_, "确认加入", cocos2d::Size(180, 50),
                          cocos2d::Vec2(1010, 320), [this, i, refresh]() {
                            if (pending_reward_ == static_cast<int>(i) &&
@@ -658,9 +663,10 @@ void GameScene::BuildRewards() {
     }
     ui::AddLabel(reward_layer_,
                  taken ? "已加入牌组" : any_taken ? "未选" :
-                         pending ? "待确认" : "点击预选",
+                         pending ? "待确认" : reason.empty() ? "点击预选" : "职业推荐",
                  ui::kSmallFontSize,
-                 any_taken ? ui::MutedTextColor() : ui::TextColor(),
+                 any_taken ? ui::MutedTextColor() :
+                     reason.empty() ? ui::TextColor() : ui::TitleColor(),
                  cocos2d::Vec2(x, 212.0f));
   }
 }
