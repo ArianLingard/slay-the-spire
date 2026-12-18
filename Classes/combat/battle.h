@@ -16,6 +16,7 @@
 #include "combat/deck.h"
 #include "combat/enemy.h"
 #include "combat/hero.h"
+#include "combat/relic_manager.h"
 
 namespace sts::combat {
 
@@ -59,9 +60,10 @@ class Battle {
  public:
   static constexpr int kCardsPerTurn = 5;
 
-  // `hero` and `deck` must outlive the battle.
+  // hero, deck and any supplied relic manager must outlive the battle.
   Battle(Hero& hero, Deck& deck,
-         std::vector<std::unique_ptr<Enemy>> enemies);
+         std::vector<std::unique_ptr<Enemy>> enemies,
+         RelicManager* relics = nullptr);
 
   Battle(const Battle&) = delete;
   Battle& operator=(const Battle&) = delete;
@@ -118,6 +120,8 @@ class Battle {
 
  private:
   void BeginPlayerTurn();
+  void RecordCardPlayed(const RelicCardEvent& event);
+  void FinishVictory();
   // Discards the hand, ticks the hero's end-of-action statuses and resolves
   // flow and focus.
   void FinishPlayerActionPhase();
@@ -131,6 +135,7 @@ class Battle {
 
   Hero& hero_;
   Deck& deck_;
+  RelicManager* relics_;  // 借用 Run 持有的管理器
   std::vector<std::unique_ptr<Enemy>> enemies_;
   BattleLog log_;
   BattlePhase phase_ = BattlePhase::kSetup;
