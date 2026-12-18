@@ -22,8 +22,15 @@ class RelicManager
     // 判断是否拥有指定遗物
     bool HasRelic(RelicId id) const;
 
+    // 复制展示数据，界面不持有遗物对象的地址
+    std::vector<RelicInfo> EquippedInfo() const;
+
     // 按优先级触发战斗开始效果
     void OnBattleStart(Hero &hero, BattleLog &log);
+    void OnTurnStart(Hero& hero, BattleLog& log);
+    void OnCardPlayed(const RelicCardEvent& event, Hero& hero, BattleLog& log);
+    void OnTurnEnd(Hero& hero, BattleLog& log);
+    void OnBattleWon(Hero& hero, BattleLog& log);
 
   private:
     // 管理器拥有容器中所有遗物的所有权

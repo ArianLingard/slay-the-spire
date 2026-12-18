@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "combat/card.h"
 #include "combat/deck.h"
 #include "combat/hero.h"
+#include "combat/relic_manager.h"
 #include "run/hero_roster.h"
 #include "sandbox/map_def.h"
 
@@ -44,6 +46,7 @@ struct PurchaseResult {
 struct RewardCard {
   std::string card_id;  // An id of the card catalog.
   bool taken = false;
+  std::string reason;  // 非空表示这张牌符合当前英雄的偏好
 };
 
 // The result of a finished battle, shown on the settlement screen.
@@ -56,14 +59,23 @@ struct Settlement {
   bool run_finished = false;  // True after the last level or a defeat.
   int gold_earned = 0;        // Paid for the enemies of the level.
   int gold_total = 0;
+  std::optional<combat::RelicInfo> relic_reward;  // 本关新获得的遗物
+  int compass_heal = 0;
+};
+
+// 宝箱与战斗各自保存奖励，避免覆盖上一场的结算
+struct ChestReward {
+  sandbox::ChestTemplate type;
+  int gold;
+  std::optional<combat::RelicInfo> relic;
+  bool pool_empty = false;
 };
 
 // One playthrough of one map. It owns everything that outlives a single
 // battle: the hero (so hp carries over), the deck (so the card collection
 // and its piles carry over), a copy of the map and the position on it.
 //
-// Battle levels (normal, elite, boss) are played. The other kinds (rest,
-// chest, event) are not implemented yet: PassLevel() walks through them.
+// 战斗、商店和宝箱使用各自的入口，事件仍可直接通过
 //
 //   kChoosingLevel --EnterLevel--> kInBattle --Settle--> kChoosingLevel
 //                                                    \-> kWon / kLost
@@ -85,6 +97,11 @@ class Run {
   const sandbox::MapDef& map() const { return map_; }
   // The template the hero was built from. A custom hero has slot -1.
   const HeroTemplate& hero_template() const { return hero_template_; }
+  const std::vector<combat::RelicId>& drops() const { return drops_; }
+  std::vector<combat::RelicInfo> EquippedRelics() const {
+    return relics_.EquippedInfo();
+  }
+  bool HasRelic(combat::RelicId id) const { return relics_.HasRelic(id); }
   int hero_slot() const { return hero_slot_; }
 
   // Levels the player may enter now. Empty unless state() is kChoosingLevel.
@@ -98,10 +115,10 @@ class Run {
   // Battle::Start().
   combat::Battle* EnterLevel(int id);
 
-  // Walks through a level that is not a battle (rest, chest, event): marks
-  // it cleared and opens its successors, or finishes the run if it was the
-  // last one. Returns false (and changes nothing) for a level that is not
-  // available or is a battle.
+  // 只接受当前可达的宝箱，成功后立即完成该节点
+  std::optional<ChestReward> OpenChest(int id);
+
+  // 事件和商店可直接通过，宝箱必须先结算
   bool PassLevel(int id);
 
   // The gold carried through the run.
@@ -151,6 +168,7 @@ class Run {
   bool CanEnter(int id) const;
   void AddCatalogCard(const std::string& card_id);
   void RollRewards();
+  std::optional<combat::RelicInfo> AwardRelic(bool high_tier);
   // Marks `id` as cleared and moves to the next state.
   void CompleteLevel(int id);
 
@@ -158,6 +176,8 @@ class Run {
   HeroTemplate hero_template_;
   combat::Hero hero_;
   combat::Deck deck_;
+  combat::RelicManager relics_;
+  std::vector<combat::RelicId> drops_;  // 按获得顺序重建同优先级的遗物
   sandbox::MapDef map_;
   RunState state_ = RunState::kChoosingLevel;
   std::vector<int> available_;

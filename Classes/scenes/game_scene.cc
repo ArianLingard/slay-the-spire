@@ -6,11 +6,15 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <new>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "cocos2d.h"
 #include "combat/battle.h"
+#include "combat/relic.h"
 #include "gallery/card_catalog.h"
 #include "run/run.h"
 #include "scenes/level_map_scene.h"
@@ -110,6 +114,108 @@ std::string StatusText(const combat::Combatant& unit) {
   return text;
 }
 
+const char* RelicRank(const combat::RelicInfo& info) {
+  if (info.starter) return "初始";
+  if (info.rarity == combat::RelicRarity::kLegendary) return "传说";
+  if (info.rarity == combat::RelicRarity::kRare) return "稀有";
+  return "普通";
+}
+
+cocos2d::Color4B RelicColor(const combat::RelicInfo& info) {
+  if (info.starter) return {120, 228, 182, 255};
+  if (info.rarity == combat::RelicRarity::kLegendary) return ui::TitleColor();
+  if (info.rarity == combat::RelicRarity::kRare) return {139, 194, 255, 255};
+  return ui::TextColor();
+}
+
+// 名称和稀有度都用文字显示，色条用于快速识别
+void AddRelicButton(cocos2d::Node* parent, const combat::RelicInfo& info,
+                    const cocos2d::Vec2& pos, float width,
+                    std::function<void()> click) {
+  auto* button = ui::AddSizedButton(parent, info.name, {width, 44}, pos,
+                                    std::move(click), 21);
+  if (!button) return;
+  auto* mark = cocos2d::LayerColor::create(RelicColor(info), 5, 32);
+  mark->setPosition(6, 6);
+  button->addChild(mark, 2);
+}
+
+// 用独立场景暂停下层输入，返回时保留选牌和重抽状态
+void ShowRelics(const run::Run& run, std::optional<combat::RelicId> selected) {
+  auto* scene = cocos2d::Scene::create();
+  if (!scene) return;
+  ui::AddBackground(scene);
+  auto entries = run.EquippedRelics();
+  const auto owned = entries.size();
+  for (const auto& info : combat::DropPool()) {
+    if (!run.HasRelic(info.id)) entries.push_back(info);
+  }
+
+  ui::AddLeftLabel(scene, "遗物图鉴", 42, ui::TitleColor(), {62, 651});
+  ui::AddLeftLabel(scene, "本局已装备 " + std::to_string(owned) + " 件",
+                   23, ui::TextColor(), {290, 647});
+  ui::AddSizedButton(scene, "返回对局", {174, 48}, {1130, 650}, []() {
+    cocos2d::Director::getInstance()->popScene();
+  }, 23);
+
+  auto* panel = cocos2d::LayerColor::create({32, 36, 55, 255}, 404, 490);
+  panel->setPosition(818, 90);
+  scene->addChild(panel);
+  auto* detail = cocos2d::Node::create();
+  panel->addChild(detail);
+  auto* border = cocos2d::DrawNode::create();
+  scene->addChild(border, 3);
+  // 当前最多 1 件初始遗物和 15 件掉落遗物，按四列排布
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    const auto& info = entries[i];
+    const bool equipped = i < owned;
+    const float x = 146.0f + 188.0f * (i % 4);
+    const float y = 520.0f - 125.0f * (i / 4);
+    const std::string status = std::string(RelicRank(info)) +
+                               (equipped ? " · 已装备" : " · 未获得");
+    ui::AddLabel(scene, status, 18, equipped ? RelicColor(info)
+                                            : ui::MutedTextColor(), {x, y - 44});
+    // 回调按值保存展示信息，不引用函数结束时销毁的 entries
+    auto show = [detail, border, info, status, x, y, equipped]() {
+      detail->removeAllChildren();
+      border->clear();
+      border->drawRect({x - 87, y - 27}, {x + 87, y + 27},
+                       cocos2d::Color4F(RelicColor(info)));
+      ui::AddLeftLabel(detail, status, 21, RelicColor(info), {30, 433});
+      ui::AddLeftLabel(detail, info.name, 38, ui::TextColor(), {30, 364});
+      auto* text = ui::AddLeftLabel(detail, info.description, 24,
+                                    ui::TextColor(), {30, 292});
+      if (text) {
+        text->setAnchorPoint({0, 1});
+        text->setLineBreakWithoutSpace(true);
+        text->setMaxLineWidth(344);
+      }
+      ui::AddLeftLabel(detail, equipped ? "本局自动生效" : "精英或 Boss 胜利后有机会获得",
+                       19, ui::MutedTextColor(), {30, 55});
+    };
+    AddRelicButton(scene, info, {x, y}, 164, show);
+    if (selected ? *selected == info.id : i == 0) show();
+  }
+  cocos2d::Director::getInstance()->pushScene(scene);
+}
+
+void AddRelicBar(cocos2d::Node* parent, const run::Run& run) {
+  const auto items = run.EquippedRelics();
+  ui::AddSizedButton(parent, "遗物 " + std::to_string(items.size()) + " · 图鉴",
+                     {180, 44}, {1170, 565}, [&run]() {
+                       if (run.state() == sts::run::RunState::kInBattle) {
+                         ShowRelics(run, std::nullopt);
+                       }
+                     }, 21);
+  for (std::size_t i = 0; i < items.size() && i < 4; ++i) {
+    const float x = 774.0f + 185.0f * (i % 2);
+    const float y = 619.0f - 54.0f * (i / 2);
+    AddRelicButton(parent, items[i], {x, y}, 172, [&run, id = items[i].id]() {
+      if (run.state() == sts::run::RunState::kInBattle) ShowRelics(run, id);
+    });
+  }
+}
+
 }  // namespace
 
 GameScene* GameScene::Create() {
@@ -140,6 +246,7 @@ bool GameScene::Init() {
   battle_ = run_->battle();
   ui::AddBackground(this);
   BuildHud();
+  AddRelicBar(this, *run_);
 
   battle_->SetOnChanged([this, alive = alive_]() {
     if (*alive) {
@@ -413,7 +520,13 @@ void GameScene::ShowResultOverlay() {
   }
   SaveProgress();
   const float center_x = ui::kDesignWidth / 2.0f;
-  auto* overlay = cocos2d::LayerColor::create(cocos2d::Color4B(0, 0, 0, 190));
+  // 结算独占画面，避免旧的遗物数量和手牌透出来
+  auto* overlay = cocos2d::LayerColor::create(ui::BackgroundColor());
+  // 子按钮先响应，空白区域的点击在这里停止
+  auto* blocker = cocos2d::EventListenerTouchOneByOne::create();
+  blocker->setSwallowTouches(true);
+  blocker->onTouchBegan = [](cocos2d::Touch*, cocos2d::Event*) { return true; };
+  _eventDispatcher->addEventListenerWithSceneGraphPriority(blocker, overlay);
 
   std::string title = settlement->won ? "胜利" : "失败";
   if (settlement->won && settlement->run_finished) {
@@ -439,9 +552,34 @@ void GameScene::ShowResultOverlay() {
   if (settlement->won) {
     ui::AddLabel(overlay,
                  "获得金币 +" + std::to_string(settlement->gold_earned) +
-                     "（共 " + std::to_string(settlement->gold_total) + "）",
+                     "（共 " + std::to_string(settlement->gold_total) + "）" +
+                     (settlement->compass_heal > 0
+                          ? "  罗盘回血+" + std::to_string(settlement->compass_heal)
+                          : ""),
                  ui::kBodyFontSize, ui::TitleColor(),
                  cocos2d::Vec2(center_x, 495.0f));
+  }
+
+  if (settlement->relic_reward) {
+    const auto& info = *settlement->relic_reward;
+    auto* panel = cocos2d::LayerColor::create({32, 36, 55, 255}, 294, 226);
+    // 有卡牌时留出中间的选牌区域，通关时单独展示遗物
+    const bool only_relic = run_->reward_cards().empty();
+    panel->setPosition(only_relic ? center_x - 147.0f : 48.0f,
+                       only_relic ? 222.0f : 202.0f);
+    overlay->addChild(panel);
+    ui::AddLabel(panel, std::string("已装备 · ") + RelicRank(info), 20,
+                 RelicColor(info), {147, 192});
+    AddRelicButton(panel, info, {147, 140}, 222, [this, id = info.id]() {
+      ShowRelics(*run_, id);
+    });
+    auto* effect = ui::AddLabel(panel, info.description, 19,
+                                ui::TextColor(), {147, 63});
+    if (effect) {
+      effect->setLineBreakWithoutSpace(true);
+      effect->setMaxLineWidth(262);
+      effect->setAlignment(cocos2d::TextHAlignment::CENTER);
+    }
   }
 
   reward_layer_ = cocos2d::Node::create();
@@ -503,7 +641,12 @@ void GameScene::BuildRewards() {
           pending_reward_ = static_cast<int>(i);
           refresh();
         });
+    const auto& reason = rewards[i].reason;
     if (pending) {
+      if (!reason.empty()) {
+        ui::AddLabel(reward_layer_, "推荐理由 · " + reason, 19,
+                     ui::TitleColor(), {1050, 379});
+      }
       ui::AddSizedButton(reward_layer_, "确认加入", cocos2d::Size(180, 50),
                          cocos2d::Vec2(1010, 320), [this, i, refresh]() {
                            if (pending_reward_ == static_cast<int>(i) &&
@@ -520,9 +663,10 @@ void GameScene::BuildRewards() {
     }
     ui::AddLabel(reward_layer_,
                  taken ? "已加入牌组" : any_taken ? "未选" :
-                         pending ? "待确认" : "点击预选",
+                         pending ? "待确认" : reason.empty() ? "点击预选" : "职业推荐",
                  ui::kSmallFontSize,
-                 any_taken ? ui::MutedTextColor() : ui::TextColor(),
+                 any_taken ? ui::MutedTextColor() :
+                     reason.empty() ? ui::TextColor() : ui::TitleColor(),
                  cocos2d::Vec2(x, 212.0f));
   }
 }

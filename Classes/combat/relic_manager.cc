@@ -32,6 +32,13 @@ bool RelicManager::AddRelic(std::unique_ptr<Relic> relic)
     return true;
 }
 
+std::vector<RelicInfo> RelicManager::EquippedInfo() const {
+  std::vector<RelicInfo> result;
+  result.reserve(relics_.size());
+  for (const auto& relic : relics_) result.push_back(relic->info());
+  return result;
+}
+
 // 依次触发所有遗物的开战效果
 void RelicManager::OnBattleStart(Hero &hero, BattleLog &log)
 {
@@ -39,6 +46,30 @@ void RelicManager::OnBattleStart(Hero &hero, BattleLog &log)
     {
         relic->OnBattleStart(hero, log);
     }
+}
+
+void RelicManager::OnTurnStart(Hero& hero, BattleLog& log) {
+  for (const auto& relic : relics_) {
+    relic->OnTurnStart(hero, log);
+  }
+}
+
+void RelicManager::OnCardPlayed(const RelicCardEvent& event, Hero& hero, BattleLog& log) {
+  for (const auto& relic : relics_) {
+    relic->OnCardPlayed(event, hero, log);
+  }
+}
+
+void RelicManager::OnTurnEnd(Hero& hero, BattleLog& log) {
+  for (const auto& relic : relics_) {
+    relic->OnTurnEnd(hero, log);
+  }
+}
+
+void RelicManager::OnBattleWon(Hero& hero, BattleLog& log) {
+  for (const auto& relic : relics_) {
+    relic->OnBattleWon(hero, log);
+  }
 }
 
 } // namespace sts::combat

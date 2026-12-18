@@ -76,6 +76,33 @@ std::vector<std::unique_ptr<combat::Enemy>> BuildEnemies(
 }
 
 constexpr std::size_t kRewardCardCount = 3;
+
+// 根据实际效果判断，避免卡牌改名后失效。自定义英雄保持等权
+std::string RewardReason(int slot, const gallery::CardEntry& card) {
+  switch (slot) {
+    case 0:
+      if (card.kind == CardKind::kActive && card.cost >= 2) return "高费主动牌";
+      break;
+    case 1:
+      if (card.block > 0 || card.fortify > 0) return "增强防御";
+      break;
+    case 2:
+      if (card.poison > 0 || card.refresh_hand || card.redraw_choice ||
+          card.draw > 0) return "施毒或过牌";
+      if (card.kind == CardKind::kActive && card.cost <= 1) return "低费主动牌";
+      break;
+    case 3:
+      if (card.kind == CardKind::kSkill || card.burn > 0 || card.freeze > 0) {
+        return "配合星辉水晶";
+      }
+      break;
+    case 4:
+      if (card.heal > 0) return "恢复生命";
+      if (card.stun > 0 || card.freeze > 0) return "眩晕或冰冻";
+      break;
+  }
+  return {};
+}
 constexpr int kStrengthPotionBonus = 1;
 constexpr int kStrengthPotionTurns = 5;
 
@@ -171,11 +198,33 @@ Run::Run(std::uint32_t seed, HeroTemplate hero, sandbox::MapDef map)
   // hero it came from. A custom hero carries its own cards and has no slot.
   if (hero_template_.card_ids.empty()) {
     for (int slot = 0; slot < kHeroSlotCount; ++slot) {
-      if (HeroForSlot(slot).name == hero_template_.name) {
+      const auto preset = HeroForSlot(slot);
+      if (preset.name == hero_template_.name && preset.role == hero_template_.role &&
+          preset.max_hp == hero_template_.max_hp &&
+          preset.base_energy == hero_template_.base_energy &&
+          preset.deck_id == hero_template_.deck_id) {
         hero_slot_ = slot;
         break;
       }
     }
+  }
+  // 槽位顺序与 HeroForSlot 一致。自定义英雄不自动装备预设遗物
+  switch (hero_slot_) {
+    case 0:  // 战士
+      relics_.AddRelic(std::make_unique<combat::MoltenBadge>());
+      break;
+    case 1:  // 护卫
+      relics_.AddRelic(std::make_unique<combat::EmberCharm>());
+      break;
+    case 2:  // 刺客
+      relics_.AddRelic(std::make_unique<combat::VenomFang>());
+      break;
+    case 3:  // 法师
+      relics_.AddRelic(std::make_unique<combat::StarCrystal>());
+      break;
+    case 4:  // 猎人
+      relics_.AddRelic(std::make_unique<combat::ForestHeart>());
+      break;
   }
   if (map_.PlayProblem().empty()) {
     available_ = map_.FirstLayer();
@@ -188,7 +237,7 @@ std::string Run::Checkpoint(int pending) const {
   if (pending != -1 && !CanEnter(pending)) return {};
   const auto& hero = hero_template_;
   std::ostringstream out;
-  out << "SPIRE-RUN-1\n" << std::quoted(hero.name) << ' ' << std::quoted(hero.role)
+  out << "SPIRE-RUN-2\n" << std::quoted(hero.name) << ' ' << std::quoted(hero.role)
       << ' ' << hero.max_hp << ' ' << hero.base_energy << ' ' << hero.deck_id
       << ' ' << hero_.hp() << ' ' << gold_ << ' ' << strength_potion_pending_
       << ' ' << pending << '\n';
@@ -205,6 +254,8 @@ std::string Run::Checkpoint(int pending) const {
   }
   out << '\n' << cleared_.size();
   for (int id : cleared_) out << ' ' << id;
+  out << '\n' << drops_.size();
+  for (auto id : drops_) out << ' ' << static_cast<int>(id);
   out << '\n' << std::quoted(sandbox::MapLibrary::SerializeMap(map_)) << "\nEND\n";
   return out.str();
 }
@@ -215,7 +266,7 @@ std::shared_ptr<Run> Run::Restore(const std::string& data, std::uint32_t seed) {
   std::string version, map_text, end;
   int hp, gold, pending;
   bool potion;
-  if (!(in >> version) || version != "SPIRE-RUN-1" ||
+  if (!(in >> version) || (version != "SPIRE-RUN-1" && version != "SPIRE-RUN-2") ||
       !(in >> std::quoted(hero.name) >> std::quoted(hero.role) >> hero.max_hp
            >> hero.base_energy >> hero.deck_id >> hp >> gold >> potion >> pending) ||
       hero.name.empty() || hp < 1 || hp > hero.max_hp || hero.max_hp > 200 ||
@@ -240,6 +291,17 @@ std::shared_ptr<Run> Run::Restore(const std::string& data, std::uint32_t seed) {
   for (int& id : route) {
     if (!(in >> id)) return nullptr;
   }
+  std::vector<combat::RelicId> drops;
+  if (version == "SPIRE-RUN-2") {
+    int size;
+    if (!(in >> size) || size < 0 ||
+        size > static_cast<int>(combat::DropPool().size())) return nullptr;
+    for (int i = 0; i < size; ++i) {
+      int id;
+      if (!(in >> id)) return nullptr;
+      drops.push_back(static_cast<combat::RelicId>(id));
+    }
+  }
   sandbox::MapLibrary maps;
   if (!(in >> std::quoted(map_text) >> end) || end != "END" ||
       !(in >> std::ws).eof() || !sandbox::MapLibrary::Parse(map_text, &maps) ||
@@ -257,6 +319,10 @@ std::shared_ptr<Run> Run::Restore(const std::string& data, std::uint32_t seed) {
   }
   if (restored->state_ != RunState::kChoosingLevel ||
       (pending != -1 && !restored->CanEnter(pending))) return nullptr;
+  for (auto id : drops) {
+    if (!restored->relics_.AddRelic(combat::MakeDropRelic(id))) return nullptr;
+    restored->drops_.push_back(id);
+  }
   restored->resume_level_ = pending;
   if (restored->AtShopStop()) restored->available_ = {pending};
   restored->gold_ = gold;
@@ -288,7 +354,8 @@ combat::Battle* Run::EnterLevel(int id) {
   if (enemies.empty()) {
     return nullptr;
   }
-  battle_ = std::make_unique<combat::Battle>(hero_, deck_, std::move(enemies));
+  battle_ = std::make_unique<combat::Battle>(
+      hero_, deck_, std::move(enemies), &relics_);
   rewards_.clear();
   if (strength_potion_pending_) {
     battle_->GrantStrength(kStrengthPotionBonus, kStrengthPotionTurns);
@@ -301,8 +368,47 @@ combat::Battle* Run::EnterLevel(int id) {
   return battle_.get();
 }
 
+std::optional<ChestReward> Run::OpenChest(int id) {
+  if (!CanEnter(id)) return std::nullopt;
+  const auto& node = *map_.Find(id);
+  if (node.type != sandbox::LevelType::kChest) return std::nullopt;
+
+  using sandbox::ChestTemplate;
+  int low = 0;
+  int high = 0;
+  switch (node.chest) {
+    case ChestTemplate::kWooden:
+      low = 3;
+      high = 6;
+      break;
+    case ChestTemplate::kIron:
+      low = 6;
+      high = 10;
+      break;
+    case ChestTemplate::kGolden:
+      low = 10;
+      high = 16;
+      break;
+    default:
+      return std::nullopt;
+  }
+
+  const int coins = std::uniform_int_distribution<int>(low, high)(rng_);
+  ChestReward reward{node.chest, coins, std::nullopt};
+  if (node.chest != ChestTemplate::kWooden ||
+      std::bernoulli_distribution(0.30)(rng_)) {
+    reward.relic = AwardRelic(node.chest == ChestTemplate::kGolden);
+    reward.pool_empty = !reward.relic.has_value();
+  }
+  gold_ += coins;
+  rewards_.clear();
+  CompleteLevel(id);
+  return reward;
+}
+
 bool Run::PassLevel(int id) {
-  if (!CanEnter(id) || sandbox::IsBattleType(map_.Find(id)->type)) {
+  if (!CanEnter(id) || sandbox::IsBattleType(map_.Find(id)->type) ||
+      map_.Find(id)->type == sandbox::LevelType::kChest) {
     return false;
   }
   rewards_.clear();
@@ -356,17 +462,22 @@ void Run::AddCatalogCard(const std::string& card_id) {
 void Run::RollRewards() {
   rewards_.clear();
   const std::vector<std::string> owned = deck_.AllCardNames();
-  std::vector<std::string> pool;
-  for (const gallery::CardEntry& entry :
-       gallery::CardCatalog::Default().entries()) {
+  std::vector<RewardCard> pool;
+  std::vector<int> weights;
+  for (const auto& entry : gallery::CardCatalog::Default().entries()) {
     if (entry.kind == combat::CardKind::kConsumable) continue;
-    if (std::find(owned.begin(), owned.end(), entry.name) == owned.end()) {
-      pool.push_back(entry.id);
-    }
+    if (std::find(owned.begin(), owned.end(), entry.name) != owned.end()) continue;
+    const auto reason = RewardReason(hero_slot_, entry);
+    pool.push_back({entry.id, false, reason});
+    weights.push_back(reason.empty() ? 1 : 2);
   }
-  std::shuffle(pool.begin(), pool.end(), rng_);
-  for (std::size_t i = 0; i < pool.size() && i < kRewardCardCount; ++i) {
-    rewards_.push_back(RewardCard{pool[i], false});
+  // 每次抽取后同步移除候选和权重，剩余不足三张时全部提供
+  while (!pool.empty() && rewards_.size() < kRewardCardCount) {
+    std::discrete_distribution<int> pick(weights.begin(), weights.end());
+    const int index = pick(rng_);
+    rewards_.push_back(pool[index]);
+    pool.erase(pool.begin() + index);
+    weights.erase(weights.begin() + index);
   }
 }
 
@@ -495,6 +606,34 @@ void Run::CompleteLevel(int id) {
   state_ = available_.empty() ? RunState::kWon : RunState::kChoosingLevel;
 }
 
+// 每件候选遗物有自己的权重。同职业偏好的类别权重翻倍
+std::optional<combat::RelicInfo> Run::AwardRelic(bool high_tier) {
+  using combat::RelicCategory;
+  using combat::RelicRarity;
+  std::vector<const combat::RelicInfo*> candidates;
+  std::vector<int> weights;
+  for (const auto& info : combat::DropPool()) {
+    if (HasRelic(info.id)) continue;
+    int weight = high_tier ? 1 : 6;
+    if (info.rarity == RelicRarity::kRare) weight = high_tier ? 4 : 3;
+    if (info.rarity == RelicRarity::kLegendary) weight = high_tier ? 8 : 1;
+    const bool preferred =
+        (hero_slot_ == 0 && info.category == RelicCategory::kAttack) ||
+        (hero_slot_ == 1 && info.category == RelicCategory::kDefense) ||
+        (hero_slot_ == 2 && info.category == RelicCategory::kDraw) ||
+        (hero_slot_ == 3 && info.category == RelicCategory::kEnergy) ||
+        (hero_slot_ == 4 && info.category == RelicCategory::kHealth);
+    candidates.push_back(&info);
+    weights.push_back(preferred ? weight * 2 : weight);
+  }
+  if (candidates.empty()) return std::nullopt;
+  std::discrete_distribution<int> pick(weights.begin(), weights.end());
+  const auto& info = *candidates[pick(rng_)];
+  if (!relics_.AddRelic(combat::MakeDropRelic(info.id))) return std::nullopt;
+  drops_.push_back(info.id);
+  return info;
+}
+
 const Settlement* Run::Settle() {
   if (battle_ == nullptr || !battle_->IsOver()) {
     return nullptr;
@@ -505,6 +644,7 @@ const Settlement* Run::Settle() {
   settled_ = true;
 
   const bool won = battle_->phase() == combat::BattlePhase::kVictory;
+  settlement_ = Settlement{};
   settlement_.level_id = current_level_;
   settlement_.won = won;
   settlement_.summary = battle_->summary();
@@ -514,7 +654,18 @@ const Settlement* Run::Settle() {
     const sandbox::NodeDef* node = map_.Find(current_level_);
     if (node != nullptr) {
       settlement_.gold_earned = GoldForNode(*node);
+      // 先结算已有遗物，再发放新遗物，避免追溯奖励
+      if (HasRelic(combat::RelicId::kPurse)) settlement_.gold_earned += 2;
       gold_ += settlement_.gold_earned;
+      if (node->next.size() > 1 && HasRelic(combat::RelicId::kCompass)) {
+        settlement_.compass_heal = hero_.Heal(3);
+        settlement_.hero_hp = hero_.hp();
+      }
+      if (node->type == sandbox::LevelType::kEliteBattle ||
+          node->type == sandbox::LevelType::kBossBattle) {
+        settlement_.relic_reward =
+            AwardRelic(node->type == sandbox::LevelType::kBossBattle);
+      }
     }
   }
   settlement_.gold_total = gold_;

@@ -1200,6 +1200,452 @@ void TestRunOnUnplayableMapOffersNothing() {
   CHECK(run.EnterLevel(0) == nullptr);
 }
 
+// 第一层宝箱，第二层普通战斗，便于检查读档后不能再次开箱
+MapDef ChestMap(sts::sandbox::ChestTemplate type) {
+  auto map = SingleLevelMap();
+  auto* chest = map.FindMutable(0);
+  chest->type = LevelType::kChest;
+  chest->chest = type;
+  chest->enemy_ids.clear();
+  const int next = map.AddNode("出口", 2);
+  map.FindMutable(next)->enemy_ids = {"small_slime"};
+  map.AddEdge(0, next);
+  return map;
+}
+
+void TestChestRewards() {
+  using sts::sandbox::ChestTemplate;
+  bool with_relic = false;
+  bool coins_only = false;
+  for (auto type : {ChestTemplate::kWooden, ChestTemplate::kIron,
+                    ChestTemplate::kGolden}) {
+    auto map = ChestMap(type);
+    CHECK(map.PlayProblem().empty());
+    for (int seed = 1; seed <= 24; ++seed) {
+      Run run(seed, 1, map);
+      CHECK(!run.PassLevel(0));
+      CHECK(!run.OpenChest(-1) && !run.OpenChest(1));
+      CHECK(run.gold() == 0 && run.drops().empty());
+      const auto result = run.OpenChest(0);
+      CHECK(result && result->type == type);
+      if (!result) return;
+      CHECK(run.gold() == result->gold && !result->pool_empty);
+      if (type == ChestTemplate::kWooden) {
+        CHECK(result->gold >= 3 && result->gold <= 6);
+        if (result->relic) with_relic = true;
+        else coins_only = true;
+      } else {
+        const bool iron = type == ChestTemplate::kIron;
+        CHECK(result->gold >= (iron ? 6 : 10));
+        CHECK(result->gold <= (iron ? 10 : 16));
+        CHECK(result->relic.has_value());
+      }
+      if (result->relic) CHECK(run.HasRelic(result->relic->id));
+      const auto data = run.Checkpoint();
+      CHECK(!run.OpenChest(0) && !run.OpenChest(1));
+      CHECK(run.Checkpoint() == data);
+      auto restored = Run::Restore(data, 77);
+      CHECK(restored && !restored->OpenChest(0));
+      if (!restored) return;
+      CHECK(restored->gold() == result->gold);
+      CHECK(restored->drops() == run.drops());
+      CHECK(restored->EnterLevel(1) != nullptr);
+    }
+  }
+  CHECK(with_relic && coins_only);
+}
+
+void TestChestChain() {
+  auto map = EmptyMap();
+  constexpr int count = sts::sandbox::kMaxLayers;
+  for (int i = 0; i < count; ++i) {
+    const int id = map.AddNode("宝箱", i + 1);
+    map.FindMutable(id)->type = LevelType::kChest;
+    map.FindMutable(id)->chest = sts::sandbox::ChestTemplate::kIron;
+    if (i) map.AddEdge(i - 1, id);
+  }
+  CHECK(map.PlayProblem().empty());
+  Run run(42, 2, map);
+  int total = 0;
+  for (int id = 0; id < count; ++id) {
+    const auto result = run.OpenChest(id);
+    CHECK(result.has_value());
+    if (!result) return;
+    CHECK(!result->pool_empty);
+    CHECK(result->relic.has_value());
+    total += result->gold;
+    CHECK(run.gold() == total);
+    CHECK(!run.OpenChest(id));
+  }
+  CHECK(run.drops().size() == static_cast<std::size_t>(count));
+  CHECK(run.state() == RunState::kWon && run.Checkpoint().empty());
+}
+
+void TestDropPool() {
+  using namespace sts::combat;
+  RelicManager manager;
+  CHECK(DropPool().size() == 15);
+  CHECK(!MakeDropRelic(RelicId::kEmberCharm));
+  std::set<RelicId> ids;
+  for (const auto& info : DropPool()) {
+    CHECK(ids.insert(info.id).second);
+    CHECK(!info.starter && !info.name.empty() && !info.description.empty());
+    CHECK(manager.AddRelic(MakeDropRelic(info.id)));
+    CHECK(!manager.AddRelic(MakeDropRelic(info.id)));
+  }
+  Hero hero("测试", 50, 3);
+  hero.TakeDamage(10);
+  Deck deck(Repeat(20, 0, 1), 1);
+  Battle battle(hero, deck, Slimes(1, 200, 0), &manager);
+  battle.Start();
+  CHECK(hero.energy() == 5);
+  CHECK(hero.hp() == 42 && hero.regeneration() == 2);
+  CHECK(hero.dexterity() == 1 && hero.block() == 5);
+  CHECK(hero.thorns() == 1 && hero.strength() == 1);
+  CHECK(deck.hand_size() == 6);
+  for (int i = 0; i < 3; ++i) {
+    CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  }
+  CHECK(hero.strength() == 2);
+  battle.EndPlayerTurn();
+  CHECK(deck.hand_size() == 6 && hero.energy() == 4);
+  battle.EndPlayerTurn();
+  CHECK(deck.hand_size() == 5 && hero.energy() == 5);
+  BattleLog log;
+  hero.ClearBlock();
+  manager.OnTurnEnd(hero, log);
+  CHECK(hero.block() == 6);
+  manager.OnTurnEnd(hero, log);
+  CHECK(hero.block() == 6);
+}
+
+void TestDropSettlement() {
+  for (auto type : {LevelType::kEliteBattle, LevelType::kBossBattle,
+                    LevelType::kNormalBattle}) {
+    auto map = SingleLevelMap();
+    auto* node = map.FindMutable(0);
+    node->type = type;
+    if (type == LevelType::kEliteBattle) node->enemy_ids = {"sporeling"};
+    if (type == LevelType::kBossBattle) node->enemy_ids = {"fire_dragon"};
+    const int next = map.AddNode("下一关", 2);
+    map.FindMutable(next)->enemy_ids = {"small_slime"};
+    map.AddEdge(0, next);
+    CHECK(map.PlayProblem().empty());
+    Run run(3, 0, map);
+    auto* battle = run.EnterLevel(0);
+    CHECK(battle != nullptr);
+    if (!battle) return;
+    battle->GrantStrength(999, 5);
+    battle->Start();
+    CHECK(!run.Settle());
+    AutoPlay(battle);
+    const auto* result = run.Settle();
+    CHECK(result && result->won);
+    if (!result || !result->won) return;
+    const bool drops = type != LevelType::kNormalBattle;
+    CHECK(result->relic_reward.has_value() == drops);
+    const auto equipped = run.EquippedRelics();
+    CHECK(equipped.size() == (drops ? 2u : 1u));
+    if (result->relic_reward) {
+      CHECK(!result->relic_reward->starter);
+      CHECK(run.HasRelic(result->relic_reward->id));
+      CHECK(!result->relic_reward->description.empty());
+    }
+    const auto gold = run.gold();
+    CHECK(run.Settle() == result && run.gold() == gold);
+    CHECK(run.drops().size() == (drops ? 1u : 0u));
+    auto copy = Run::Restore(run.Checkpoint(), 7);
+    CHECK(copy && copy->drops() == run.drops());
+    if (copy && !run.drops().empty()) CHECK(copy->HasRelic(run.drops()[0]));
+  }
+}
+
+void TestDropSave() {
+  using namespace sts::combat;
+  auto map = DefaultMap();
+  const int fork = map.AddNode("岔路", 2);
+  map.FindMutable(fork)->enemy_ids = {"small_slime"};
+  map.AddEdge(0, fork);
+  Run run(1, 0, map);
+  auto data = run.Checkpoint();
+  std::size_t pos = 0;
+  for (int line = 0; line < 5; ++line) {
+    pos = data.find('\n', pos + 1);
+  }
+  CHECK(pos != std::string::npos);
+  if (pos == std::string::npos) return;
+  auto old = data;
+  old.erase(pos, 2);
+  old.replace(0, 11, "SPIRE-RUN-1");
+  auto legacy = Run::Restore(old, 3);
+  CHECK(legacy && legacy->drops().empty());
+  const auto with = [&](const std::string& record) {
+    auto changed = data;
+    changed.replace(pos + 1, 1, record);
+    return Run::Restore(changed, 3);
+  };
+  CHECK(!with("2 101 101"));
+  CHECK(!with("1 1"));
+  CHECK(!with("1 9999"));
+  CHECK(!with("-1"));
+  CHECK(!with("16"));
+  auto equipped = with("2 114 115");
+  CHECK(equipped != nullptr);
+  if (!equipped) return;
+  auto* first = equipped->EnterLevel(0);
+  CHECK(first != nullptr);
+  if (!first) return;
+  first->Start();
+  first->EndPlayerTurn();
+  AutoPlay(first);
+  const int hp = equipped->hero().hp();
+  const auto* result = equipped->Settle();
+  CHECK(result && result->won);
+  if (!result || !result->won) return;
+  CHECK(result->compass_heal == std::min(3, 80 - hp));
+  auto* normal = run.EnterLevel(0);
+  normal->Start();
+  AutoPlay(normal);
+  const auto* base = run.Settle();
+  CHECK(base && result->gold_earned == base->gold_earned + 2);
+  map.FindMutable(0)->type = LevelType::kEliteBattle;
+  map.FindMutable(0)->enemy_ids = {"sporeling"};
+  data = Run(1, 0, map).Checkpoint();
+  std::string all = "15";
+  for (const auto& item : DropPool()) {
+    all += " " + std::to_string(static_cast<int>(item.id));
+  }
+  auto full = with(all);
+  // 用同一份满池数据测试宝箱，避免构造超过地图层数上限的路线
+  data = Run(1, 0, ChestMap(sts::sandbox::ChestTemplate::kGolden)).Checkpoint();
+  auto rich = with(all);
+  CHECK(rich != nullptr);
+  if (!rich) return;
+  auto chest = rich->OpenChest(0);
+  CHECK(chest && !chest->relic && chest->pool_empty);
+  CHECK(rich->gold() >= 10 && rich->gold() <= 16);
+  CHECK(rich->drops().size() == DropPool().size());
+  CHECK(full != nullptr);
+  if (!full) return;
+  auto* last = full->EnterLevel(0);
+  CHECK(last != nullptr);
+  if (!last) return;
+  last->GrantStrength(999, 5);
+  last->Start();
+  AutoPlay(last);
+  const auto* exhausted = full->Settle();
+  CHECK(exhausted && exhausted->won && !exhausted->relic_reward);
+  CHECK(full->drops().size() == 15);
+  auto display = full->EquippedRelics();
+  CHECK(display.size() == 16);
+  display.clear();
+  CHECK(full->EquippedRelics().size() == 16);
+}
+
+void TestStarterAssignments() {
+  using sts::combat::RelicId;
+  const RelicId ids[] = {RelicId::kMoltenBadge, RelicId::kEmberCharm,
+                         RelicId::kVenomFang, RelicId::kStarCrystal,
+                         RelicId::kForestHeart};
+  for (int slot = 0; slot < sts::run::kHeroSlotCount; ++slot) {
+    Run run(5, slot, DefaultMap());
+    auto copy = Run::Restore(run.Checkpoint(), 7);
+    CHECK(copy != nullptr);
+    if (!copy) return;
+    for (auto id : ids) {
+      CHECK(run.HasRelic(id) == (id == ids[slot]));
+      CHECK(copy->HasRelic(id) == (id == ids[slot]));
+    }
+  }
+  auto custom = HeroForSlot(1);
+  custom.max_hp = 42;
+  Run other(5, custom, DefaultMap());
+  CHECK(!other.HasRelic(RelicId::kEmberCharm));
+  custom = HeroForSlot(0);
+  custom.card_ids = {"strike"};
+  Run named(5, custom, DefaultMap());
+  CHECK(!named.HasRelic(RelicId::kMoltenBadge));
+  CHECK(named.EquippedRelics().empty());
+}
+
+// 测试遗物只记录回合结束事件，便于检查优先级和重复触发
+class TurnEndProbe final : public sts::combat::Relic {
+ public:
+  TurnEndProbe(sts::combat::RelicId id, int priority, std::string name)
+      : info_{id, sts::combat::RelicCategory::kDefense,
+              sts::combat::RelicRarity::kCommon, name, "", false, priority} {}
+
+  const sts::combat::RelicInfo& info() const override { return info_; }
+
+  void OnTurnEnd(Hero&, BattleLog& log) override { log.Add(Name()); }
+
+ private:
+  sts::combat::RelicInfo info_;
+};
+
+void TestTurnEndOrder() {
+  using sts::combat::RelicId;
+  sts::combat::RelicManager manager;
+  manager.AddRelic(std::make_unique<TurnEndProbe>(RelicId::kEmberCharm, 20, "B"));
+  manager.AddRelic(std::make_unique<TurnEndProbe>(RelicId::kMoltenBadge, 10, "A"));
+  manager.AddRelic(std::make_unique<TurnEndProbe>(RelicId::kVenomFang, 20, "C"));
+  Hero hero("测试", 30, 3);
+  Deck deck(Repeat(5, 1, 6), 1);
+  Battle battle(hero, deck, Slimes(1, 20, 0), &manager);
+  battle.EndPlayerTurn();
+  battle.Start();
+  battle.EndPlayerTurn();
+  std::string order;
+  for (const auto& line : battle.log().entries()) {
+    if (line == "A" || line == "B" || line == "C") order += line;
+  }
+  CHECK(order == "ABC");
+}
+
+void TestBadgeAndFang() {
+  sts::combat::RelicManager manager;
+  CHECK(!manager.AddRelic(nullptr));
+  CHECK(manager.AddRelic(std::make_unique<sts::combat::MoltenBadge>()));
+  CHECK(!manager.AddRelic(std::make_unique<sts::combat::MoltenBadge>()));
+  CHECK(manager.AddRelic(std::make_unique<sts::combat::VenomFang>()));
+  Hero hero("刺客", 60, 3);
+  CardSpec blade;
+  blade.name = "群毒";
+  blade.cost = 1;
+  blade.damage = 1;
+  blade.poison = 1;
+  blade.scope = TargetScope::kAllEnemies;
+  Cards cards;
+  for (int i = 0; i < 5; ++i) cards.push_back(MakeCard(blade));
+  Deck deck(std::move(cards), 1);
+  Battle battle(hero, deck, Slimes(2, 100, 0), &manager);
+  battle.Start();
+  CHECK(battle.TryPlayCard(0, Target::OnHero()) == PlayResult::kInvalidTarget);
+  CHECK(hero.block() == 0);
+  CHECK(hero.SpendEnergy(3));
+  CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kNotEnoughEnergy);
+  CHECK(hero.block() == 0);
+  hero.GainEnergy(3);
+  CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(hero.block() == 2);
+  CHECK(battle.enemies()[0]->poison() == 2);
+  CHECK(battle.enemies()[1]->poison() == 1);
+  const auto lines = battle.log().Last(2);
+  CHECK(lines.size() == 2);
+  if (lines.size() == 2) {
+    CHECK(lines[0] == "[遗物] 熔火徽章：获得2点护盾（当前2）");
+    CHECK(lines[1] == "[遗物] 淬毒獠牙：史莱姆1额外中毒1层（当前2层）");
+  }
+  CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(hero.block() == 2);
+  CHECK(battle.enemies()[0]->poison() == 3);
+  battle.EndPlayerTurn();
+  const int before = battle.enemies()[0]->poison();
+  CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(hero.block() == 2);
+  CHECK(battle.enemies()[0]->poison() == before + 2);
+}
+
+void TestStarCrystal() {
+  sts::combat::RelicManager manager;
+  manager.AddRelic(std::make_unique<sts::combat::StarCrystal>());
+  Hero hero("法师", 65, 3);
+  for (const std::string id : {"frost", "spark", "quick_step", "first_aid"}) {
+    const auto* entry = sts::gallery::CardCatalog::Default().Find(id);
+    CHECK(entry != nullptr);
+    if (!entry) return;
+    const auto spec = sts::gallery::ToCardSpec(*entry);
+    Cards cards;
+    for (int i = 0; i < 6; ++i) cards.push_back(MakeCard(spec));
+    Deck deck(std::move(cards), 1);
+    Battle battle(hero, deck, Slimes(1, 100, 0), &manager);
+    battle.Start();
+    const Target target = spec.kind == CardKind::kSkill ? Target::OnHero()
+                                                       : Target::OnEnemy(0);
+    for (int i = 0; i < 2; ++i) {
+      const auto result = battle.TryPlayCard(0, target);
+      if (i == 0) {
+        CHECK(battle.log().Last(1) == std::vector<std::string>{
+            "[遗物] 星辉水晶：获得1点能量（当前" +
+            std::to_string(4 - spec.cost) + "）"});
+      }
+      if (id == "quick_step") {
+        CHECK(result == PlayResult::kAwaitingRedraw);
+        CHECK(battle.TryPlayCard(0, target) == PlayResult::kAwaitingRedraw);
+        CHECK(battle.ChooseRedraw(0));
+      } else {
+        CHECK(result == PlayResult::kOk);
+      }
+      CHECK(hero.energy() == 3 - spec.cost + (i == 0 ? 1 : 0));
+      battle.EndPlayerTurn();
+    }
+  }
+}
+
+void TestForestHeart() {
+  sts::combat::RelicManager manager;
+  manager.AddRelic(std::make_unique<sts::combat::ForestHeart>());
+  for (int loss : {0, 1, 8}) {
+    Hero hero("猎人", 70, 3);
+    hero.TakeDamage(loss);
+    Deck deck(Repeat(5, 1, 6), 1);
+    Battle battle(hero, deck, Slimes(1, 2, 0), &manager);
+    battle.Start();
+    if (loss == 8) {
+      battle.enemies()[0]->AddPoison(1);
+      battle.EndPlayerTurn();
+    } else {
+      CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+    }
+    CHECK(battle.phase() == BattlePhase::kVictory);
+    battle.EndPlayerTurn();
+    CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kBattleEnded);
+    CHECK(hero.hp() == (loss == 8 ? 65 : 70));
+    const int healed = loss == 8 ? 3 : loss;
+    CHECK(battle.log().Last(1) == std::vector<std::string>{
+        "[遗物] 森林之心：恢复" + std::to_string(healed) +
+        "点生命（当前" + std::to_string(hero.hp()) + "/70）"});
+  }
+  Hero hero("猎人", 1, 3);
+  Deck deck(Repeat(5, 1, 6), 1);
+  Battle battle(hero, deck, Slimes(1, 20, 10), &manager);
+  battle.Start();
+  battle.EndPlayerTurn();
+  CHECK(battle.phase() == BattlePhase::kDefeat);
+  CHECK(hero.hp() == 0);
+}
+
+void TestGuardStarterRelic() {
+  Run guard(5, 1, DefaultMap());
+  Battle* first = guard.EnterLevel(0);
+  CHECK(first != nullptr);
+  if (!first) return;
+  first->Start();
+  CHECK(guard.hero().block() == 5);
+  first->Start();
+  CHECK(guard.hero().block() == 5);
+  first->EndPlayerTurn();
+  CHECK(guard.hero().block() == 0);
+  AutoPlay(first);
+  const auto* result = guard.Settle();
+  CHECK(result && result->won);
+  if (!result || !result->won) return;
+  auto restored = Run::Restore(guard.Checkpoint(), 7);
+  CHECK(restored != nullptr);
+  if (!restored) return;
+  for (Run* run : {&guard, restored.get()}) {
+    Battle* next = run->EnterLevel(2);
+    CHECK(next != nullptr);
+    if (!next) return;
+    next->Start();
+    CHECK(run->hero().block() == 5);
+  }
+
+  Run warrior(5, 0, DefaultMap());
+  warrior.EnterLevel(0)->Start();
+  CHECK(warrior.hero().block() == 0);
+}
+
 void TestRunWinOpensTheSuccessors() {
   auto run = MakeRun(5);
   run->EnterLevel(0)->Start();
@@ -1409,6 +1855,68 @@ void TestVictoryPaysGoldByEnemyTag() {
   CHECK(settlement->gold_earned == 3);  // 杂鱼怪 1 + 普通怪 2.
   CHECK(settlement->gold_total == 3);
   CHECK(run->gold() == 3);
+}
+
+void TestRewardPreferences() {
+  const auto& catalog = sts::gallery::CardCatalog::Default();
+  for (int slot = 0; slot < sts::run::kHeroSlotCount; ++slot) {
+    bool recommended = false;
+    bool other = false;
+    for (int seed = 1; seed <= 24; ++seed) {
+      Run run(seed, slot, DefaultMap());
+      auto* battle = run.EnterLevel(0);
+      if (!battle) {
+        CHECK(false);
+        return;
+      }
+      battle->GrantStrength(999, 5);
+      battle->Start();
+      AutoPlay(battle);
+      const auto* result = run.Settle();
+      CHECK(result && result->won && run.reward_cards().size() == 3);
+      std::set<std::string> ids;
+      for (const auto& reward : run.reward_cards()) {
+        CHECK(ids.insert(reward.card_id).second);
+        const auto* entry = catalog.Find(reward.card_id);
+        CHECK(entry && entry->kind != CardKind::kConsumable);
+        if (reward.reason.empty()) other = true;
+        else recommended = true;
+        if (slot == 3 && entry) {
+          CHECK(!reward.reason.empty() == (entry->kind == CardKind::kSkill ||
+                entry->burn > 0 || entry->freeze > 0));
+        }
+      }
+    }
+    CHECK(recommended && other);
+  }
+}
+
+void TestSmallRewardPool() {
+  for (int count = 0; count <= 2; ++count) {
+    auto hero = HeroForSlot(0);
+    for (const auto& entry : sts::gallery::CardCatalog::Default().entries()) {
+      if (entry.kind == CardKind::kConsumable) continue;
+      if (count >= 1 && entry.id == "heavy_blade") continue;
+      if (count == 2 && entry.id == "first_aid") continue;
+      hero.card_ids.push_back(entry.id);
+    }
+    Run run(7, hero, DefaultMap());
+    auto* battle = run.EnterLevel(0);
+    CHECK(battle != nullptr);
+    if (!battle) return;
+    battle->GrantStrength(999, 10);
+    battle->Start();
+    AutoPlay(battle);
+    const auto* result = run.Settle();
+    CHECK(result && result->won);
+    CHECK(run.reward_cards().size() == static_cast<std::size_t>(count));
+    for (const auto& reward : run.reward_cards()) CHECK(reward.reason.empty());
+    CHECK(!run.TakeRewardCard(count));
+    if (count > 0) {
+      CHECK(run.TakeRewardCard(0));
+      CHECK(!run.TakeRewardCard(0));
+    }
+  }
 }
 
 void TestRewardCardsAreNewAndTakenOnce() {
@@ -3026,7 +3534,8 @@ void TestEmberCharm() {
 
     CHECK(log.entries().size() == 1 &&
           log.entries().front() ==
-              "[遗物] 余烬护符触发，获得" + std::to_string(gained) + "点护盾");
+              "[遗物] 余烬护符：获得" + std::to_string(gained) +
+              "点护盾（当前" + std::to_string(c.expected_block) + "）");
   }
 }
 
@@ -3275,6 +3784,8 @@ int main() {
       {"victory pays gold by enemy tag", TestVictoryPaysGoldByEnemyTag},
       {"run checkpoint", TestRunCheckpoint},
       {"custom hero checkpoint", TestCustomCheckpoint},
+      {"reward preferences", TestRewardPreferences},
+      {"small reward pool", TestSmallRewardPool},
       {"reward cards are new and taken once",
        TestRewardCardsAreNewAndTakenOnce},
       {"shop needs a rest point and gold", TestShopNeedsARestPointAndGold},
@@ -3319,6 +3830,17 @@ int main() {
       {"run starts with the first layer", TestRunStartsWithTheFirstLayer},
       {"run on unplayable map offers nothing",
        TestRunOnUnplayableMapOffersNothing},
+      {"chest rewards", TestChestRewards},
+      {"chest chain", TestChestChain},
+      {"drop pool", TestDropPool},
+      {"drop settlement", TestDropSettlement},
+      {"drop save", TestDropSave},
+      {"starter assignments", TestStarterAssignments},
+      {"turn end order", TestTurnEndOrder},
+      {"badge and fang", TestBadgeAndFang},
+      {"star crystal", TestStarCrystal},
+      {"forest heart", TestForestHeart},
+      {"guard starter relic", TestGuardStarterRelic},
       {"run win opens the successors", TestRunWinOpensTheSuccessors},
       {"hero hp and deck carry over", TestHeroHpAndDeckCarryOver},
       {"duplicate enemies get suffixes", TestDuplicateEnemiesGetSuffixes},
