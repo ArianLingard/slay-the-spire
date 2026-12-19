@@ -118,8 +118,21 @@ std::string RelicReason(const combat::RelicManager& relics,
       relics.HasRelic(RelicId::kRedQuill)) {
     return "低费主动牌累积赤羽笔次数";
   }
-  if (card.damage > 0 && relics.HasRelic(RelicId::kIronSeal)) {
+    if (card.damage > 0 && relics.HasRelic(RelicId::kIronSeal)) {
     return "铸铁印提高攻击伤害";
+  }
+
+  // 能量遗物降低高费牌的使用压力
+  if (card.cost >= 2) {
+    if (relics.HasRelic(RelicId::kSunCore)) {
+      return "曜石核心每回合补充能量";
+    }
+    if (relics.HasRelic(RelicId::kTideClock)) {
+      return "潮汐钟每三回合补充能量";
+    }
+    if (relics.HasRelic(RelicId::kDawnCell)) {
+      return "朝露电池首回合补充能量";
+    }
   }
   return {};
 }

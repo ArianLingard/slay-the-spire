@@ -1253,6 +1253,41 @@ void TestChestRewards() {
     }
   }
   CHECK(with_relic && coins_only);
+    // 模拟已经集齐所有掉落遗物的存档
+  Run full(7, 1, ChestMap(ChestTemplate::kIron));
+  auto save = full.Checkpoint();
+
+  std::size_t start = 0;
+  for (int i = 0; i < 5; ++i) {
+    const auto end = save.find('\n', start);
+    CHECK(end != std::string::npos);
+    if (end == std::string::npos) return;
+    start = end + 1;
+  }
+
+  const auto& pool = sts::combat::DropPool();
+  std::string ids = std::to_string(pool.size());
+
+  for (const auto& item : pool) {
+    ids += " " + std::to_string(static_cast<int>(item.id));
+  }
+
+  save.replace(start, 1, ids);
+
+  auto loaded = Run::Restore(save, 7);
+  CHECK(loaded != nullptr);
+  if (!loaded) return;
+
+  // 遗物池耗尽后仍然发放金币
+  const auto chest = loaded->OpenChest(0);
+
+  CHECK(chest && chest->pool_empty && !chest->relic);
+  CHECK(chest && chest->gold >= 6 && chest->gold <= 10 &&
+        loaded->gold() == chest->gold);
+  CHECK(loaded->drops().size() == pool.size());
+
+  // 禁止重复领取
+  CHECK(!loaded->OpenChest(0));
 }
 
 void TestChestChain() {
@@ -1883,11 +1918,23 @@ void TestRelicRecommendations() {
     CHECK(pos != std::string::npos);
     if (pos == std::string::npos) return;
   }
-  data.replace(pos + 1, 1, "3 104 108 110");
-  auto equipped = Run::Restore(data, 7);
-  CHECK(equipped != nullptr);
-  if (!equipped) return;
-  for (Run* run : {&base, equipped.get()}) {
+    // 根据遗物编号构造测试存档
+  auto restore = [&](const std::string& ids) {
+    auto copy = data;
+    copy.replace(pos + 1, 1, ids);
+    return Run::Restore(copy, 7);
+  };
+
+  // 拒绝重复遗物和不存在的遗物编号
+  CHECK(!restore("2 104 104"));
+  CHECK(!restore("1 999"));
+
+  // 检查三张候选牌的推荐理由
+  auto check = [&](const std::string& ids, std::string impact,
+                   std::string wall, std::string heavy) {
+    auto run = restore(ids);
+    CHECK(run != nullptr);
+    if (!run) return;
     auto* battle = run->EnterLevel(0);
     CHECK(battle != nullptr);
     if (!battle) return;
@@ -1899,13 +1946,25 @@ void TestRelicRecommendations() {
     CHECK(run->reward_cards().size() == 3);
     for (const auto& reward : run->reward_cards()) {
       CHECK(reward.reason.empty());
-      CHECK(reward.Weight() == (run == &base ? 1 : 2));
-      if (run == &base) continue;
-      const auto name = reward.card_id == "impact" ? "旧手札" :
-                        reward.card_id == "iron_wall" ? "流云绸" : "铸铁印";
-      CHECK(reward.synergy.find(name) != std::string::npos);
+            const auto& name = reward.card_id == "impact" ? impact :
+                         reward.card_id == "iron_wall" ? wall : heavy;
+
+      CHECK(reward.Weight() == (name.empty() ? 1 : 2));
+
+      if (name.empty()) {
+        CHECK(reward.synergy.empty());
+      } else {
+        CHECK(reward.synergy.find(name) != std::string::npos);
+      }
     }
-  }
+  };
+
+  // 参数依次为存档遗物、冲击、铜墙铁壁、重击的预期推荐理由
+  check("0", "", "", "");
+  check("3 104 108 110", "旧手札", "流云绸", "铸铁印");
+  check("2 105 101", "赤羽笔", "朝露电池", "朝露电池");
+  check("3 111 105 102", "星图卷", "潮汐钟", "潮汐钟");
+  check("5 111 110 101 102 103", "旧手札", "曜石核心", "曜石核心");
 }
 
 void TestRewardPreferences() {
