@@ -1,12 +1,13 @@
-# 第二阶段代码说明
+# 杀戮尖塔项目文档
 
 > 本文说明第二阶段各小阶段的代码：谁是一个对象、对象内部封装什么数据与函数、函数用什么算法、类之间如何继承与多态协作。
 > - 2.1 最小轮次模板：一个英雄 + 一个敌人 + 两种卡牌 + 一个回合循环。
 > - 2.2 完整多关卡战斗流程：在 2.1 之上扩展为多敌人、多关卡，英雄生命与卡组跨关卡保留。
 > - 2.3 沙盒系统：地图沙盒（地图是以「起点」为唯一源点、只连相邻层的分层有向无环图，每个关卡可设置模板与敌人）、敌人图册，以及进入游戏后「先选英雄、再选地图」。
-> - 2.4–2.7 卡牌与英雄：19 张图鉴卡牌与 4 套预设卡组、自定义卡组；状态系统（易伤、虚弱、中毒、灼烧、冰冻、眩晕、固守、专注、心流、荆棘等）；四名预设英雄与自定义英雄；敌人图册扩充到 7 种；沙盒地图编辑器改为拖放建点、拖线连接、同层换位。
-> - 2.8 闯关精进：选中卡牌在卡组页显示注释，恢复牌（绿）与装备牌（灰）两种新颜色；敌人分杂鱼怪、普通怪、精英怪、Boss怪四种标签并调整数值；战斗胜利后按标签发金币、给 3 张新卡可选，商店（原休息点）可用金币买补给；新增 3 张卡牌、猎人英雄，狂袭降为 1 费。
-> 不涉及遗物、联机。文中凡标注「（2.2）」「（2.3）」「（2.7）」等的是该阶段新增或改动的部分。
+> - 2.4–2.7 卡牌与英雄：图鉴卡牌与 4 套预设卡组、自定义卡组；状态系统（易伤、虚弱、中毒、灼烧、冰冻、眩晕、固守、专注、心流、荆棘等）；四名预设英雄与自定义英雄；敌人图册扩充到 7 种；沙盒地图编辑器改为拖放建点、拖线连接、同层换位。
+> - 2.8 闯关精进：选中卡牌在卡组页显示注释，恢复牌与装备牌两种新类别（2.9 已并入技能、消耗）；敌人分杂鱼怪、普通怪、精英怪、Boss怪四种标签并调整数值；战斗胜利后按标签发金币、给 3 张新卡可选，商店（原休息点）可用金币买补给；新增 3 张卡牌、猎人英雄，狂袭降为 1 费。
+> - 2.9 遗物与存档（现状）：卡牌改为主动（红）、被动（蓝）、技能（绿）、消耗（灰）四类；中毒、冰冻、固守不再跳过英雄回合；遗物系统（5 件初始遗物、15 件掉落遗物）、宝箱、商店上架设置；单机自动存档与「继续之前游戏」；战斗中可查看地图与遗物图鉴。
+> 不涉及联机。文中凡标注「（2.2）」「（2.3）」「（2.7）」等的是该阶段新增或改动的部分。
 > 代码标准与命名遵循 `AGENTS.md` 指向的 Google C++ Style Guide（C++17）。所有新代码放在 `sts` 命名空间下，文件后缀 `.cc`/`.h`。
 
 ---
@@ -66,8 +67,8 @@
 | `max_hp_`、`hp_`、`block_` | 生命上限、当前生命 `[0, max_hp_]`、当前护盾 `>= 0` |
 | `strength_`、`dexterity_` | 力量（每次攻击加伤害）、敏捷（每次获得护盾加数值） |
 | `vulnerable_`、`weak_`、`frail_` | 易伤（受伤 ×1.5）、虚弱（造成伤害 ×0.75）、脆弱（获得护盾 ×0.75），按回合数计 |
-| `poison_`、`burn_` | 中毒、灼烧：开始行动时扣生命 |
-| `freeze_`、`fortify_` | 冰冻、固守：敌人跳过下一次行动；英雄冰冻只是不能用攻击牌，固守仍跳过整回合 |
+| `poison_`、`burn_`、`poison_penalty_` | 中毒、灼烧：开始行动时扣生命；中毒时本回合攻击每段 -2 |
+| `freeze_`、`fortify_` | 冰冻、固守：敌人跳过下一次行动；英雄只是不能用主动牌，固守还让下回合保留剩余护盾（`OnTurnStart` 在固守时不清盾） |
 | `stun_`、`focus_`、`flow_`、`dodge_next_attack_` | 眩晕（被攻击每次多 2 点）、专注（每次攻击 +3）、心流与闪避 |
 | `regeneration_`、`thorns_`、`turn_thorns_`、`thorn_armor_` | 再生、永久荆棘、本回合荆棘、藤甲荆棘 |
 | `damage_reduction_`、`evasion_`、`weak_retaliation_`、`invincible_` | 只持续到自己下一回合的防御效果；无敌（金钟罩）无视所有伤害，包括中毒与灼烧的扣血 |
@@ -87,7 +88,7 @@ struct DamageResult {              // 一次伤害结算的拆分结果，日志
 class Combatant {
  public:
   // 读取：name()、max_hp()、hp()、block()、IsAlive()，以及每个状态各一个只读函数。
-  bool HasSkipTurnStatus() const;                // 中毒、冰冻、固守之一（敌人据此跳过行动）
+  bool HasSkipTurnStatus() const;                // 冰冻、固守之一（敌人据此跳过行动）
 
   DamageResult TakeDamage(int amount);           // 非攻击来源（自伤、反伤），不吃力量、虚弱
   DamageResult TakeAttackDamage(int amount, Combatant& attacker, bool fire = false);
@@ -120,7 +121,8 @@ class Combatant {
 
 - 护盾在该单位**自己的回合开始时**清空（`OnTurnStart`）。
 - 易伤、虚弱、脆弱在持有者自己的行动阶段结束时各减一层；**本行动阶段内刚施加的层数不扣**（`*_added_in_action_`），这样刚施加的效果能完整作用于下一轮。英雄的易伤在敌人阶段之后才减（`BeginDefensePhase` 重置计数）。
-- 中毒：开始行动时扣 2 点生命，减 1 层；敌人还会跳过本次行动，英雄则只是本回合不能使用攻击牌（见 `Battle`）。灼烧：开始行动时扣 1 点生命，减 1 层，不跳过行动。冰冻、固守：敌人各跳过一次行动后消失（`ConsumeSkipTurn`）；英雄用 `ConsumeFreeze` / `ConsumeFortify` 分开消耗。
+- 中毒：开始行动时扣 2 点生命，减 1 层，并使自己本回合**每段攻击伤害 -2**（`poison_penalty_`，行动结束时 `EndPoisonPenalty`）；敌我一视同仁，不再跳过行动。灼烧：开始行动时扣 1 点生命，减 1 层。冰冻、固守：敌人各跳过一次行动后消失（`ConsumeSkipTurn`）；英雄冰冻、固守只禁用红色主动牌，用 `ConsumeFreeze` / `ConsumeFortify` 分开消耗。
+- 所有扣生命都走私有的 `LoseHp`，同时累加 `total_hp_lost_`（实际失血，与回复无关），供「复仇」「血之契约」读取。
 - 眩晕持续到对手的下一个回合结束（`TickStunEndOfOpponentTurn`，刚施加的第一次不扣）。专注持续自己的两个回合。
 - 再生在自己回合结束时回复层数点生命（不超过上限），再减 1 层。
 - 心流（`EnableFlow` / `ResolveFlow`）：记录出牌数；回合结束时出牌数没有增加，就给自己 `dodge_next_attack_`，下一次受到的攻击被完全闪避。
@@ -184,10 +186,10 @@ class Enemy : public Combatant {
 
 `TakeTurn` 是**模板方法模式**，顺序固定：
 
-1. 中毒结算（`TickPoison`，记下「是否中毒」）；死亡则直接返回。
+1. 中毒结算（`TickPoison`，开启本回合攻击 -2）；死亡则直接返回。
 2. 灼烧结算（`TickBurn`）；死亡则直接返回。
 3. `OnTurnStart()`：清空自己的护盾与回合效果。
-4. 中毒、冰冻、固守任一在身时跳过行动并写日志（冰冻、固守用 `ConsumeSkipTurn` 消耗一层）；否则 `ExecuteIntent`。
+4. 冰冻、固守任一在身时跳过行动并写日志（用 `ConsumeSkipTurn` 消耗一层）；否则 `ExecuteIntent`。行动结束 `EndPoisonPenalty()`。
 5. 再生结算，然后 `TickTurnStatuses()`（易伤、虚弱、脆弱各减一层）。
 
 `ChooseNextIntent` 在战斗开始和每回合敌人阶段结束后调用，保证玩家看到的始终是「下一次真正会执行」的意图。
@@ -245,8 +247,11 @@ std::unique_ptr<Enemy> MakeEnemy(const EnemySpec& spec, std::uint32_t seed = 123
 卡牌对外暴露「费用、名称、效果描述」，对内由子类实现「打出去以后发生什么」。
 
 ```cpp
-enum class CardKind { kAttack, kSkill, kRecovery, kEquipment };
-enum class TargetSide { kHero, kEnemy };      // 攻击牌指向敌人，技能牌指向英雄
+// 卡面颜色、战斗规则、奖励资格都由 kind 决定：
+//   kActive 主动牌（红）  kPassive 被动牌（蓝）  kSkill 技能牌（绿）  kConsumable 消耗牌（灰，本局只能用一次）
+enum class CardKind { kActive, kPassive, kSkill, kConsumable };
+enum class CardScaling { kNone, kHandSize, kLowHp, kPreviousLoss };   // 随局面变化的数值
+enum class TargetSide { kHero, kEnemy };      // 主动牌指向敌人，其余指向英雄
 // 影响几个单位。kAllEnemies 仍要玩家点一个敌人，但效果落在所有存活敌人上；
 // kTargetAndBehind 打被选中的敌人和它身后的下一个存活敌人。
 enum class TargetScope { kSingle, kAllEnemies, kTargetAndBehind };
@@ -301,11 +306,11 @@ class Card {
 | 资源 | `heal`、`self_damage`、`draw`、`discard`、`refill_energy`、`energy_gain`、`purify` |
 | 手牌操作 | `refresh_hand`（重抽全部）、`redraw_choice`（选一张重抽） |
 | 条件加成 | `condition`（`CardCondition`）与 `bonus_damage`、`bonus_block`、`bonus_draw` |
-| 其他 | `exhaust`、`fire`、`invincible`、`ignores_flying_dodge` |
+| 其他 | `fire`、`invincible`、`ignores_flying_dodge`、`scaling` |
 
-`CardCondition` 有四种：目标生命高于英雄、本回合已出过攻击牌、本回合已出过技能牌、手牌中还有技能牌；条件满足时才加上对应的 `bonus_*`。
+`CardCondition` 有四种：目标生命高于英雄、本回合已出过攻击牌、本回合已出过技能牌、手牌中还有技能牌（`kind == kSkill`）；条件满足时才加上对应的 `bonus_*`。
 
-（2.8）`TargetSide` 的判定：`kind` 是攻击牌，或牌本身有伤害（`damage > 0`）时指向敌人，所以绿色的茹毛饮血也要点敌人。新增字段 `energy_gain`（获得能量）、`invincible`（无敌）、`ignores_flying_dodge`（飞行怪无法闪避）。
+（2.8）`TargetSide` 的判定：`kind` 是主动牌，或牌本身有伤害（`damage > 0`）时指向敌人，所以绿色的茹毛饮血也要点敌人。`CardCondition` 里的「已出过攻击牌 / 技能牌」现在分别数主动牌和非主动牌。新增字段 `energy_gain`（获得能量）、`invincible`（无敌）、`ignores_flying_dodge`（飞行怪无法闪避）。
 
 `EffectCard::Play` 的结算顺序：
 
@@ -315,9 +320,9 @@ class Card {
 4. 对每个存活目标施加易伤、中毒、灼烧、冰冻、眩晕。
 5. 心流（出牌数记为已出牌数 + 1）、重抽全部手牌、抽牌（含条件加成）、随机弃牌。
 
-`kRecovery`（恢复牌，绿色）和 `kEquipment`（装备牌，灰色）在规则上都按技能牌算，只是颜色不同；装备牌在 `EffectCard` 里强制消耗，只能用一次。
+`kConsumable` 的牌 `exhaust()` 恒为真（`CardSpec::exhaust` 字段已删除）：打出后进消耗堆，本局不会回来，也不会出现在战斗后奖励里。`CardScaling` 让伤害或回复随局面变化：`kHandSize` 为出牌前手牌数（含本牌）× 基础伤害（冲击），`kLowHp` 为生命低于上限 20% 时伤害翻倍（背水一战），`kPreviousLoss` 为上回合实际失血量（复仇打伤害，血之契约回血）；这三个值由 `Battle` 放进 `CardPlayContext`（`hand_size_before_play`、`previous_hp_loss`）。
 
-`MakeCard` 的选择：没有任何额外效果的单段、单体攻击牌造 `AttackCard`，只有护盾的 `kSkill` 造 `DefendCard`，其余都造 `EffectCard`。`EffectCard::Description()` 在 `spec.description` 为空时按字段自动拼出文字。
+`MakeCard` 的选择：没有任何额外效果的单段、单体攻击牌造 `AttackCard`，只有护盾的 `kPassive` 造 `DefendCard`，其余都造 `EffectCard`。`EffectCard::Description()` 在 `spec.description` 为空时按字段自动拼出文字。
 
 设计要求：
 
@@ -336,7 +341,7 @@ class Deck {
 
   void Reset();                 // 全部收回抽牌堆并洗牌
   void AddCard(std::unique_ptr<Card> card);        // （2.8）永久加入牌组（进抽牌堆）
-  std::vector<std::string> AllCardNames() const;   // （2.8）四堆里所有牌的名字
+  std::vector<std::string> AllCardNames() const;   // 剩余牌（抽牌堆、手牌、弃牌堆）的名字，不含已用掉的消耗牌
   int Draw(int count);          // 抽牌堆空时把弃牌堆洗回；两堆都空或手牌满 10 张就停
   bool PlayCard(std::size_t index, Hero& hero,
                 const std::vector<Combatant*>& targets, BattleLog& log,
@@ -390,7 +395,7 @@ enum class PlayResult {
   kInvalidTarget,      // 目标与卡的 target() 不符，或敌人已不在场上
   kNotEnoughEnergy,
   kAwaitingRedraw,     // （2.7）正在等玩家选一张手牌重抽
-  kAttackLocked,       // （2.8）中毒或冰冻的回合不能打攻击牌
+  kAttackLocked,       // （2.8）冰冻或固守的回合不能打主动牌
 };
 
 class Battle {
@@ -513,17 +518,17 @@ std::string AllowedEnemyHint(LevelType type);                // 节点设置页�
 | `slime` | 史莱姆 | 普通怪 | `kSlime` | 15 | 6 | |
 | `small_slime` | 小史莱姆 | 杂鱼怪 | `kSlime` | 8 | 4 | |
 | `shellback` | 甲壳虫 | 普通怪 | `kShellback` | 18 | 4 | 防御 6 |
-| `bat` | 洞穴蝙蝠 | 普通怪、飞行怪 | `kBat`（同 `Slime`） | 15 | 7 | 50% 闪避 |
-| `sporeling` | 孢子花 | 普通怪、特攻怪 | `kSporeling` | 12 | 5 | 毒攻 5，打掉生命时使英雄中毒 |
+| `bat` | 洞穴蝙蝠 | 精英怪、飞行怪 | `kBat`（同 `Slime`） | 15 | 7 | 50% 闪避 |
+| `sporeling` | 孢子花 | 精英怪、特攻怪 | `kSporeling` | 12 | 5 | 毒攻 5，打掉生命时使英雄中毒（中毒后其攻击 -2） |
 | `stone_guard` | 半兽人 | 精英怪 | `kOrc` | 40 | 8 | 攻击 8、防御 5、重击 12 并眩晕 |
 | `slime_king` | 史莱姆之王 | 精英怪 | `kSlimeKing`（同 `Slime`） | 50 | 8 | 被击败后分裂成 2 个史莱姆 |
-| `fire_dragon` | 火龙 | Boss怪、飞行怪、特攻怪 | `kDragon` | 70 | 15 | 火攻 15，烧掉藤甲；50% 闪避 |
+| `fire_dragon` | 火龙 | Boss怪、飞行怪、特攻怪 | `kDragon` | 70 | 15 | 火攻 15，扣血时烧掉藤甲并施加 2 回合灼烧；50% 闪避 |
 
 火龙没有在需求里写主标签，按「Boss 关需要 Boss怪」定为 Boss怪。
 
 `DescribeAction` 按 `EnemyKind` 生成行动文字，新增敌人种类时只在这里加一个分支，图册页面不用改。
 
-**每种关卡能放的敌人**（2.8）：普通战斗只能放杂鱼怪和普通怪；精英战斗再加精英怪；Boss 战斗再加 Boss怪，并且最多一个。`EnemyPlacementProblem(type, current_ids, entry)` 给出规则，节点设置页的敌人列表只列出通过规则的敌人；换掉某个敌人时，被换的那个不算在 `current_ids` 里。已经存在的旧地图不会被这条规则拒绝。
+**每种关卡能放的敌人**：`EnemyPlacementProblem(type, current_ids, entry)` 管单个敌人能不能加：普通战斗只收杂鱼怪和普通怪，精英战斗再收精英怪，Boss 战斗再收 Boss怪且最多一个。`EnemyLineupProblem(type, ids)` 管整套阵容能不能开局：最多 4 个，每个都通过上面的规则，并且必须含「必需敌人」：普通战斗至少 1 个普通怪或杂鱼怪，精英战斗至少 1 个精英怪，Boss 战至少 1 个 Boss怪。`MapDef::PlayProblem()` 用它检查每个战斗节点，不合格的地图不能开局；节点设置页在放满 3 个而阵容仍缺必需敌人时，只列能补上必需敌人的选项。
 
 ### 2.10 `MapLibrary`——沙盒里的全部地图（`sandbox/map_library.h/.cc`，2.3）
 
@@ -571,11 +576,14 @@ struct Settlement {              // 一场战斗结束后的结算
   bool run_finished = false;     // 通关最后一关或失败
   int gold_earned = 0;           // （2.8）本关金币：每个敌人按标签 1/2/5/20
   int gold_total = 0;
+  std::optional<combat::RelicInfo> relic_reward;   // 精英、Boss 胜利的新遗物
+  int compass_heal = 0;                            // 岔路罗盘的回血
 };
 
-enum class ShopItem { kHealPotion, kStrengthPotion, kMagicPotion, kRattanArmor };
+using ShopItem = sandbox::ShopItem;   // 定义在 map_def.h：商品的稳定位序，不得重排
 struct PurchaseResult { bool ok; std::string message; };   // message 是一句提示
-struct RewardCard { std::string card_id; bool taken; };    // 图鉴 id
+struct RewardCard { std::string card_id; bool taken; std::string reason; };   // reason 非空 = 符合英雄偏好
+struct ChestReward { ChestTemplate type; int gold; std::optional<RelicInfo> relic; bool pool_empty; };
 
 class Run {
  public:
@@ -600,7 +608,14 @@ class Run {
   combat::Battle* EnterLevel(int id);
   // （2.3）宝箱、特殊事件暂未实现（商店见 EnterShop）：直接记为通过，开放后继关卡；
   // 没有后继则通关。对战斗类关卡或不可选的关卡返回 false。
-  bool PassLevel(int id);
+  bool PassLevel(int id);                  // 只放行事件；宝箱必须走 OpenChest
+  std::optional<ChestReward> OpenChest(int id);   // 开宝箱：金币、可能的遗物，立即完成该节点
+  bool ShopOffers(ShopItem item) const;    // 当前商店是否上架
+  bool AtShopStop() const;                 // 停在商店，等玩家点「下一关」
+  bool AdvanceShop();                      // 结束购物、开放后继；LeaveShop 只回地图，不前进
+  std::string Checkpoint(int pending = -1) const;                  // 序列化存档
+  static std::shared_ptr<Run> Restore(const std::string& data, std::uint32_t seed);
+  std::vector<combat::RelicInfo> EquippedRelics() const;  bool HasRelic(combat::RelicId id) const;
   combat::Battle* battle();
   int current_level() const;
 
@@ -618,7 +633,7 @@ class Run {
   int shop_level() const;          // 正在逛的商店，没有为 -1
   bool strength_potion_pending() const;
 };
-int ShopPrice(ShopItem item);      // 4 / 8 / 8 / 6
+int ShopPrice(ShopItem item);      // 4 / 8 / 8 / 6 / 4 / 10（恢复、力量、魔法、藤甲、肾上腺素、金钟罩）
 const char* ShopItemName(ShopItem item);
 ```
 
@@ -635,7 +650,7 @@ kChoosingLevel --EnterLevel(id)--> kInBattle --Settle(胜, 还有后继)--> kCho
 1. 战斗没结束返回 `nullptr`；已经结算过直接返回上次的结果。
 2. 读取 `Battle::summary()`、英雄当前生命，写入 `Settlement`。
 3. 英雄**生命原样保留**，清空护盾与全部状态（`ClearStatuses`）、回满能量（它们只属于单场战斗）。
-4. （2.8）胜利时把本关敌人的 `GoldForTag` 之和加进金币并写入 `Settlement`；本关之后还有后继关卡时，用 `RollRewards` 从图鉴里挑 3 张名字不在牌组里的牌（用 `Run` 自己的随机数打乱）。
+4. （2.8）胜利时把本关敌人的 `GoldForTag` 之和加进金币（有铜铃钱袋再 +2；本关有多条出口且有岔路罗盘则回 3 点生命）；精英、Boss 胜利时 `AwardRelic` 发一件掉落遗物；本关之后还有后继关卡时，用 `RollRewards` 加权抽 3 张：候选是名字不在牌组里、且不是消耗牌的图鉴牌；符合当前英雄偏好（`RewardReason`：战士高费主动牌、护卫防御、刺客施毒或过牌或低费主动牌、法师技能或冰冻灼烧、猎人回复或眩晕冰冻）的权重 2，其余 1，并带上推荐理由。
 5. 失败 → `kLost`，可选关卡清空；胜利 → 把本关加入 `cleared_levels_`，可选关卡设为本关的 `next`；`next` 为空则 `kWon`，否则回到 `kChoosingLevel`。
 
 **持续状态如何保证：**
@@ -644,7 +659,8 @@ kChoosingLevel --EnterLevel(id)--> kInBattle --Settle(胜, 还有后继)--> kCho
 | --- | --- | --- |
 | 英雄生命 | `Run::hero_` | 不回血，下一关带着剩余生命进入 |
 | 金币、待用的力量药水 | `Run::gold_`、`strength_potion_pending_` | 一直保留；力量药水在下一次 `EnterLevel` 时交给 `Battle::GrantStrength(1, 5)` 并清除 |
-| 卡组 | `Run::deck_` | 同一个 `Deck`，下一场 `Reset()` 把手牌、弃牌堆、消耗堆收回抽牌堆再洗牌 |
+| 卡组 | `Run::deck_` | 同一个 `Deck`，下一场 `Reset()` 把手牌、弃牌堆收回抽牌堆再洗牌；消耗堆在 `Reset()` 时清空，用掉的消耗牌本局不再回来 |
+| 遗物、金币 | `Run::relics_`、`gold_` | 一直保留，`drops_` 按获得顺序记录掉落遗物 |
 | 手牌 | `Deck` | 回合结束整手弃掉；战斗结束后下一场开始前被收回，不会残留 |
 | 能量 | `Hero` | 每个玩家回合开始回满，结算时也回满 |
 | 护盾与状态 | `Combatant` | 护盾自己回合开始清零；状态在结算时全部清空，不带入下一关 |
@@ -688,6 +704,8 @@ HeroTemplate HeroForSlot(int slot);        // 栏位 -> 英雄配置，越界返
 
 猎人的生命和能量需求里没有给，按 70 生命、3 能量设定。
 
+预设英雄在 `Run` 构造时装备各自的初始遗物（自定义英雄没有）：战士熔火徽章、护卫余烬护符、刺客淬毒獠牙、法师星辉水晶、猎人森林之心。
+
 自定义英雄不占栏位：名称、定位、生命（20 到 200，步长 10）、能量（1 到 5）和卡牌列表由玩家填写，保存在会话里的 `HeroTemplate`，卡牌列表取自任意一套预设或自定义卡组。
 
 ### 2.13 `CardCatalog`——图鉴卡牌（`gallery/card_catalog.h/.cc`，2.7）
@@ -710,31 +728,29 @@ class CardCatalog {
 };
 ```
 
-图鉴有 22 张牌，卡面只写短描述，详细解释（括号里的机制说明）只在点开卡牌时显示。表里的「卡面」即 `description`：
+图鉴有 26 张牌，卡面只写短描述，详细解释（括号里的机制说明）只在点开卡牌时显示，选中战斗手牌时也显示在手牌左侧。类别：红 = 主动、蓝 = 被动、绿 = 技能、灰 = 消耗。
 
-| 费用 | 卡牌（id） | 卡面 |
+| 费用 | 卡牌（id）与类别 | 卡面 |
 | --- | --- | --- |
-| 0 | 疾走（`quick_step`） | 重抽 1 张牌 |
-| 0 | 肾上腺素（`adrenaline`，恢复牌，消耗） | 回满能量 |
-| 1 | 打击、防御 | 6伤、5防 |
-| 1 | 狂袭（`frenzy`） | 重抽所有手牌 |
-| 1 | 冰霜（`frost`） | 4伤 冰冻 |
-| 1 | 火花（`spark`，火属性） | 4伤 灼烧 |
-| 1 | 毒刃（`poisoned_blade`） | 2伤 中毒 |
-| 1 | 急救（`first_aid`，恢复牌） | 回4血 |
-| 2 | 重击（`heavy_blade`） | 8伤 眩晕 |
-| 2 | 劈砍（`cleave`，目标及其身后） | 6伤×2 |
-| 2 | 盾击（`shield_bash`） | 8防 4伤 |
-| 2 | 雷击（`lightning`，所有敌人） | 4伤×n |
-| 2 | 七伤拳（`seven_wounds`） | 12伤 自伤4 |
-| 2 | 藤甲（`rattan_armor`，装备牌） | 10防 荆棘 |
-| 2 | 猎网（`hunting_net`） | 6伤 眩晕，飞行怪无法闪避 |
-| 2 | 茹毛饮血（`blood_feast`，恢复牌，打敌人） | 4伤 回4血 回1能量 |
-| 3 | 铜墙铁壁（`iron_wall`） | 20防 固守 |
-| 3 | 重整旗鼓（`regroup`，恢复牌） | 清除负面状态 |
-| 3 | 全神贯注（`focus`） | 9伤 专注 |
-| 3 | 自在极意（`ultra_instinct`） | 5防 心流 |
-| 3 | 金钟罩（`golden_bell`，装备牌，消耗） | 无敌：下一回合内无视所有伤害 |
+| 0 | 疾走（`quick_step`，绿） | 重抽 1 张牌 |
+| 0 | 肾上腺素（`adrenaline`，灰） | 回满能量 |
+| 1 | 打击（红）、防御（蓝） | 6伤、5防 |
+| 1 | 狂袭（`frenzy`，绿） | 重抽所有手牌 |
+| 1 | 冰霜、火花、毒刃（红） | 4伤 冰冻、4伤 灼烧、2伤 中毒（中毒目标攻击每段 -2） |
+| 1 | 急救（`first_aid`，绿） | 回4血 |
+| 1 | 重整旗鼓（`regroup`，绿） | 清除负面状态（已降为 1 费） |
+| 1 | 冲击（`impact`，红） | 手牌数×2伤 |
+| 1 | 背水一战（`last_stand`，红） | 6伤，生命低于 20% 时 12伤 |
+| 2 | 重击、劈砍、盾击、雷击、七伤拳（红） | 8伤 眩晕、6伤×2（目标及其身后）、8防 4伤、4伤×n（所有敌人）、12伤 自伤4 |
+| 2 | 猎网（`hunting_net`，红） | 6伤 眩晕，飞行怪无法躲闪 |
+| 2 | 茹毛饮血（`blood_feast`，红） | 4伤 回4血 回1能量 |
+| 2 | 复仇（`revenge`，红） | 伤害 = 上回合实际失血 |
+| 2 | 自在极意（`ultra_instinct`，蓝） | 5防 心流（已降为 2 费） |
+| 2 | 藤甲（`rattan_armor`，灰） | 10防 荆棘（火攻扣血时脱落） |
+| 2 | 血之契约（`blood_pact`，灰） | 回复上回合实际失血 |
+| 3 | 铜墙铁壁（`iron_wall`，蓝） | 20防 固守（下回合保留剩余格挡，仅禁用主动牌） |
+| 3 | 全神贯注（`focus`，红） | 9伤 专注 |
+| 3 | 金钟罩（`golden_bell`，灰） | 无敌：下一回合内无视所有伤害 |
 
 数值表里放不进列的效果（冰冻、灼烧、范围、消耗、火属性等）在 `BuildEntries()` 里按 id 单独补上，保持表格可读。
 
@@ -765,7 +781,59 @@ class DeckLibrary {                             // 玩家自建的卡组
 | 4 | 法师 | 打击×3、防御×4、冰霜、火花、雷击 |
 | 5 | 猎人 | 打击×4、防御×4、猎网、茹毛饮血 |
 
+`DeckLibrary::UpdateDeck(id, name, card_ids)` 替换某套自定义卡组的名称和牌（名称空或没有牌返回 `false` 且不改动）；卡组页详情页的「编辑卡组」通过 `SetEditingDeckId` 让编辑页载入这套卡组，保存时走 `UpdateDeck`。
+
 自定义卡组保存为按行的 `key=value` 文本（第一行 `STS-DECKS 1`，`deck=` 开始一套，其后 `name=`、可重复的 `card=`），转义规则与地图文件相同，未知 key 被忽略。文件位置为 `FileUtils::getWritablePath() + "deck_library.txt"`，由 `scenes/session.cc` 读写，`gallery/` 本身不接触文件系统。
+
+### 2.15 `Relic` 与 `RelicManager`——遗物（`combat/relic.h/.cc`、`relic_manager.h/.cc`，2.9）
+
+```cpp
+enum class RelicId { kEmberCharm = 1, ..., kForestHeart, kDawnCell = 101, ... kCompass = 115 };   // 存档用编号，不得重排
+enum class RelicCategory { kEnergy, kGold, kAttack, kDefense, kDraw, kHealth, kMap };
+enum class RelicRarity { kCommon, kRare, kLegendary };
+struct RelicInfo { RelicId id; RelicCategory category; RelicRarity rarity;
+                   std::string name, description; bool starter; int priority; };
+struct RelicCardEvent { CardKind kind; Combatant* poisoned; bool applied_element; };   // 只在回调内借用
+
+class Relic {                                     // 抽象基类，事件钩子默认什么也不做
+ public:
+  virtual const RelicInfo& info() const = 0;
+  virtual void OnBattleStart(Hero&, BattleLog&);   virtual void OnTurnStart(Hero&, BattleLog&);
+  virtual void OnCardPlayed(const RelicCardEvent&, Hero&, BattleLog&);
+  virtual void OnTurnEnd(Hero&, BattleLog&);       virtual void OnBattleWon(Hero&, BattleLog&);
+};
+const std::vector<RelicInfo>& DropPool();          // 15 件掉落遗物，不含初始遗物
+std::unique_ptr<Relic> MakeDropRelic(RelicId id);
+
+class RelicManager {                              // 玩家已装备的遗物，拒绝空指针和重复
+ public:
+  bool AddRelic(std::unique_ptr<Relic>);  bool HasRelic(RelicId) const;
+  std::vector<RelicInfo> EquippedInfo() const;     // 复制展示数据，界面不持有遗物指针
+  void OnBattleStart(...);  void OnTurnStart(...);  void OnCardPlayed(...);  void OnTurnEnd(...);  void OnBattleWon(...);
+};
+```
+
+管理器按 `priority`（小的先）触发各事件。5 件初始遗物各是一个子类：余烬护符（开战 +5 护盾）、熔火徽章（每回合首次打出主动牌 +2 护盾）、淬毒獠牙（每回合首次施毒时给第一个中毒敌人多 1 层）、星辉水晶（每场首次打出技能牌或施加冰冻、灼烧 +1 能量）、森林之心（胜利回 3 点生命）。15 件掉落遗物共用一个按 `RelicId` 分支的类，分七类：
+
+| 类别 | 遗物（稀有度） |
+| --- | --- |
+| 能量 | 朝露电池（普通，开战 +1 能量）、潮汐钟（稀有，每 3 回合 +1）、曜石核心（传说，每回合开始 +1） |
+| 进攻 | 铸铁印（稀有，开战 +1 力量）、赤羽笔（传说，每打出 3 张主动牌 +1 力量）、荆棘种（普通，开战 +1 荆棘） |
+| 防御 | 贝壳扣（普通，开战 +4 护盾）、流云绸（稀有，开战 +1 敏捷）、暮色城墙（传说，回合结束无护盾时 +5） |
+| 抽牌 | 旧手札（普通，首回合多抽 1 张）、星图卷（稀有，偶数回合多抽 1 张） |
+| 血量 | 甘露瓶（普通，开战回 2）、长青根（稀有，开战 +2 再生） |
+| 金币 | 铜铃钱袋（普通，每场胜利 +2 金币） |
+| 地图 | 岔路罗盘（稀有，战胜多出口关卡回 3 点生命） |
+
+**获得方式**（`Run::AwardRelic(high_tier)`）：精英胜利走低档，Boss 胜利和金宝箱走高档；候选是还没有的掉落遗物，权重按稀有度（低档 普通 6 / 稀有 3 / 传说 1，高档 1 / 4 / 8），符合英雄偏好类别（战士进攻、护卫防御、刺客抽牌、法师能量、猎人血量）的权重翻倍；全部集齐时返回空，界面显示「已集齐」。
+
+**宝箱**：`OpenChest` 发金币（木 3–6、铁 6–10、金 10–16）；木宝箱 30% 概率出遗物，铁、金宝箱必出遗物；结算后立即完成该节点并存档，结果由 `ShowChestReward` 场景显示。
+
+**商店上架**：`NodeDef::shop_stock`（`std::bitset<6>`，位序即 `ShopItem` 的值）记录这家商店卖什么，旧地图全部上架；`Buy` 前先 `ShopOffers` 检查；节点设置页的商店面板用六个按钮切换上架，文件里写成 `shop_stock=010101`。商店可反复进入，点地图上的「下一关」（`AdvanceShop`）才算结束购物。
+
+### 2.16 单机存档（`run::Run::Checkpoint/Restore`、`scenes/session.cc`，2.9）
+
+主菜单「开始单机游戏」进入单机页（`SceneId::kSinglePlayer`）：「新游戏」走选英雄、选地图；「继续之前游戏」恢复存档。存档文件为 `getWritablePath() + "single_player.sav"`，格式 `SPIRE-RUN-2`：英雄配置、当前生命、金币、力量药水、待进入的关卡、自带卡牌 id、剩余牌组 id、已通过关卡顺序、掉落遗物顺序，以及这局地图的文本（`MapLibrary::SerializeMap`），最后一行 `END`。存档点只在地图位置上：`SaveProgress` 在进入关卡、购买、领奖、开宝箱、回地图或主菜单时调用，战斗进行中不写（保留战前存档），通关或失败写 `FINISHED`；写入先写 `.tmp` 再改名，失败时页面提示。`Restore` 不重放奖励和战斗，只沿路线逐个 `CompleteLevel`，任何一项校验失败（版本、数值范围、卡牌 id、地图可玩性、路线可达）都返回空指针。读取兼容旧的 `SPIRE-RUN-1`（没有遗物行）。
 
 ---
 
@@ -801,13 +869,15 @@ class DeckLibrary {                             // 玩家自建的卡组
 用一个循环实现，这样连续被跳过回合时不会递归：
 
 1. `phase_ = kPlayerTurn`，`++turn_`，清空 `play_context_`。
-2. 英雄中毒则 `TickPoison()` 扣 2 点生命并记下「中毒」；再 `TickBurn()` 扣 1 点。两步之后英雄死亡 → `kDefeat`，直接返回。
-3. `ConsumeFreeze()` 记下「冰冻」；中毒或冰冻 → `attack_locked_ = true`，本回合不能使用红色攻击牌，蓝色技能牌和绿色恢复牌照常，回合照常抽牌（日志写出原因）。`ConsumeFortify()` 消耗了固守 → 本回合被跳过：`hero_.OnTurnStart()` 后立即走 `FinishPlayerActionPhase()` 和 `RunEnemyPhase()`，战斗没有结束就回到循环开头开始下一回合。
-4. 否则 `hero_.OnTurnStart()`（清护盾与回合效果、回满能量），`deck_.Draw(kCardsPerTurn)` 抽 5 张，触发 `on_changed`。
+2. 先记下上回合实际失血量（`total_hp_lost()` 相减，第 1 回合为 0）。英雄中毒则 `TickPoison()` 扣 2 点生命并使本回合攻击 -2；再 `TickBurn()` 扣 1 点。两步之后英雄死亡 → `kDefeat`，直接返回。
+3. `ConsumeFreeze()` 记下「冰冻」；`hero_.OnTurnStart()`（固守时保留护盾，其余清盾与回合效果、回满能量）；第 1 回合此时才触发开战遗物（`RelicManager::OnBattleStart`），每回合再触发 `OnTurnStart` 遗物；然后 `ConsumeFortify()`。冰冻或固守 → `attack_locked_ = true`，本回合不能使用红色主动牌，蓝、绿、灰色牌照常用。**英雄的回合不再被跳过**，所以这里不再需要循环。
+4. 抽 5 张牌；有旧手札（首回合）或星图卷（偶数回合）再多抽 1 张；日志写出被锁的原因，触发 `on_changed`。
+
+`Battle(hero, deck, enemies, RelicManager* relics = nullptr)` 借用 `Run` 持有的遗物管理器；每次出牌后 `RecordCardPlayed` 把「牌类别、是否有目标中毒、是否施加冰冻或灼烧」组成 `RelicCardEvent` 交给遗物；回合结束触发 `OnTurnEnd`；胜利时 `FinishVictory` 触发 `OnBattleWon`（森林之心回血）。
 
 **`TryPlayCard(index, target)`**
 
-校验顺序固定为「战斗是否结束 → 回合 → 是否在等待重抽 → 索引 → 目标 → 攻击牌是否被锁 → 能量」，任一步失败都**不扣能量、不弃牌、不改任何战斗数据**，只写 `last_message_`：
+校验顺序固定为「战斗是否结束 → 回合 → 是否在等待重抽 → 索引 → 目标 → 主动牌是否被锁 → 能量」，任一步失败都**不扣能量、不弃牌、不改任何战斗数据**，只写 `last_message_`：
 
 1. 战斗已结束 → `kBattleEnded`；`phase_ != kPlayerTurn` → `kNotPlayerTurn`；`awaiting_redraw()` → `kAwaitingRedraw`。
 2. `CardAt(index) == nullptr` → `kInvalidHandIndex`。
@@ -920,7 +990,10 @@ class DeckLibrary {                             // 玩家自建的卡组
 - **敌人图册** `scenes/enemy_gallery_scene`：左侧列出图册里的敌人，被选中的用「【】」标出；右侧显示名称、标签行（`TagLine`，如「【Boss怪】【飞行怪】【特攻怪】」）、满血的血条（直接复用 `HpBar`）、生命值上限和「行动模式」文字（`DescribeAction`）。列表里每行 50 像素高，8 个敌人放得下。
 - **选英雄** `scenes/character_select_scene`：放在 `HorizontalScrollArea` 里，并排 4 个 260×400 的英雄卡片和最右侧虚线加号的「自定义英雄」模块。卡片显示栏位、名称、生命、能量、定位、预设卡组名称与构成（如「打击×4 防御×4 …」）、张数；点击记下英雄（`SetSelectedHero`）并进入选地图。
 - **自定义英雄** `scenes/custom_hero_scene`：名称和定位用 `TextInput`，生命（20–200，步长 10）和能量（1–5）用「－」「＋」调整，下方 `ScrollArea` 列出所有预设与自定义卡组供选一套。自定义卡组行有「删除」，要点两次确认，预设卡组不能删。名称为空或没选卡组时在页面上红字提示；确认后 `SetSelectedHero` 并进入选地图。自定义英雄只存在于本次会话，不写文件。
-- **商店** `scenes/shop_scene`（2.8）：顶部显示金币、生命和牌组张数，六行按钮对应恢复药水（4 金币，恢复 10% 生命上限）、力量药水（8，下一场战斗前 5 回合伤害 +1）、魔法药水（8，随机加入冰霜、火花或雷击，提示里写出是哪张）、藤甲（6）、肾上腺素（4）、金钟罩（10）。点击调用 `Run::Buy`，成功与失败（金币不足、生命已满、已有力量药水）都在下方用一行字说明；「离开商店」调用 `LeaveShop` 回到地图。
+- **战斗界面新增**（2.9）：右上角「遗物 N · 图鉴」和最多 4 个遗物按钮（初始绿、传说金、稀有蓝），点开用独立场景（`pushScene`）显示 20 件遗物的图鉴，已装备高亮；「地图 MAP」按钮 `pushScene` 一个只读的关卡地图，标出当前战斗；状态栏新增「中毒伤害输出 -2」。结算页独占整个画面：金币、新遗物、3 张奖励牌，点一张先预选（显示推荐理由），再点「确认加入」才 `TakeRewardCard`；直接进入下一关则放弃奖励。
+- **关卡地图新增**：标注「当前战斗 / 当前关卡 / 可进入 / 已通过」；点宝箱直接开箱；停在商店时底部是「下一关」按钮。
+- **图册滚动**：卡牌图册的网格放在 `ScrollArea` 里（每行 7 张），预览时暂停网格的触摸监听，关闭后保留滚动位置；`CardView` 点击先检查 `ScrollArea::IsClippedOut`；卡牌按类别配色（`ActiveCardColor`、`PassiveCardColor`、`SkillCardColor`、`ConsumableCardColor`），买不起或被锁时只把色调减半，保留类别颜色。
+- **商店** `scenes/shop_scene`（2.8）：顶部显示金币、生命和牌组张数，只列出这家店上架的按钮，最多六行：恢复药水（4 金币，恢复 10% 生命上限）、力量药水（8，下一场战斗前 5 回合伤害 +1）、魔法药水（8，随机加入冰霜、火花或雷击，提示里写出是哪张）、藤甲（6）、肾上腺素（4）、金钟罩（10）。点击调用 `Run::Buy`，成功与失败（金币不足、生命已满、已有力量药水）都在下方用一行字说明；「离开商店」调用 `LeaveShop` 回到地图。
 - **卡牌图册** `scenes/card_gallery_scene`：每行 8 张（共 3 行），用 `CardView` 画出图鉴里的 22 张牌（卡面短描述；攻击红、技能蓝、恢复绿、装备灰）；点一张弹出放大预览，显示 `detail` 完整说明；右侧「卡组」图标进入卡组页。
 - **卡组页** `scenes/deck_scene`：`ScrollArea` 里列出 5 套预设卡组和玩家的自定义卡组，点一套看全部卡牌，详情页里点一张牌（再点取消）会在卡牌网格左侧显示它的完整注释（`CardEntry::detail`，与卡面文字相同的牌显示「没有特殊注释」）；自定义卡组的详情页有「删除」，要点两次确认；列表末尾虚线的「新建自定义卡组」进入编辑页。
 - **自定义卡组编辑** `scenes/custom_deck_scene`：名称输入框加全部图鉴卡牌，点卡牌加一张，卡上有「−」减一张，总数最多 20；「保存」调用 `DeckLibrary::AddDeck` 并由 `SaveDecks()` 写文件，名称为空或没有牌时红字提示。
