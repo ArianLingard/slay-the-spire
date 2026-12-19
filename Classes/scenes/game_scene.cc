@@ -642,10 +642,18 @@ void GameScene::BuildRewards() {
           refresh();
         });
     const auto& reason = rewards[i].reason;
+    const auto& synergy = rewards[i].synergy;
+    const bool recommended = !reason.empty() || !synergy.empty();
+    const char* tag = synergy.empty() ? (reason.empty() ? "点击预选" : "职业推荐")
+                                      : (reason.empty() ? "遗物配合" : "双重推荐");
     if (pending) {
       if (!reason.empty()) {
-        ui::AddLabel(reward_layer_, "推荐理由 · " + reason, 19,
-                     ui::TitleColor(), {1050, 379});
+        ui::AddLabel(reward_layer_, "职业 · " + reason, 18,
+                     ui::TitleColor(), {1050, 402});
+      }
+      if (!synergy.empty()) {
+        ui::AddLabel(reward_layer_, "遗物 · " + synergy, 18,
+                     ui::EnergyColor(), {1050, 371});
       }
       ui::AddSizedButton(reward_layer_, "确认加入", cocos2d::Size(180, 50),
                          cocos2d::Vec2(1010, 320), [this, i, refresh]() {
@@ -663,10 +671,10 @@ void GameScene::BuildRewards() {
     }
     ui::AddLabel(reward_layer_,
                  taken ? "已加入牌组" : any_taken ? "未选" :
-                         pending ? "待确认" : reason.empty() ? "点击预选" : "职业推荐",
+                         pending ? "待确认" : tag,
                  ui::kSmallFontSize,
                  any_taken ? ui::MutedTextColor() :
-                     reason.empty() ? ui::TextColor() : ui::TitleColor(),
+                     recommended ? ui::TitleColor() : ui::TextColor(),
                  cocos2d::Vec2(x, 212.0f));
   }
 }

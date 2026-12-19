@@ -1857,6 +1857,57 @@ void TestVictoryPaysGoldByEnemyTag() {
   CHECK(run->gold() == 3);
 }
 
+void TestRelicRecommendations() {
+  sts::run::RewardCard card;
+  CHECK(card.Weight() == 1);
+  card.reason = "职业";
+  CHECK(card.Weight() == 2);
+  card.synergy = "遗物";
+  CHECK(card.Weight() == 3);
+  card.reason.clear();
+  CHECK(card.Weight() == 2);
+
+  // 自定义卡组只缺三张牌，避免依赖随机抽取顺序
+  auto hero = HeroForSlot(0);
+  for (const auto& entry : sts::gallery::CardCatalog::Default().entries()) {
+    if (entry.kind == CardKind::kConsumable || entry.id == "impact" ||
+        entry.id == "iron_wall" || entry.id == "heavy_blade") continue;
+    hero.card_ids.push_back(entry.id);
+  }
+  Run base(7, hero, DefaultMap());
+  auto data = base.Checkpoint();
+  // SPIRE-RUN-2 第六行记录掉落遗物，测试只修改内存字符串
+  std::size_t pos = 0;
+  for (int i = 0; i < 5; ++i) {
+    pos = data.find('\n', pos + 1);
+    CHECK(pos != std::string::npos);
+    if (pos == std::string::npos) return;
+  }
+  data.replace(pos + 1, 1, "3 104 108 110");
+  auto equipped = Run::Restore(data, 7);
+  CHECK(equipped != nullptr);
+  if (!equipped) return;
+  for (Run* run : {&base, equipped.get()}) {
+    auto* battle = run->EnterLevel(0);
+    CHECK(battle != nullptr);
+    if (!battle) return;
+    battle->GrantStrength(999, 10);
+    battle->Start();
+    AutoPlay(battle);
+    const auto* result = run->Settle();
+    CHECK(result && result->won);
+    CHECK(run->reward_cards().size() == 3);
+    for (const auto& reward : run->reward_cards()) {
+      CHECK(reward.reason.empty());
+      CHECK(reward.Weight() == (run == &base ? 1 : 2));
+      if (run == &base) continue;
+      const auto name = reward.card_id == "impact" ? "旧手札" :
+                        reward.card_id == "iron_wall" ? "流云绸" : "铸铁印";
+      CHECK(reward.synergy.find(name) != std::string::npos);
+    }
+  }
+}
+
 void TestRewardPreferences() {
   const auto& catalog = sts::gallery::CardCatalog::Default();
   for (int slot = 0; slot < sts::run::kHeroSlotCount; ++slot) {
@@ -3784,6 +3835,7 @@ int main() {
       {"victory pays gold by enemy tag", TestVictoryPaysGoldByEnemyTag},
       {"run checkpoint", TestRunCheckpoint},
       {"custom hero checkpoint", TestCustomCheckpoint},
+      {"relic recommendations", TestRelicRecommendations},
       {"reward preferences", TestRewardPreferences},
       {"small reward pool", TestSmallRewardPool},
       {"reward cards are new and taken once",
