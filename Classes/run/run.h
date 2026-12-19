@@ -47,6 +47,11 @@ struct RewardCard {
   std::string card_id;  // An id of the card catalog.
   bool taken = false;
   std::string reason;  // 非空表示这张牌符合当前英雄的偏好
+  std::string synergy;  // 与已装备遗物的配合理由
+
+  int Weight() const {
+    return 1 + (reason.empty() ? 0 : 1) + (synergy.empty() ? 0 : 1);
+  }
 };
 
 // The result of a finished battle, shown on the settlement screen.
