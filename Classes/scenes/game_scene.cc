@@ -176,7 +176,27 @@ void ShowRelics(const run::Run& run, std::optional<combat::RelicId> selected) {
     ui::AddLabel(scene, status, 18, equipped ? RelicColor(info)
                                             : ui::MutedTextColor(), {x, y - 44});
     // 回调按值保存展示信息，不引用函数结束时销毁的 entries
-    auto show = [detail, border, info, status, x, y, equipped]() {
+        std::string summary;
+
+    // 统计当前战斗中这件遗物的记录
+    if (equipped && run.battle()) {
+      const std::string prefix = "[遗物] " + info.name + "：";
+      int count = 0;
+
+      for (const auto& line : run.battle()->log().entries()) {
+        if (line.find(prefix) != 0) continue;
+
+        ++count;
+        summary = line.substr(prefix.size());
+      }
+
+      if (count > 0) {
+        summary = "本场记录 " + std::to_string(count) +
+                  " 次，最近一次\n" + summary;
+      }
+    }
+
+    auto show = [detail, border, info, status, x, y, equipped, summary]() {
       detail->removeAllChildren();
       border->clear();
       border->drawRect({x - 87, y - 27}, {x + 87, y + 27},
@@ -190,7 +210,20 @@ void ShowRelics(const run::Run& run, std::optional<combat::RelicId> selected) {
         text->setLineBreakWithoutSpace(true);
         text->setMaxLineWidth(344);
       }
-      ui::AddLeftLabel(detail, equipped ? "本局自动生效" : "精英或 Boss 胜利后有机会获得",
+            // 显示本场战斗中最近一次遗物效果
+      if (!summary.empty()) {
+        auto* record = ui::AddLeftLabel(
+            detail, summary, 19, ui::EnergyColor(), {30, 174});
+
+        if (record) {
+          record->setAnchorPoint({0, 1});
+          record->setLineBreakWithoutSpace(true);
+          record->setMaxLineWidth(344);
+        }
+      }
+
+      ui::AddLeftLabel(detail,
+                       equipped ? "本局已装备" : "来源：精英、Boss 或宝箱",
                        19, ui::MutedTextColor(), {30, 55});
     };
     AddRelicButton(scene, info, {x, y}, 164, show);

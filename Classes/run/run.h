@@ -156,7 +156,8 @@ class Run {
 
   // The current battle, or nullptr when none was entered yet. It stays valid
   // until the next EnterLevel() call or the end of the run.
-  combat::Battle* battle() { return battle_.get(); }
+    combat::Battle* battle() { return battle_.get(); }
+  const combat::Battle* battle() const { return battle_.get(); }
   int current_level() const { return current_level_; }
   // Checkpoints are map positions, never partially executed battles.
   std::string Checkpoint(int pending = -1) const;
