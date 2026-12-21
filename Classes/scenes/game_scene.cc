@@ -176,7 +176,27 @@ void ShowRelics(const run::Run& run, std::optional<combat::RelicId> selected) {
     ui::AddLabel(scene, status, 18, equipped ? RelicColor(info)
                                             : ui::MutedTextColor(), {x, y - 44});
     // 回调按值保存展示信息，不引用函数结束时销毁的 entries
-    auto show = [detail, border, info, status, x, y, equipped]() {
+        std::string summary;
+
+    // 统计当前战斗中这件遗物的记录
+    if (equipped && run.battle()) {
+      const std::string prefix = "[遗物] " + info.name + "：";
+      int count = 0;
+
+      for (const auto& line : run.battle()->log().entries()) {
+        if (line.find(prefix) != 0) continue;
+
+        ++count;
+        summary = line.substr(prefix.size());
+      }
+
+      if (count > 0) {
+        summary = "本场记录 " + std::to_string(count) +
+                  " 次，最近一次\n" + summary;
+      }
+    }
+
+    auto show = [detail, border, info, status, x, y, equipped, summary]() {
       detail->removeAllChildren();
       border->clear();
       border->drawRect({x - 87, y - 27}, {x + 87, y + 27},
@@ -190,7 +210,20 @@ void ShowRelics(const run::Run& run, std::optional<combat::RelicId> selected) {
         text->setLineBreakWithoutSpace(true);
         text->setMaxLineWidth(344);
       }
-      ui::AddLeftLabel(detail, equipped ? "本局自动生效" : "精英或 Boss 胜利后有机会获得",
+            // 显示本场战斗中最近一次遗物效果
+      if (!summary.empty()) {
+        auto* record = ui::AddLeftLabel(
+            detail, summary, 19, ui::EnergyColor(), {30, 174});
+
+        if (record) {
+          record->setAnchorPoint({0, 1});
+          record->setLineBreakWithoutSpace(true);
+          record->setMaxLineWidth(344);
+        }
+      }
+
+      ui::AddLeftLabel(detail,
+                       equipped ? "本局已装备" : "来源：精英、Boss 或宝箱",
                        19, ui::MutedTextColor(), {30, 55});
     };
     AddRelicButton(scene, info, {x, y}, 164, show);
@@ -642,10 +675,18 @@ void GameScene::BuildRewards() {
           refresh();
         });
     const auto& reason = rewards[i].reason;
+    const auto& synergy = rewards[i].synergy;
+    const bool recommended = !reason.empty() || !synergy.empty();
+    const char* tag = synergy.empty() ? (reason.empty() ? "点击预选" : "职业推荐")
+                                      : (reason.empty() ? "遗物配合" : "双重推荐");
     if (pending) {
       if (!reason.empty()) {
-        ui::AddLabel(reward_layer_, "推荐理由 · " + reason, 19,
-                     ui::TitleColor(), {1050, 379});
+        ui::AddLabel(reward_layer_, "职业 · " + reason, 18,
+                     ui::TitleColor(), {1050, 402});
+      }
+      if (!synergy.empty()) {
+        ui::AddLabel(reward_layer_, "遗物 · " + synergy, 18,
+                     ui::EnergyColor(), {1050, 371});
       }
       ui::AddSizedButton(reward_layer_, "确认加入", cocos2d::Size(180, 50),
                          cocos2d::Vec2(1010, 320), [this, i, refresh]() {
@@ -663,10 +704,10 @@ void GameScene::BuildRewards() {
     }
     ui::AddLabel(reward_layer_,
                  taken ? "已加入牌组" : any_taken ? "未选" :
-                         pending ? "待确认" : reason.empty() ? "点击预选" : "职业推荐",
+                         pending ? "待确认" : tag,
                  ui::kSmallFontSize,
                  any_taken ? ui::MutedTextColor() :
-                     reason.empty() ? ui::TextColor() : ui::TitleColor(),
+                     recommended ? ui::TitleColor() : ui::TextColor(),
                  cocos2d::Vec2(x, 212.0f));
   }
 }

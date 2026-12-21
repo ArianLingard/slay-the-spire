@@ -47,6 +47,11 @@ struct RewardCard {
   std::string card_id;  // An id of the card catalog.
   bool taken = false;
   std::string reason;  // 非空表示这张牌符合当前英雄的偏好
+  std::string synergy;  // 与已装备遗物的配合理由
+
+  int Weight() const {
+    return 1 + (reason.empty() ? 0 : 1) + (synergy.empty() ? 0 : 1);
+  }
 };
 
 // The result of a finished battle, shown on the settlement screen.
@@ -151,7 +156,8 @@ class Run {
 
   // The current battle, or nullptr when none was entered yet. It stays valid
   // until the next EnterLevel() call or the end of the run.
-  combat::Battle* battle() { return battle_.get(); }
+    combat::Battle* battle() { return battle_.get(); }
+  const combat::Battle* battle() const { return battle_.get(); }
   int current_level() const { return current_level_; }
   // Checkpoints are map positions, never partially executed battles.
   std::string Checkpoint(int pending = -1) const;

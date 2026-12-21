@@ -103,6 +103,40 @@ std::string RewardReason(int slot, const gallery::CardEntry& card) {
   }
   return {};
 }
+// 每张卡最多获得一次遗物加权，优先展示较具体的配合
+std::string RelicReason(const combat::RelicManager& relics,
+                        const gallery::CardEntry& card) {
+  using combat::RelicId;
+  if (card.scaling == combat::CardScaling::kHandSize) {
+    if (relics.HasRelic(RelicId::kNotebook)) return "旧手札增加首回合手牌";
+    if (relics.HasRelic(RelicId::kAtlas)) return "星图卷增加偶数回合手牌";
+  }
+  if (card.block > 0 && relics.HasRelic(RelicId::kSilk)) {
+    return "流云绸提高护盾";
+  }
+  if (card.kind == CardKind::kActive && card.cost <= 1 &&
+      relics.HasRelic(RelicId::kRedQuill)) {
+    return "低费主动牌累积赤羽笔次数";
+  }
+    if (card.damage > 0 && relics.HasRelic(RelicId::kIronSeal)) {
+    return "铸铁印提高攻击伤害";
+  }
+
+  // 能量遗物降低高费牌的使用压力
+  if (card.cost >= 2) {
+    if (relics.HasRelic(RelicId::kSunCore)) {
+      return "曜石核心每回合补充能量";
+    }
+    if (relics.HasRelic(RelicId::kTideClock)) {
+      return "潮汐钟每三回合补充能量";
+    }
+    if (relics.HasRelic(RelicId::kDawnCell)) {
+      return "朝露电池首回合补充能量";
+    }
+  }
+  return {};
+}
+
 constexpr int kStrengthPotionBonus = 1;
 constexpr int kStrengthPotionTurns = 5;
 
@@ -467,9 +501,9 @@ void Run::RollRewards() {
   for (const auto& entry : gallery::CardCatalog::Default().entries()) {
     if (entry.kind == combat::CardKind::kConsumable) continue;
     if (std::find(owned.begin(), owned.end(), entry.name) != owned.end()) continue;
-    const auto reason = RewardReason(hero_slot_, entry);
-    pool.push_back({entry.id, false, reason});
-    weights.push_back(reason.empty() ? 1 : 2);
+    pool.push_back({entry.id, false, RewardReason(hero_slot_, entry),
+                    RelicReason(relics_, entry)});
+    weights.push_back(pool.back().Weight());
   }
   // 每次抽取后同步移除候选和权重，剩余不足三张时全部提供
   while (!pool.empty() && rewards_.size() < kRewardCardCount) {
