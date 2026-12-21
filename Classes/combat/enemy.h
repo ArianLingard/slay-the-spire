@@ -18,6 +18,7 @@
 namespace sts::combat {
 
 inline constexpr int kFireBurnTurns = 2;
+inline constexpr int kShellbackCounterBonus = 2;
 
 // The weight class of an enemy. It decides the gold a cleared level pays and
 // which levels the enemy may appear in.
@@ -169,8 +170,7 @@ class Slime final : public Enemy {
   int attack_damage_;
 };
 
-// Alternates between guarding and attacking, starting with a guard turn. It
-// keeps its own turn counter, so two of them need not act in step.
+// 常态先防后攻，规划意图时若生命不超过一半则改为反扑
 class Shellback final : public Enemy {
  public:
   Shellback(int max_hp, int block, int attack_damage,
