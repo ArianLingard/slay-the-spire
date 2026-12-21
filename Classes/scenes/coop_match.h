@@ -18,17 +18,40 @@ class Match {
  public:
   struct Player {
     Player(char role, const char* name, int hp, std::vector<int> cards)
-        : role(role), hero(name, hp, 3), draw(std::move(cards)) {}
+        : role(role), hero(name, hp, 3), deck(std::move(cards)), draw(deck) {}
 
     char role;
     bool rematch = false;
     bool triggered = false;
+    char reward = 0;
+    int power = 0;
     combat::Hero hero;
+    std::vector<int> deck;
     std::vector<int> draw;
     std::vector<int> discard{};
     std::array<int, 3> hand{};
     bool ready = false;
   };
+
+  struct Encounter {
+    const char* name;
+    int life;
+    int attack;
+  };
+  inline static constexpr std::array<Encounter, 5> kRoute{{
+      {"守门人", 86, 7}, {"渡口狼群", 90, 6}, {"熔岩甲兽", 96, 7},
+      {"精英 · 灰烬骑士", 106, 8}, {"首领 · 烬河龙王", 124, 9}}};
+
+  int stage() const { return stage_; }
+  const Encounter& enemy() const { return kRoute[stage_]; }
+  bool camp() const { return !hp_ && stage_ + 1 < static_cast<int>(kRoute.size()); }
+  bool finished() const { return over() && !camp(); }
+  static const char* Reward(char cmd) {
+    if (cmd == 'H') return "休整";
+    if (cmd == 'P') return "磨砺";
+    if (cmd == 'B') return "战技";
+    return "选择中";
+  }
 
   Match() = default;
   void SetSeed(unsigned int seed) {
@@ -40,7 +63,14 @@ class Match {
   int hp() const { return hp_; }
   int turn() const { return turn_; }
   int round() const { return round_; }
-  int intent() const { return 7 + round_ - (poison_ ? 2 : 0); }
+  int intent() const {
+    int hit = enemy().attack + round_;
+    if (stage_ == 1 && round_ % 2 == 0) hit += 2;
+    if (stage_ == 2 && hp_ * 2 <= enemy().life) hit += 2;
+    if (stage_ == 3 && round_ % 3 == 0) hit += 4;
+    if (stage_ == 4 && round_ % 2 == 0) hit += 4;
+    return hit - (poison_ ? 2 : 0);
+  }
   bool over() const { return hp_ == 0 || players_[0]->hero.hp() == 0 ||
                              players_[1]->hero.hp() == 0; }
   const std::string& event() const { return event_; }
@@ -52,12 +82,19 @@ class Match {
       case 3: return "重击  2费  14伤";
       case 4: return "守望  2费  双方+8盾";
       case 5: return "毒刃  1费  4伤+1毒";
+      case 6: return "破浪  1费  12伤+4盾";
       default: return "已使用";
     }
   }
 
   bool Apply(int seat, char cmd) {
     if (seat < 0 || seat > 1) return false;
+    if (camp()) {
+      if (player(seat).reward || (cmd != 'H' && cmd != 'P' && cmd != 'B')) return false;
+      players_[seat]->reward = cmd;
+      if (player(1 - seat).reward) Advance();
+      return true;
+    }
     if (over()) {
       if (cmd != 'N' || player(seat).rematch) return false;
       players_[seat]->rematch = true;
@@ -120,7 +157,10 @@ class Match {
         if (!p.triggered) action += "  ·  淬毒獠牙 +1毒";
         p.triggered = true;
       }
-      const int damage = id == 3 ? 14 : (id == 5 ? 4 : 6);
+      if (id == 6) p.hero.GainBlock(4);
+      const int base = id == 3 ? 14 : (id == 5 ? 4 : (id == 6 ? 12 : 6));
+      const int damage = base + p.power;
+      if (p.power) action += "  磨砺 +" + std::to_string(p.power);
       hp_ = hp_ > damage ? hp_ - damage : 0;
     }
     Log(action);
@@ -141,6 +181,26 @@ class Match {
     return std::make_unique<Player>('W', "战士", 40, Deck{1, 1, 1, 2, 3, 3, 2, 1, 3});
   }
 
+  // 章节保留生命和牌组，战斗只使用牌组的副本。
+  void Advance() {
+    ++stage_;
+    hp_ = enemy().life;
+    round_ = poison_ = 0;
+    last_.clear();
+    Log(std::string("遭遇 ") + enemy().name);
+    for (auto& p : players_) {
+      if (p->reward == 'H') p->hero.Heal(20);
+      if (p->reward == 'P') p->power += 2;
+      if (p->reward == 'B') p->deck.push_back(6);
+      p->reward = 0;
+      p->hand.fill(0);
+      p->discard.clear();
+      p->draw = p->deck;
+      std::shuffle(p->draw.begin(), p->draw.end() - 3, random_);
+    }
+    StartRound();
+  }
+
   void Log(const std::string& message) {
     event_ = last_.empty() ? message : last_ + "\n" + message;
     last_ = message;
@@ -151,10 +211,10 @@ class Match {
     if (poison_) {
       hp_ = std::max(0, hp_ - 2);
       --poison_;
-      Log("守门人中毒 -2生命，本次攻击 -2");
+      Log(std::string(enemy().name) + "中毒 -2生命，本次攻击 -2");
       if (!hp_) return;
     }
-    std::string result = "守门人攻击";
+    std::string result = std::string(enemy().name) + "攻击";
     for (int i : {0, 1}) {
       auto& hero = players_[i]->hero;
       const int before = hero.hp();
@@ -192,7 +252,8 @@ class Match {
   int poison_ = 0;
   std::string last_;
   std::mt19937 random_{0};
-  int hp_ = 86;
+  int stage_ = 0;
+  int hp_ = kRoute[0].life;
   int round_ = 0;
   int turn_ = -1;
   std::string event_ = "双方准备后，房主先行动";
