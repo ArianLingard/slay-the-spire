@@ -14,14 +14,14 @@ using sts::coop::Match;
 void CheckCards(const Match& game) {
   for (int seat = 0; seat < 2; ++seat) {
     const auto& p = game.player(seat);
-    std::array<int, 6> counts{};
+    std::array<int, 7> counts{};
     for (int id : p.hand) if (id) ++counts.at(id);
     for (int id : p.draw) ++counts.at(id);
     for (int id : p.discard) ++counts.at(id);
-    const std::array<int, 6> warrior{0, 4, 2, 3, 0};
-    const std::array<int, 6> guard{0, 5, 2, 0, 2};
-    const std::array<int, 6> assassin{0, 2, 3, 0, 0, 4};
-    assert(counts == (p.role == 'A' ? assassin : p.role == 'W' ? warrior : guard));
+    std::array<int, 7> expected{};
+    for (int id : p.deck) ++expected.at(id);
+    assert(counts == expected);
+    assert(p.deck.size() >= 9 && p.deck.size() <= 13);
   }
 }
 
@@ -90,11 +90,13 @@ int main() {
     const auto& b = guest.match();
     until([&]{return a.round() && b.round();});
     auto same = [&]{
+      if (a.stage() != b.stage()) return false;
       if (a.poison() != b.poison() || a.event() != b.event()) return false;
       if (a.hp()!=b.hp() || a.turn()!=b.turn() || a.round()!=b.round()) return false;
       for (int i=0; i<2; ++i) {
         const auto& x=a.player(i);
         const auto& y=b.player(i);
+        if (x.reward != y.reward || x.deck != y.deck || x.power != y.power) return false;
         if (x.role != y.role || x.ready != y.ready || x.rematch != y.rematch ||
             x.triggered != y.triggered) return false;
         if (x.hand!=y.hand || x.draw!=y.draw || x.discard!=y.discard ||
@@ -134,11 +136,44 @@ int main() {
     }
     assert(a.hp()==0 && b.hp()==0);
     std::cout<<"TCP win round "<<a.round()<<", synchronized"<<std::endl;
+    for (int stage = 1; stage <= 4; ++stage) {
+      assert(a.camp() && !a.finished());
+      host.Act('N');
+      assert(!a.player(0).rematch);
+      const int life = a.player(0).hero.hp();
+      guest.Act(stage == 1 ? 'B' : 'H');
+      guest.Act('P');
+      until(same);
+      assert(a.camp() && a.player(1).reward == (stage == 1 ? 'B' : 'H'));
+      host.Act(stage == 1 ? 'P' : 'H');
+      until(same);
+      assert(a.stage() == stage && a.round() == 1 && !a.poison());
+      assert(a.player(0).hero.hp() == (stage == 1 ? life : std::min(40, life + 20)));
+      assert(a.player(0).power == 2 && a.player(1).deck.size() == 10);
+      assert(a.player(1).hand[0] == 6 && a.player(1).hero.block() == 5);
+      assert(a.player(0).discard.empty() && a.player(1).discard.empty());
+      for (int i = 0; i < 30 && !a.over(); ++i) {
+        auto& who = a.turn() == 0 ? host : guest;
+        const auto& hand = who.match().player(who.seat()).hand;
+        for (int id : {6, 3, 1, 4, 2}) {
+          for (int j = 0; j < 3; ++j) {
+            if (hand[j] == id) who.Act(static_cast<char>('0' + j));
+          }
+        }
+        who.Act('E');
+        until(same);
+        CheckCards(a);
+      }
+      assert(a.hp() == 0 && b.hp() == 0);
+    }
+    assert(a.finished() && !a.camp());
+    std::cout << "PASS TCP five battles, reward lock, persistent deck and health" << std::endl;
     guest.Act('N');
     until(same);
     assert(a.over() && a.player(1).rematch);
     host.Act('N');
     until(same);
+    assert(!a.stage() && !a.player(0).power && a.player(1).deck.size() == 9);
     assert(!a.round() && a.hp() == 86 && !a.player(1).ready);
     host.Act('A');
     guest.Act('A');
