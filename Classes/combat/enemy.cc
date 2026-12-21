@@ -181,6 +181,10 @@ Shellback::Shellback(int max_hp, int block, int attack_damage,
       attack_damage_(std::max(0, attack_damage)) {}
 
 Intent Shellback::ChooseIntent(const Hero& /*hero*/) {
+  // 只在规划时检查，玩家出牌不改变本轮已公布的意图
+  if (hp() <= max_hp() / 2) {
+    return Intent{IntentKind::kAttack, attack_damage_ + kShellbackCounterBonus, "反扑"};
+  }
   return attack_next_ ? Intent{IntentKind::kAttack, attack_damage_, ""}
                       : Intent{IntentKind::kDefend, block_, ""};
 }
@@ -188,7 +192,7 @@ Intent Shellback::ChooseIntent(const Hero& /*hero*/) {
 void Shellback::ExecuteIntent(Hero& hero, BattleLog& log) {
   const Intent planned = intent();
   if (planned.kind == IntentKind::kAttack) {
-    AttackHero(*this, planned.value, hero, log);
+    AttackHero(*this, planned.value, hero, log, false, planned.special);
   } else if (planned.kind == IntentKind::kDefend) {
     GainBlock(planned.value);
     log.Add(name() + " 缩进硬壳，获得 " + std::to_string(planned.value) +

@@ -1006,6 +1006,89 @@ void TestDefaultMapShape() {
   CHECK(gate->next.empty());
 }
 
+void TestChapterRoutes() {
+  const auto map = MapLibrary::CreateChapter();
+  CHECK(map.PlayProblem().empty());
+  CHECK(map.nodes().size() == 4);
+  CHECK(map.ParentsOf(3).size() == 2);
+  for (int branch : {1, 2}) {
+    Run run(7, 0, map);
+    CHECK(run.EnterLevel(3) == nullptr);
+    auto* battle = run.EnterLevel(0);
+    CHECK(battle);
+    if (!battle) return;
+    // 固定高力量隔离流程测试，不改变实际关卡数值
+    battle->GrantStrength(999, 12);
+    battle->Start();
+    AutoPlay(battle);
+    const auto* first = run.Settle();
+    CHECK(first && first->won);
+    CHECK(run.available_levels() == std::vector<int>({1, 2}));
+    const int before = run.deck().total_cards();
+    CHECK(run.TakeRewardCard(0));
+    CHECK(!run.TakeRewardCard(0));
+    CHECK(run.deck().total_cards() == before + 1);
+    if (branch == 1) {
+      CHECK(run.OpenChest(1).has_value());
+    } else {
+      battle = run.EnterLevel(2);
+      CHECK(battle);
+      if (!battle) return;
+      battle->GrantStrength(999, 12);
+      battle->Start();
+      AutoPlay(battle);
+      const auto* elite = run.Settle();
+      CHECK(elite && elite->won);
+    }
+    CHECK(run.available_levels() == std::vector<int>{3});
+    CHECK(run.drops().size() == 1);
+    auto copy = Run::Restore(run.Checkpoint(), 7);
+    CHECK(copy && copy->available_levels() == std::vector<int>{3});
+    if (!copy) return;
+    CHECK(copy->drops() == run.drops());
+    CHECK(copy->deck().total_cards() == before + 1);
+    auto* boss = copy->EnterLevel(3);
+    CHECK(boss);
+    if (!boss) return;
+    CHECK(boss->enemies().size() == 1);
+    if (boss->enemies().empty()) return;
+    CHECK(boss->enemies().at(0)->name() == "火龙");
+    boss->GrantStrength(999, 12);
+    boss->Start();
+    AutoPlay(boss);
+    const auto* final_result = copy->Settle();
+    CHECK(final_result && final_result->won && final_result->run_finished);
+    CHECK(copy->state() == RunState::kWon);
+    CHECK(copy->reward_cards().empty());
+    CHECK(copy->Checkpoint().empty());
+  }
+}
+
+void TestShellbackThreshold() {
+  Hero hero("测试", 40, 3);
+  sts::combat::BattleLog log;
+  const auto* entry = sts::sandbox::EnemyCatalog::Default().Find("shellback");
+  CHECK(entry != nullptr);
+  if (!entry) return;
+  const auto& spec = entry->spec;
+  Shellback shell(spec.max_hp, spec.block, spec.value);
+  shell.TakeDamage(8);
+  shell.ChooseNextIntent(hero);
+  CHECK(shell.intent().kind == IntentKind::kDefend);
+  shell.TakeDamage(1);
+  CHECK(shell.intent().kind == IntentKind::kDefend);
+  shell.TakeTurn(hero, log);
+  CHECK(shell.block() == 6 && hero.hp() == 40);
+  shell.ChooseNextIntent(hero);
+  CHECK(shell.intent().kind == IntentKind::kAttack);
+  CHECK(shell.intent().special == "反扑" && shell.intent().value == 6);
+  const auto description = sts::sandbox::DescribeAction(spec);
+  const auto expected = "反扑 " + std::to_string(shell.intent().value) + " 点";
+  CHECK(description.find(expected) != std::string::npos);
+  shell.TakeTurn(hero, log);
+  CHECK(hero.hp() == 34);
+}
+
 void TestLibraryRoundTrip() {
   MapLibrary library = MapLibrary::CreateDefault();
   const int id = library.AddMap("含 \\ 特殊\n字符=的地图");
@@ -3933,6 +4016,8 @@ int main() {
       {"play problems", TestPlayProblems},
       {"library add and remove", TestLibraryAddAndRemove},
       {"default map shape", TestDefaultMapShape},
+      {"chapter routes", TestChapterRoutes},
+      {"shellback threshold", TestShellbackThreshold},
       {"library round trip", TestLibraryRoundTrip},
       {"empty library round trip", TestEmptyLibraryRoundTrip},
       {"library rejects bad text", TestLibraryRejectsBadText},

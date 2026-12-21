@@ -149,6 +149,30 @@ MapLibrary MapLibrary::CreateDefault() {
   return library;
 }
 
+MapDef MapLibrary::CreateChapter() {
+  MapDef map(1, "烬河渡口");
+  const int ford = map.AddNode("浅滩哨卡", 1);
+  map.FindMutable(ford)->enemy_ids = {"shellback", "slime"};
+
+  const int cache = map.AddNode("旧船仓", 2);
+  map.FindMutable(cache)->type = LevelType::kChest;
+  map.FindMutable(cache)->chest = ChestTemplate::kIron;
+
+  const int grove = map.AddNode("孢子林", 2);
+  map.FindMutable(grove)->type = LevelType::kEliteBattle;
+  map.FindMutable(grove)->enemy_ids = {"sporeling"};
+
+  const int peak = map.AddNode("龙火渡口", 3);
+  map.FindMutable(peak)->type = LevelType::kBossBattle;
+  map.FindMutable(peak)->enemy_ids = {"fire_dragon"};
+
+  map.AddEdge(ford, cache);
+  map.AddEdge(ford, grove);
+  map.AddEdge(cache, peak);
+  map.AddEdge(grove, peak);
+  return map;
+}
+
 const MapDef* MapLibrary::Find(int id) const {
   for (const MapDef& map : maps_) {
     if (map.id() == id) {

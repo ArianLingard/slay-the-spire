@@ -40,7 +40,11 @@ bool MapSelectScene::Init() {
   }
   ui::AddBackground(this);
   ui::AddHeading(this, "选择地图");
-  ui::AddLeftLabel(this, "地图来自「地图沙盒」，可以在主菜单里新增、修改",
+  ui::AddSizedButton(this, "第一章 · 烬河渡口", {320, 54}, {994, 610}, []() {
+    StartNewRun(SelectedHero(), sandbox::MapLibrary::CreateChapter());
+    GoTo(SceneId::kLevelMap);
+  }, 24);
+  ui::AddLeftLabel(this, "右侧进入主线，下方选择自定义地图",
                    ui::kSmallFontSize, ui::MutedTextColor(),
                    cocos2d::Vec2(120.0f, 610.0f));
   ui::AddSizedButton(this, "返回", cocos2d::Size(240.0f, 56.0f),
@@ -63,7 +67,7 @@ void MapSelectScene::Rebuild() {
   page_ = std::min(page_, pages - 1);
 
   if (maps.empty()) {
-    ui::AddLabel(content_, "沙盒里还没有地图，请先到「地图沙盒」新增",
+    ui::AddLabel(content_, "沙盒暂无地图，可直接进入第一章",
                  ui::kBodyFontSize, ui::WarningColor(),
                  cocos2d::Vec2(ui::kDesignWidth / 2.0f, 400.0f));
   }
