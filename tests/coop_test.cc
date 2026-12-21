@@ -14,13 +14,14 @@ using sts::coop::Match;
 void CheckCards(const Match& game) {
   for (int seat = 0; seat < 2; ++seat) {
     const auto& p = game.player(seat);
-    std::array<int, 5> counts{};
+    std::array<int, 6> counts{};
     for (int id : p.hand) if (id) ++counts.at(id);
     for (int id : p.draw) ++counts.at(id);
     for (int id : p.discard) ++counts.at(id);
-    const std::array<int, 5> warrior{0, 4, 2, 3, 0};
-    const std::array<int, 5> guard{0, 5, 2, 0, 2};
-    assert(counts == (seat == 0 ? warrior : guard));
+    const std::array<int, 6> warrior{0, 4, 2, 3, 0};
+    const std::array<int, 6> guard{0, 5, 2, 0, 2};
+    const std::array<int, 6> assassin{0, 2, 3, 0, 0, 4};
+    assert(counts == (p.role == 'A' ? assassin : p.role == 'W' ? warrior : guard));
   }
 }
 
@@ -30,6 +31,9 @@ void TestShuffle() {
     a.SetSeed(seed);
     b.SetSeed(seed);
     for (int seat : {0, 1}) {
+      const char roles[] = {"WGA"[seed % 3], "WGA"[(seed / 3) % 3]};
+      assert(a.Apply(seat, roles[seat]));
+      assert(b.Apply(1 - seat, roles[1 - seat]));
       assert(a.Apply(seat, 'R'));
       assert(b.Apply(1 - seat, 'R'));
     }
@@ -61,6 +65,9 @@ int main() {
   }
   assert(loss.over());
   assert(loss.hp() == 86 && !loss.Apply(0, 'E'));
+  assert(loss.Apply(0, 'N') && !loss.Apply(0, 'N'));
+  assert(loss.Apply(1, 'N') && !loss.over() && !loss.round());
+  assert(!loss.Apply(1, 'N'));
   Room host;
   host.Open(true, "");
   assert(!host.idle());
@@ -83,10 +90,13 @@ int main() {
     const auto& b = guest.match();
     until([&]{return a.round() && b.round();});
     auto same = [&]{
+      if (a.poison() != b.poison() || a.event() != b.event()) return false;
       if (a.hp()!=b.hp() || a.turn()!=b.turn() || a.round()!=b.round()) return false;
       for (int i=0; i<2; ++i) {
         const auto& x=a.player(i);
         const auto& y=b.player(i);
+        if (x.role != y.role || x.ready != y.ready || x.rematch != y.rematch ||
+            x.triggered != y.triggered) return false;
         if (x.hand!=y.hand || x.draw!=y.draw || x.discard!=y.discard ||
             x.hero.hp()!=y.hero.hp() ||
             x.hero.block()!=y.hero.block() || x.hero.energy()!=y.hero.energy()) return false;
@@ -105,7 +115,7 @@ int main() {
     host.Act('E');
     until(same);
     guest.Act('0');
-    assert(b.player(0).hero.block()==8 && b.player(1).hero.block()==8);
+    assert(b.player(0).hero.block()==10 && b.player(1).hero.block()==13);
     guest.Act('1');
     guest.Act('E');
     until(same);
@@ -124,6 +134,31 @@ int main() {
     }
     assert(a.hp()==0 && b.hp()==0);
     std::cout<<"TCP win round "<<a.round()<<", synchronized"<<std::endl;
+    guest.Act('N');
+    until(same);
+    assert(a.over() && a.player(1).rematch);
+    host.Act('N');
+    until(same);
+    assert(!a.round() && a.hp() == 86 && !a.player(1).ready);
+    host.Act('A');
+    guest.Act('A');
+    guest.Act('R');
+    guest.Act('W');
+    host.Act('R');
+    until(same);
+    assert(a.player(1).role == 'A' && a.player(0).hero.hp() == 36);
+    host.Act('0');
+    assert(a.poison() == 2);
+    host.Act('1');
+    assert(a.poison() == 3 && a.intent() == 6);
+    host.Act('E');
+    until(same);
+    guest.Act('E');
+    until(same);
+    assert(a.hp() == 76 && a.poison() == 2 && a.player(1).hero.hp() == 30);
+    assert(!a.player(0).triggered && a.round() == 2);
+    CheckCards(a);
+    std::cout << "PASS TCP rematch, role lock, poison, round reset" << std::endl;
   }
   for(int i=0;i<500 && host.online();++i) {
     host.Poll(.002f);
