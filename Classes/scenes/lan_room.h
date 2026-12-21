@@ -72,7 +72,7 @@ class Room {
   }
 
   void Act(char cmd) {
-    if (!online() || match_.over()) return;
+    if (!online() || (match_.over() && cmd != 'N')) return;
     if (!match_.Apply(seat_, cmd)) {
       status_ = "操作无效，请检查回合、手牌和能量";
       return;
@@ -120,15 +120,15 @@ class Room {
     for (int i = 0; i < n; ++i) {
       if (state_ == State::kHello) {
         if (seat_ == 0) {
-          if (buf[i] != 'K') return Fail("请双方使用相同版本");
+          if (buf[i] != 'Y') return Fail("请双方使用相同版本");
         } else {
-          if (received_ == 0 && buf[i] != 'S') return Fail("请双方使用相同版本");
+          if (received_ == 0 && buf[i] != 'V') return Fail("请双方使用相同版本");
           if (received_ > 0) {
             seed_ = (seed_ << 8) | static_cast<unsigned char>(buf[i]);
           }
           if (++received_ < 5) continue;
           match_.SetSeed(seed_);
-          pending_ += 'K';
+          pending_ += 'Y';
         }
         state_ = State::kOnline;
       } else if (!match_.Apply(1 - seat_, buf[i])) {
@@ -150,8 +150,8 @@ class Room {
       seed_ = static_cast<unsigned int>(
           std::chrono::steady_clock::now().time_since_epoch().count());
       match_.SetSeed(seed_);
-      // S 后四字节按高位优先发送，接收时允许跨多次 recv
-      pending_ = "S";
+      // V 后四字节按高位优先发送，接收时允许跨多次 recv
+      pending_ = "V";
       for (int shift = 24; shift >= 0; shift -= 8) {
         pending_ += static_cast<char>((seed_ >> shift) & 255);
       }
