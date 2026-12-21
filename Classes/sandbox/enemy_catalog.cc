@@ -186,8 +186,10 @@ std::string DescribeAction(const combat::EnemySpec& spec) {
              std::to_string(spec.on_death.size()) + " 个普通史莱姆";
       break;
     case combat::EnemyKind::kShellback:
-      text = "两回合一循环：先防御，获得 " + std::to_string(spec.block) +
-             " 点护盾；再攻击，造成 " + attack + " 点伤害";
+      text = "先获得 " + std::to_string(spec.block) + " 点护盾，再攻击 " +
+             attack + " 点，交替行动。规划时生命不超过一半，改为反扑 " +
+             std::to_string(spec.value + combat::kShellbackCounterBonus) +
+             " 点。本轮已公布的意图不变。";
       break;
     case combat::EnemyKind::kOrc:
       text = "三回合一循环：攻击，造成 " + attack + " 点伤害；防御，获得 " +

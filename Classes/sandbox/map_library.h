@@ -23,6 +23,9 @@ class MapLibrary {
   // offers two branches that meet again in layer 2.
   static MapLibrary CreateDefault();
 
+  // 独立于用户沙盒，旧地图和空地图库都可以开始本章
+  static MapDef CreateChapter();
+
   const std::vector<MapDef>& maps() const { return maps_; }
 
   // Returns the map with `id`, or nullptr.
