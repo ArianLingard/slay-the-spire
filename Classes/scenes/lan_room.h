@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 #pragma once
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -10,24 +11,96 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#if defined(_MSC_VER)
+#pragma comment(lib, "Ws2_32.lib")
+#endif
+#else
+#include <arpa/inet.h>
+#include <cerrno>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 #include <chrono>
 #include <string>
 #include "coop_match.h"
-#pragma comment(lib, "Ws2_32.lib")
 
 namespace sts::coop {
+
+// 同一份 Room 在 Windows（Winsock）和 Linux/POSIX 上用各自的套接字接口。
+#ifdef _WIN32
+using SocketHandle = SOCKET;
+inline constexpr SocketHandle kInvalidSocket = INVALID_SOCKET;
+inline void CloseSocket(SocketHandle s) { closesocket(s); }
+inline bool SetNonBlocking(SocketHandle s) {
+  u_long mode = 1;
+  return ioctlsocket(s, FIONBIO, &mode) == 0;
+}
+inline int LastSocketError() { return WSAGetLastError(); }
+inline bool IsWouldBlock(int error) { return error == WSAEWOULDBLOCK; }
+// 返回 -1 表示连接失败，0 仍在连接，1 已可写。
+inline int CheckConnect(SocketHandle s) {
+  fd_set out, errors;
+  FD_ZERO(&out);
+  FD_ZERO(&errors);
+  FD_SET(s, &out);
+  FD_SET(s, &errors);
+  timeval wait{};
+  const int n = select(0, nullptr, &out, &errors, &wait);
+  if (n < 0 || FD_ISSET(s, &errors)) return -1;
+  return n ? 1 : 0;
+}
+inline bool ParseIpv4(const std::string& text, in_addr* out) {
+  return InetPtonA(AF_INET, text.c_str(), out) == 1;
+}
+#else
+using SocketHandle = int;
+inline constexpr SocketHandle kInvalidSocket = -1;
+inline void CloseSocket(SocketHandle s) { close(s); }
+inline bool SetNonBlocking(SocketHandle s) {
+  const int flags = fcntl(s, F_GETFL, 0);
+  return flags >= 0 && fcntl(s, F_SETFL, flags | O_NONBLOCK) == 0;
+}
+inline int LastSocketError() { return errno; }
+inline bool IsWouldBlock(int error) {
+  return error == EAGAIN || error == EWOULDBLOCK || error == EINPROGRESS;
+}
+inline int CheckConnect(SocketHandle s) {
+  fd_set out, errors;
+  FD_ZERO(&out);
+  FD_ZERO(&errors);
+  FD_SET(s, &out);
+  FD_SET(s, &errors);
+  timeval wait{};
+  const int n = select(s + 1, nullptr, &out, &errors, &wait);
+  if (n < 0 || FD_ISSET(s, &errors)) return -1;
+  return n ? 1 : 0;
+}
+inline bool ParseIpv4(const std::string& text, in_addr* out) {
+  return inet_pton(AF_INET, text.c_str(), out) == 1;
+}
+#endif
+
 
 // 仅在场景主线程轮询。一个房间只接收一名队友
 class Room {
  public:
   Room() {
+#ifdef _WIN32
     WSADATA data{};
     started_ = WSAStartup(MAKEWORD(2, 2), &data) == 0;
+#else
+    started_ = true;
+#endif
     if (!started_) status_ = "网络初始化失败";
   }
   ~Room() {
     Close();
+#ifdef _WIN32
     if (started_) WSACleanup();
+#endif
   }
   Room(const Room&) = delete;
   Room& operator=(const Room&) = delete;
@@ -57,18 +130,22 @@ class Room {
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(37641);
-    if (!host && InetPtonA(AF_INET, ip.c_str(), &addr.sin_addr) != 1) {
+    if (!host && !ParseIpv4(ip, &addr.sin_addr)) {
       status_ = "请输入房主的 IPv4 地址";
       return;
     }
     seat_ = host ? 0 : 1;
     address_ = ip;
     socket_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (socket_ == INVALID_SOCKET || !NonBlocking(socket_)) {
+    if (socket_ == kInvalidSocket || !SetNonBlocking(socket_)) {
       return Fail("无法创建套接字");
     }
     auto* address = reinterpret_cast<sockaddr*>(&addr);
     if (host) {
+      // Linux 上 TIME_WAIT 会阻止立即重绑监听端口，Windows 上同样允许复用。
+      int reuse = 1;
+      setsockopt(socket_, SOL_SOCKET, SO_REUSEADDR,
+                 reinterpret_cast<const char*>(&reuse), sizeof(reuse));
       if (bind(socket_, address, sizeof(addr)) || listen(socket_, 1)) {
         return Fail("无法建房，请检查端口 37641 是否被占用");
       }
@@ -77,7 +154,7 @@ class Room {
     } else {
       if (connect(socket_, address, sizeof(addr)) == 0) {
         Handshake();
-      } else if (WSAGetLastError() == WSAEWOULDBLOCK) {
+      } else if (IsWouldBlock(LastSocketError())) {
         state_ = State::kConnecting;
         status_ = "正在连接房主";
       } else {
@@ -102,14 +179,14 @@ class Room {
   void Poll(float dt) {
     if (idle() || state_ == State::kClosed) return;
     if (state_ == State::kListening) {
-      SOCKET peer = accept(socket_, nullptr, nullptr);
-      if (peer == INVALID_SOCKET) {
-        if (WSAGetLastError() != WSAEWOULDBLOCK) Fail("接收连接失败");
+      SocketHandle peer = accept(socket_, nullptr, nullptr);
+      if (peer == kInvalidSocket) {
+        if (!IsWouldBlock(LastSocketError())) Fail("接收连接失败");
         return;
       }
       Close();
       socket_ = peer;
-      if (!NonBlocking(socket_)) return Fail("连接初始化失败");
+      if (!SetNonBlocking(socket_)) return Fail("连接初始化失败");
       Handshake();
     }
     if (state_ == State::kConnecting || state_ == State::kHello || state_ == State::kReplay) {
@@ -117,15 +194,9 @@ class Room {
       if (elapsed_ > 10) return Fail("连接超时，请检查 IP 和防火墙");
     }
     if (state_ == State::kConnecting) {
-      fd_set out, errors;
-      FD_ZERO(&out);
-      FD_ZERO(&errors);
-      FD_SET(socket_, &out);
-      FD_SET(socket_, &errors);
-      timeval wait{};
-      int n = select(0, nullptr, &out, &errors, &wait);
-      if (n < 0 || FD_ISSET(socket_, &errors)) return Fail("连接失败，请先建房");
-      if (!n) return;
+      const int ready = CheckConnect(socket_);
+      if (ready < 0) return Fail("连接失败，请先建房");
+      if (!ready) return;
       Handshake();
     }
     if (online()) {
@@ -140,7 +211,7 @@ class Room {
     // 每条指令固定一字节，TCP 合并发送时也逐条处理
     char buf[1024];
     const int n = recv(socket_, buf, sizeof(buf), 0);
-    if (n < 0 && WSAGetLastError() == WSAEWOULDBLOCK) {
+    if (n < 0 && IsWouldBlock(LastSocketError())) {
       // 先读已到达的心跳，避免窗口恢复后因一次大 dt 误判。
       if (online() && silence_ > 20) {
         Fail("20 秒未收到响应，请房主先恢复房间");
@@ -166,10 +237,6 @@ class Room {
 
  private:
   enum class State { kIdle, kListening, kConnecting, kHello, kReplay, kOnline, kClosed };
-  static bool NonBlocking(SOCKET s) {
-    u_long mode = 1;
-    return ioctlsocket(s, FIONBIO, &mode) == 0;
-  }
   void Record(int seat, char cmd) {
     if (seat_ != 0) return;
     // 每条记录固定两字节，座位在前。完整对局结束后仍可在同一房间再战。
@@ -269,8 +336,8 @@ class Room {
   }
 
   void Close() {
-    if (socket_ != INVALID_SOCKET) closesocket(socket_);
-    socket_ = INVALID_SOCKET;
+    if (socket_ != kInvalidSocket) CloseSocket(socket_);
+    socket_ = kInvalidSocket;
   }
   void Fail(const char* why) {
     Close();
@@ -279,8 +346,9 @@ class Room {
   }
   bool Flush() {
     if (pending_.empty()) return true;
-    int n = send(socket_, pending_.data(), static_cast<int>(pending_.size()), 0);
-    if (n < 0 && WSAGetLastError() == WSAEWOULDBLOCK) return true;
+    int n = static_cast<int>(
+        send(socket_, pending_.data(), static_cast<int>(pending_.size()), 0));
+    if (n < 0 && IsWouldBlock(LastSocketError())) return true;
     if (n <= 0) {
       Fail("发送失败，请房主先恢复房间");
       return false;
@@ -288,7 +356,7 @@ class Room {
     pending_.erase(0, n);
     return true;
   }
-  SOCKET socket_ = INVALID_SOCKET;
+  SocketHandle socket_ = kInvalidSocket;
   State state_ = State::kIdle;
   bool started_ = false;
   int seat_ = 0;

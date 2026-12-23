@@ -80,25 +80,31 @@ class Match {
     const char* name;
     int cost;
     const char* effect;
-    int damage = 0;
-    int shield = 0;
-    int poison = 0;
-    bool team = false;
-    int heal = 0;
+    int damage;
+    int shield;
+    int poison;
+    bool team;
+    int heal;
 
     combat::CardKind kind() const {
       return damage ? combat::CardKind::kActive : combat::CardKind::kSkill;
     }
   };
 
+  // 每个字段都写全：GCC 不接受类内静态数组对默认成员初始化器的前向引用。
   inline static constexpr std::array<CardSpec, 12> kCards{{
-      {"已使用", 0, ""}, {"打击", 1, "6伤", 6}, {"防御", 1, "6盾", 0, 6},
-      {"重击", 2, "14伤", 14}, {"守望", 2, "双方8盾", 0, 8, 0, true},
-      {"毒刃", 1, "4伤+1毒", 4, 0, 1}, {"破浪", 1, "12伤+4盾", 12, 4},
-      {"毒雾", 1, "7伤+3毒", 7, 0, 3}, {"援护", 1, "双方6盾", 0, 6, 0, true},
-      {"合击", 2, "18伤+双方3盾", 18, 3, 0, true},
+      {"已使用", 0, "", 0, 0, 0, false, 0},
+      {"打击", 1, "6伤", 6, 0, 0, false, 0},
+      {"防御", 1, "6盾", 0, 6, 0, false, 0},
+      {"重击", 2, "14伤", 14, 0, 0, false, 0},
+      {"守望", 2, "双方8盾", 0, 8, 0, true, 0},
+      {"毒刃", 1, "4伤+1毒", 4, 0, 1, false, 0},
+      {"破浪", 1, "12伤+4盾", 12, 4, 0, false, 0},
+      {"毒雾", 1, "7伤+3毒", 7, 0, 3, false, 0},
+      {"援护", 1, "双方6盾", 0, 6, 0, true, 0},
+      {"合击", 2, "18伤+双方3盾", 18, 3, 0, true, 0},
       {"生息", 1, "双方回血4", 0, 0, 0, true, 4},
-      {"疾刺", 0, "5伤+1毒", 5, 0, 1}}};
+      {"疾刺", 0, "5伤+1毒", 5, 0, 1, false, 0}}};
 
   static const char* Reward(const Player& p) {
     if (p.reward == 'H') return "休整";
