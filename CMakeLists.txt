@@ -42,6 +42,7 @@ set(GAME_SOURCE
     Classes/sandbox/map_library.cc
     Classes/ui/battle_layout.cc
     Classes/ui/card_view.cc
+    Classes/ui/hero_card.cc
     Classes/ui/horizontal_scroll_area.cc
     Classes/ui/hp_bar.cc
     Classes/ui/map_viewport.cc
