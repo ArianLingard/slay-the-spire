@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <new>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,6 +20,7 @@
 #include "run/run.h"
 #include "scenes/level_map_scene.h"
 #include "scenes/scene_manager.h"
+#include "ui/battle_layout.h"
 #include "ui/card_view.h"
 #include "ui/hp_bar.h"
 #include "ui/menu_button.h"
@@ -31,93 +33,25 @@ namespace {
 
 constexpr char kRefreshKey[] = "game_scene_refresh";
 constexpr char kRewardKey[] = "game_scene_rewards";
-constexpr float kHeroPanelX = 210.0f;
-constexpr float kHeroZoneWidth = 330.0f;
-constexpr float kHeroBarWidth = 280.0f;
-constexpr float kEnemyRegionCenterX = 830.0f;
-constexpr float kEnemyRegionWidth = 860.0f;
-constexpr float kEnemySlotSpacing = 280.0f;
-constexpr float kEnemyZoneWidth = 266.0f;
-constexpr float kEnemyBarWidth = 230.0f;
-constexpr float kPanelNameY = 450.0f;
-constexpr float kPanelBarY = 408.0f;
-constexpr float kPanelStatusY = 364.0f;
-constexpr float kZoneHeight = 150.0f;
-constexpr float kHandY = 130.0f;
-constexpr float kSelectedCardLift = 26.0f;
+// 面板和说明位置由 ui/battle_layout 与联机界面共用。
+using ui::kHeroBarWidth;
+using ui::kHeroPanelX;
+using ui::kHeroZoneWidth;
+using ui::kHandY;
+using ui::kNoteGap;
+using ui::kNoteMaxWidth;
+using ui::kNoteMinWidth;
+using ui::kNoteRaise;
+using ui::kNoteX;
+using ui::kPanelBarY;
+using ui::kPanelNameY;
+using ui::kPanelStatusY;
+using ui::kSelectedCardLift;
+using ui::kZoneHeight;
 constexpr std::size_t kVisibleLogLines = 4;
-constexpr float kNoteX = 24.0f;
-constexpr float kNoteGap = 12.0f;
-constexpr float kNoteMinWidth = 150.0f;
-constexpr float kNoteMaxWidth = 280.0f;
-constexpr float kNoteRaise = 150.0f;
 
-std::string IntentText(const combat::Intent& intent) {
-  switch (intent.kind) {
-    case combat::IntentKind::kAttack:
-      // A special attack names itself instead of the plain "attack".
-      return "意图：" + (intent.special.empty() ? std::string("攻击")
-                                                 : intent.special) +
-             " " + std::to_string(intent.value);
-    case combat::IntentKind::kDefend:
-      return "意图：防御 " + std::to_string(intent.value);
-    case combat::IntentKind::kUnknown:
-      break;
-  }
-  return "意图：未知";
-}
-
-// "力量 2    易伤 2    中毒 3" for the battle units that have statuses.
-std::string StatusText(const combat::Combatant& unit) {
-  const struct {
-    const char* name;
-    int stacks;
-  } marks[] = {
-      {"力量", unit.strength()},     {"敏捷", unit.dexterity()},
-      {"易伤", unit.vulnerable()},   {"虚弱", unit.weak()},
-      {"脆弱", unit.frail()},        {"中毒", unit.poison()},
-      {"灼烧", unit.burn()},         {"冰冻", unit.freeze()},
-      {"眩晕", unit.stun()},         {"固守", unit.fortify()},
-      {"专注", unit.focus()},        {"再生", unit.regeneration()},
-      {"荆棘", unit.thorns()},
-  };
-  std::string text;
-  for (const auto& mark : marks) {
-    if (mark.stacks <= 0) {
-      continue;
-    }
-    if (!text.empty()) {
-      text += "    ";
-    }
-    text += mark.name;
-    text += " " + std::to_string(mark.stacks);
-  }
-  const auto* enemy = dynamic_cast<const combat::Enemy*>(&unit);
-  if (enemy != nullptr && enemy->flying_layers() > 0) {
-    if (!text.empty()) text += "    ";
-    text += "飞行 " + std::to_string(enemy->flying_layers());
-  }
-  if (unit.poison_penalty()) text += "  中毒输出 -2";
-  if (unit.flow()) {
-    if (!text.empty()) {
-      text += "    ";
-    }
-    text += "心流";
-  }
-  if (unit.invincible()) {
-    if (!text.empty()) {
-      text += "    ";
-    }
-    text += "无敌";
-  }
-  if (unit.dodge_next_attack()) {
-    if (!text.empty()) {
-      text += "    ";
-    }
-    text += "闪避";
-  }
-  return text;
-}
+using ui::IntentText;
+using ui::StatusText;
 
 const char* RelicRank(const combat::RelicInfo& info) {
   if (info.starter) return "初始";
@@ -447,62 +381,16 @@ void GameScene::Refresh() {
   }
 }
 
-// Rebuilds one panel per living enemy, centered as a group. A defeated enemy
-// simply has no panel any more. The row is `kEnemyRegionWidth` wide: with
-// more enemies than fit at full size, every panel is scaled down evenly.
+// Rebuilds one panel per living enemy, centered as a group; the layout and
+// hit zones come from ui::BuildEnemyRow so co-op looks and clicks the same.
 void GameScene::RefreshEnemies(const combat::Card* selected) {
-  enemy_layer_->removeAllChildren();
-  const auto& enemies = battle_->enemies();
-  if (enemies.empty()) {
-    return;
+  std::optional<combat::TargetSide> side;
+  if (selected != nullptr) {
+    side = selected->target();
   }
-  const float count = static_cast<float>(enemies.size());
-  const float slot = std::min(kEnemySlotSpacing, kEnemyRegionWidth / count);
-  const float scale = slot / kEnemySlotSpacing;
-  for (std::size_t i = 0; i < enemies.size(); ++i) {
-    const combat::Enemy& enemy = *enemies[i];
-    const float x = kEnemyRegionCenterX +
-                    (static_cast<float>(i) - (count - 1.0f) / 2.0f) * slot;
-
-    // The panel is laid out around its health bar and scaled about it.
-    auto* panel = cocos2d::Node::create();
-    panel->setPosition(x, kPanelBarY);
-    panel->setScale(scale);
-    enemy_layer_->addChild(panel);
-
-    auto* zone = ui::TargetZone::Create(
-        cocos2d::Size(kEnemyZoneWidth, kZoneHeight),
-        [this, i]() { OnTargetClicked(combat::Target::OnEnemy(i)); });
-    if (zone != nullptr) {
-      if (selected != nullptr) {
-        zone->SetMode(selected->target() == combat::TargetSide::kEnemy
-                          ? ui::TargetZone::Mode::kValidTarget
-                          : ui::TargetZone::Mode::kInvalidTarget);
-      }
-      panel->addChild(zone);
-    }
-    ui::AddLabel(panel, enemy.name(), 32.0f, ui::TitleColor(),
-                 cocos2d::Vec2(0.0f, kPanelNameY - kPanelBarY));
-    auto* bar = ui::HpBar::Create(
-        cocos2d::Size(kEnemyBarWidth, ui::kHpBarHeight));
-    if (bar != nullptr) {
-      bar->SetValue(enemy.hp(), enemy.max_hp(), enemy.block());
-      panel->addChild(bar);
-    }
-    std::string enemy_status = IntentText(enemy.intent());
-    const std::string enemy_marks = StatusText(enemy);
-    if (!enemy_marks.empty()) {
-      enemy_status += "\n" + enemy_marks;
-    }
-    cocos2d::Label* intent_label =
-        ui::AddLabel(panel, battle_->IsOver() ? "" : enemy_status, 22.0f,
-                     ui::WarningColor(),
-                     cocos2d::Vec2(0.0f, kPanelStatusY - kPanelBarY));
-    if (intent_label != nullptr) {
-      intent_label->setLineBreakWithoutSpace(true);
-      intent_label->setMaxLineWidth(kEnemyZoneWidth);
-    }
-  }
+  ui::BuildEnemyRow(enemy_layer_, *battle_, side, [this](int index) {
+    OnTargetClicked(combat::Target::OnEnemy(index));
+  });
 }
 
 void GameScene::RefreshHand() {
@@ -526,26 +414,10 @@ void GameScene::RefreshHand() {
     hand_layer_->addChild(view);
   }
 
-  // The selected card's note goes to the left of the hand; a crowded hand
-  // leaves no room there, so the note moves above the hand's left end.
   const combat::Card* picked =
       selected_index_.has_value() ? battle_->deck().CardAt(*selected_index_)
                                   : nullptr;
-  if (picked != nullptr && !picked->note().empty()) {
-    const float hand_left = first_x - ui::kCardWidth / 2.0f;
-    const bool beside = hand_left - kNoteX - kNoteGap >= kNoteMinWidth;
-    const float width =
-        beside ? std::min(kNoteMaxWidth, hand_left - kNoteX - kNoteGap)
-               : kNoteMaxWidth;
-    auto* note = ui::AddLeftLabel(
-        hand_layer_, picked->name() + "\n" + picked->note(),
-        ui::kSmallFontSize, ui::TextColor(),
-        cocos2d::Vec2(kNoteX, beside ? kHandY : kHandY + kNoteRaise));
-    if (note != nullptr) {
-      note->setMaxLineWidth(width);
-      note->setAlignment(cocos2d::TextHAlignment::LEFT);
-    }
-  }
+  ui::AddHandNote(hand_layer_, picked, first_x);
 }
 
 void GameScene::ShowResultOverlay() {

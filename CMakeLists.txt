@@ -40,6 +40,7 @@ set(GAME_SOURCE
     Classes/sandbox/enemy_catalog.cc
     Classes/sandbox/map_def.cc
     Classes/sandbox/map_library.cc
+    Classes/ui/battle_layout.cc
     Classes/ui/card_view.cc
     Classes/ui/horizontal_scroll_area.cc
     Classes/ui/hp_bar.cc

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "lan_room.h"
 #include "run/hero_roster.h"
 #include "scenes/scene_manager.h"
+#include "ui/battle_layout.h"
 #include "ui/card_view.h"
 #include "ui/hp_bar.h"
 #include "ui/scene_widgets.h"
@@ -30,49 +32,14 @@ using cocos2d::Vec2;
 using Game = coop::Game;
 using Phase = coop::GamePhase;
 
-// 与单机战斗界面相同的状态文字。
-std::string StatusText(const combat::Combatant& unit) {
-  const struct {
-    const char* name;
-    int stacks;
-  } marks[] = {
-      {"力量", unit.strength()},     {"敏捷", unit.dexterity()},
-      {"易伤", unit.vulnerable()},   {"虚弱", unit.weak()},
-      {"脆弱", unit.frail()},        {"中毒", unit.poison()},
-      {"灼烧", unit.burn()},         {"冰冻", unit.freeze()},
-      {"眩晕", unit.stun()},         {"固守", unit.fortify()},
-      {"专注", unit.focus()},        {"再生", unit.regeneration()},
-      {"荆棘", unit.thorns()},
-  };
-  std::string text;
-  for (const auto& mark : marks) {
-    if (mark.stacks <= 0) continue;
-    if (!text.empty()) text += "  ";
-    text += std::string(mark.name) + " " + std::to_string(mark.stacks);
-  }
-  const auto* enemy = dynamic_cast<const combat::Enemy*>(&unit);
-  if (enemy != nullptr && enemy->flying_layers() > 0) {
-    if (!text.empty()) text += "  ";
-    text += "飞行 " + std::to_string(enemy->flying_layers());
-  }
-  if (unit.poison_penalty()) text += "  中毒输出 -2";
-  if (unit.flow()) text += "  心流";
-  if (unit.invincible()) text += "  无敌";
-  if (unit.dodge_next_attack()) text += "  闪避";
-  return text;
-}
+// 敌人意图、状态文字与面板布局都来自 ui/battle_layout，与单机 GameScene 共用。
+using ui::IntentText;
+using ui::StatusText;
 
-std::string IntentText(const combat::Intent& intent) {
-  const std::string name =
-      intent.special.empty() ? std::string() : intent.special + " ";
-  if (intent.kind == combat::IntentKind::kAttack) {
-    return "意图：攻击 " + std::to_string(intent.value) + "（" + name + "）";
-  }
-  if (intent.kind == combat::IntentKind::kDefend) {
-    return "意图：防御 " + std::to_string(intent.value);
-  }
-  return "意图：未知";
-}
+constexpr std::size_t kVisibleLogLines = 4;
+
+// 两个英雄在左侧上下排布，整体以单机英雄面板的纵坐标为中心。
+constexpr float kHeroBarY[2] = {488.0f, 328.0f};
 
 }  // namespace
 
@@ -97,14 +64,18 @@ bool MultiplayerScene::Init() {
     int page = 0;
     int selected = -1;    // 当前选中的手牌
     int pending_reward = -1;
-    int hand_sig = -1;
-    int enemy_sig = -1;
+    std::string hand_sig;
+    std::string enemy_sig;
+    std::string hero_sig;
     int map_sig = -1;
     int reward_sig = -1;
+    std::string local_warning;  // 本机点击未生效时的提示
+    bool play_failed = false;   // 本机出牌被拒（用警示色显示）
     float delay = 0;
   };
   auto ui = std::make_shared<UiState>();
-  ui::AddLeftLabel(this, "双人协作  /  烬河渡口", 34, ui::TitleColor(), {44, 678});
+  auto title =
+      ui::AddLeftLabel(this, "双人协作  /  烬河渡口", 34, ui::TitleColor(), {44, 678});
   auto status = ui::AddLabel(this, "", 21, ui::EnergyColor(), {640, 640});
   ui::AddSizedButton(this, "返回主菜单", {150, 42}, {1190, 678},
                      []() { GoTo(SceneId::kMainMenu); }, 20);
@@ -162,45 +133,80 @@ bool MultiplayerScene::Init() {
   map->addChild(map_layer);
   map->setVisible(false);
 
-  // ---- 战斗：双英雄共用单机的 Battle ----
+  // ---- 战斗：双英雄共用单机的 Battle，布局同单机 GameScene ----
   auto field = cocos2d::Node::create();
   addChild(field);
-  std::array<ui::HpBar*, 2> hero_bars{};
-  std::array<cocos2d::Label*, 2> hero_names{};
-  std::array<cocos2d::Label*, 2> hero_status{};
-  for (int i = 0; i < 2; ++i) {
-    const float y = i == 0 ? 560.0f : 415.0f;
-    hero_names[i] = ui::AddLabel(field, "", 24, ui::TitleColor(), {160, y});
-    hero_bars[i] = ui::HpBar::Create({280, 22});
-    if (!hero_names[i] || !hero_bars[i]) return false;
-    hero_bars[i]->setPosition(160, y - 30);
-    field->addChild(hero_bars[i]);
-    hero_status[i] = ui::AddLabel(field, "", 17, ui::EnergyColor(),
-                                  {160, y - 58});
-    if (!hero_status[i]) return false;
-    hero_status[i]->setLineBreakWithoutSpace(true);
-    hero_status[i]->setMaxLineWidth(290);
-  }
+  // 点击敌人或英雄面板直接出牌（替代目标按钮）。
+  auto click_target = [room, ui](bool on_hero, int enemy_index) {
+    const combat::Battle* battle = room->match().battle();
+    if (battle == nullptr) return;
+    const int me = room->seat();
+    if (!room->online() ||
+        battle->phase() != combat::BattlePhase::kPlayerTurn ||
+        battle->active_seat() != me) {
+      return;
+    }
+    ui->play_failed = false;
+    ui->local_warning.clear();
+    if (battle->awaiting_redraw(me)) {
+      ui->local_warning = "请先点击一张手牌重抽";
+      return;
+    }
+    const combat::Card* card =
+        ui->selected >= 0
+            ? battle->deck(me).CardAt(static_cast<std::size_t>(ui->selected))
+            : nullptr;
+    if (card == nullptr) {
+      ui->local_warning = "请先选择一张手牌，再点击目标";
+      return;
+    }
+    // 与单机 TryPlayCard 的提示一致，点错目标不会出牌。
+    if (on_hero && card->target() != combat::TargetSide::kHero) {
+      ui->play_failed = true;
+      ui->local_warning = "「" + card->name() + "」只能对敌人使用";
+      return;
+    }
+    if (!on_hero && card->target() != combat::TargetSide::kEnemy) {
+      ui->play_failed = true;
+      ui->local_warning = "「" + card->name() + "」只能对自己使用";
+      return;
+    }
+    const bool sent =
+        on_hero ? room->Act(Game::PlayCommand(ui->selected, 0))
+                : room->Act(Game::PlayCommand(ui->selected, enemy_index));
+    if (sent) {
+      ui->selected = -1;
+      return;
+    }
+    const combat::Battle* after = room->match().battle();
+    const std::string reason =
+        after != nullptr ? after->last_message() : std::string();
+    ui->play_failed = true;
+    ui->local_warning = reason.empty() ? room->status() : reason;
+  };
+  auto hero_layer = cocos2d::Node::create();
+  field->addChild(hero_layer);
   auto enemy_layer = cocos2d::Node::create();
   field->addChild(enemy_layer);
-  auto target_layer = cocos2d::Node::create();
-  field->addChild(target_layer);
   auto hand_layer = cocos2d::Node::create();
   field->addChild(hand_layer);
-  auto note_label = ui::AddLeftLabel(field, "", 18, ui::TextColor(), {30, 330});
-  if (!note_label) return false;
-  note_label->setAnchorPoint({0, 1});
-  note_label->setLineBreakWithoutSpace(true);
-  note_label->setMaxLineWidth(330);
-  auto message = ui::AddLabel(field, "", 21, ui::TextColor(), {640, 318});
-  auto log_label = ui::AddLabel(field, "", 17, ui::MutedTextColor(), {470, 105});
+  auto message = ui::AddLabel(field, "", ui::kBodyFontSize, ui::TextColor(),
+                              {640, 300});
+  auto log_label = ui::AddLabel(field, "", ui::kSmallFontSize,
+                                ui::MutedTextColor(), {30, 700});
   if (!log_label) return false;
   log_label->setAnchorPoint({0, 1});
   log_label->setLineBreakWithoutSpace(true);
-  log_label->setMaxLineWidth(520);
-  auto piles = ui::AddLabel(field, "", 18, ui::MutedTextColor(), {640, 46});
-  auto end = ui::AddSizedButton(field, "结束行动", {190, 62}, {1110, 120},
-      [room]() { room->Act('E'); }, 24);
+  log_label->setMaxLineWidth(620);
+  auto piles = ui::AddLabel(field, "", ui::kBodyFontSize,
+                            ui::MutedTextColor(), {640, 260});
+  auto end = ui::AddSizedButton(field, "结束行动", {200, 56}, {1150, 50},
+      [room, ui]() {
+        ui->selected = -1;
+        ui->local_warning.clear();
+        ui->play_failed = false;
+        room->Act('E');
+      }, 24);
   if (!message || !piles || !end) return false;
   field->setVisible(false);
 
@@ -332,7 +338,8 @@ bool MultiplayerScene::Init() {
     const bool show_lobby = !reading && phase == Phase::kLobby;
     lobby->setVisible(show_lobby);
     map->setVisible(!reading && phase == Phase::kMap);
-    field->setVisible(!reading && phase == Phase::kBattle);
+    const bool show_battle = !reading && phase == Phase::kBattle;
+    field->setVisible(show_battle);
     reward->setVisible(!reading && phase == Phase::kRewards);
     result->setVisible(!reading && (phase == Phase::kVictory ||
                                     phase == Phase::kDefeat));
@@ -403,14 +410,26 @@ bool MultiplayerScene::Init() {
     }
 
     // 战斗
-    if (!reading && phase == Phase::kBattle && game.battle() != nullptr) {
+    if (title) title->setVisible(!show_battle);
+    if (show_battle && game.battle() != nullptr) {
       const combat::Battle& battle = *game.battle();
       const int active = battle.active_seat();
-      const int my_turn = active == me ? 1 : 0;
-      const combat::Deck& active_deck = battle.deck(active);
+      const bool my_turn = active == me && battle.phase() ==
+                                              combat::BattlePhase::kPlayerTurn;
+      const combat::Deck& my_deck = battle.deck(me);
+      const bool redraw = battle.awaiting_redraw(me);
+      const combat::Card* picked =
+          ui->selected >= 0 &&
+                  my_deck.CardAt(static_cast<std::size_t>(ui->selected)) !=
+                      nullptr
+              ? my_deck.CardAt(static_cast<std::size_t>(ui->selected))
+              : nullptr;
+      if (picked == nullptr) ui->selected = -1;
+
+      // ---- 左侧：两个英雄面板，可点击作为目标 ----
+      std::string hero_sig;
       for (int i = 0; i < 2; ++i) {
         const combat::Hero& hero = battle.hero(i);
-        hero_bars[i]->SetValue(hero.hp(), hero.max_hp(), hero.block());
         std::string text = "能量 " + std::to_string(hero.energy()) + "/" +
                            std::to_string(hero.base_energy());
         const std::string marks = StatusText(hero);
@@ -419,183 +438,194 @@ bool MultiplayerScene::Init() {
             battle.phase() == combat::BattlePhase::kPlayerTurn) {
           text += "\n无法使用主动牌";
         }
-        hero_status[i]->setString(text);
+        hero_sig += std::string(i ? "队友 · " : "房主 · ") + hero.name() +
+                    (active == i && battle.phase() ==
+                                        combat::BattlePhase::kPlayerTurn
+                        ? "  ← 行动中"
+                        : "") +
+                    "|" + std::to_string(hero.hp()) + "/" +
+                    std::to_string(hero.max_hp()) + "/" +
+                    std::to_string(hero.block()) + "|" + text + "\n";
       }
-      hero_names[0]->setString("房主 · " + battle.hero(0).name() +
-          (active == 0 && battle.phase() == combat::BattlePhase::kPlayerTurn
-               ? "  ← 行动中" : ""));
-      hero_names[1]->setString("队友 · " + battle.hero(1).name() +
-          (active == 1 && battle.phase() == combat::BattlePhase::kPlayerTurn
-               ? "  ← 行动中" : ""));
+      hero_sig += std::string("s") + std::to_string(ui->selected) +
+                  (my_turn ? "t" : "f") + (redraw ? "r" : "n") +
+                  (online ? "o" : "x") +
+                  std::to_string(static_cast<int>(battle.phase()));
+      const auto hero_mode = [&](int index) {
+        if (!my_turn || picked == nullptr || redraw) {
+          return ui::TargetZone::Mode::kIdle;
+        }
+        return picked->target() == combat::TargetSide::kHero && active == index
+                   ? ui::TargetZone::Mode::kValidTarget
+                   : ui::TargetZone::Mode::kInvalidTarget;
+      };
+      if (hero_sig != ui->hero_sig) {
+        ui->hero_sig = hero_sig;
+        hero_layer->removeAllChildren();
+        for (int i = 0; i < 2; ++i) {
+          const combat::Hero& hero = battle.hero(i);
+          std::string text = "能量 " + std::to_string(hero.energy()) + "/" +
+                             std::to_string(hero.base_energy());
+          const std::string marks = StatusText(hero);
+          if (!marks.empty()) text += "\n" + marks;
+          if (battle.attack_locked(i) &&
+              battle.phase() == combat::BattlePhase::kPlayerTurn) {
+            text += "\n无法使用主动牌";
+          }
+          const std::string name =
+              std::string(i ? "队友 · " : "房主 · ") + hero.name() +
+              (active == i && battle.phase() == combat::BattlePhase::kPlayerTurn
+                   ? "  ← 行动中"
+                   : "");
+          auto* panel = ui::CreateUnitPanel(
+              hero_layer, hero, name, text, ui::kHeroBarWidth,
+              ui::kHeroZoneWidth, 34.0f, ui::kBodyFontSize, ui::EnergyColor(),
+              hero_mode(i), [click_target, i, active]() {
+                // 辅助牌只作用于当前行动的英雄，另一个面板不响应。
+                if (i == active) click_target(true, 0);
+              });
+          if (panel == nullptr) continue;
+          panel->setPosition(ui::kHeroPanelX, kHeroBarY[i]);
+        }
+      }
 
+      // ---- 右上：敌人面板，直接点击敌人出牌 ----
       const auto& enemies = battle.enemies();
-      int enemy_sig = static_cast<int>(enemies.size()) * 17 + battle.turn() * 3 +
-                      (battle.IsOver() ? 1 : 0) + ui->selected * 7;
+      std::string enemy_sig = battle.IsOver() ? "o" : "-";
+      enemy_sig += std::string("s") + std::to_string(ui->selected) +
+                   (my_turn ? "t" : "f") + (redraw ? "r" : "n");
       for (const auto& enemy : enemies) {
-        enemy_sig = enemy_sig * 13 + enemy->hp() * 5 + enemy->block() * 3 +
-                    enemy->poison() * 7 + enemy->burn() * 11 +
-                    enemy->stun() * 17 + enemy->freeze() * 19 +
-                    enemy->vulnerable() * 23 + enemy->intent().value +
-                    enemy->flying_layers() * 29;
+        enemy_sig += "|" + enemy->name() + ":" +
+                     std::to_string(enemy->hp()) + "/" +
+                     std::to_string(enemy->max_hp()) + "/" +
+                     std::to_string(enemy->block()) + "/" +
+                     std::to_string(enemy->intent().value) +
+                     std::to_string(static_cast<int>(enemy->intent().kind)) +
+                     enemy->intent().special + ":" + StatusText(*enemy);
       }
       if (enemy_sig != ui->enemy_sig) {
         ui->enemy_sig = enemy_sig;
-        enemy_layer->removeAllChildren();
-        const float count = static_cast<float>(enemies.size());
-        const float slot = std::min(190.0f, 720.0f / count);
-        const float scale = slot / 190.0f;
-        for (std::size_t i = 0; i < enemies.size(); ++i) {
-          const combat::Enemy& enemy = *enemies[i];
-          const float x = 890.0f +
-              (static_cast<float>(i) - (count - 1.0f) / 2.0f) * slot;
-          auto* cell = cocos2d::Node::create();
-          cell->setPosition(x, 540);
-          cell->setScale(scale);
-          enemy_layer->addChild(cell);
-          auto* name = ui::AddLabel(cell, enemy.name(), 25, ui::TitleColor(),
-                                    {0, 40});
-          auto* bar = ui::HpBar::Create({176, 20});
-          if (bar != nullptr) {
-            bar->SetValue(enemy.hp(), enemy.max_hp(), enemy.block());
-            cell->addChild(bar);
-          }
-          std::string text = battle.IsOver() ? std::string()
-                                              : IntentText(enemy.intent());
-          const std::string marks = StatusText(enemy);
-          if (!marks.empty()) text += "\n" + marks;
-          auto* label = ui::AddLabel(cell, text, 17, ui::WarningColor(),
-                                     {0, -50});
-          if (label != nullptr) {
-            label->setLineBreakWithoutSpace(true);
-            label->setMaxLineWidth(180);
-          }
-          (void)name;
+        std::optional<combat::TargetSide> side;
+        if (my_turn && picked != nullptr && !redraw) {
+          side = picked->target();
         }
+        ui::BuildEnemyRow(enemy_layer, battle, side,
+                          [click_target](int index) {
+                            click_target(false, index);
+                          });
       }
 
-      // 选中的手牌和目标按钮
-      const combat::Card* picked = ui->selected >= 0
-          ? active_deck.CardAt(static_cast<std::size_t>(ui->selected))
-          : nullptr;
-      if (picked == nullptr || ui->selected >= active_deck.hand_size()) {
-        ui->selected = -1;
-      }
-      target_layer->removeAllChildren();
-      if (my_turn && picked != nullptr && !battle.awaiting_redraw(me) &&
-          battle.phase() == combat::BattlePhase::kPlayerTurn) {
-        if (picked->target() == combat::TargetSide::kHero) {
-          ui::AddSizedButton(target_layer, "对自己使用", {210, 54}, {890, 350},
-                             [room, slot = ui->selected]() {
-                               room->Act(Game::PlayCommand(slot, 0));
-                             }, 22);
-        } else {
-          for (std::size_t j = 0; j < enemies.size(); ++j) {
-            const float x = 890.0f +
-                (static_cast<float>(j) - (static_cast<float>(enemies.size()) -
-                                          1.0f) / 2.0f) *
-                    std::min(190.0f, 720.0f / static_cast<float>(enemies.size()));
-            ui::AddSizedButton(target_layer,
-                               "攻击 " + enemies[j]->name(), {172, 52}, {x, 350},
-                               [room, slot = ui->selected,
-                                j]() {
-                                 room->Act(Game::PlayCommand(
-                                     slot, static_cast<int>(j)));
-                               }, 20);
-          }
-        }
-      }
-
-      // 手牌：行动方的手牌；只有自己回合可以点击。
-      int hand_sig = battle.turn() * 131 + (active + 1) * 17 + my_turn * 5 +
-                     ui->selected * 3 + (battle.awaiting_redraw(me) ? 1 : 0);
-      for (std::size_t i = 0; i < active_deck.hand().size(); ++i) {
-        const combat::Card& card = *active_deck.hand()[i];
-        hand_sig = hand_sig * 7 + static_cast<int>(card.cost()) * 3 +
-                   (static_cast<int>(i) == ui->selected ? 2 : 0) +
-                   (active_deck.hand()[i] != nullptr ? 1 : 0);
+      // ---- 下方：自己的手牌，只有轮到自己时可以点击 ----
+      std::string hand_sig = std::string(my_turn ? "t" : "f") +
+                             (redraw ? "r" : "n") +
+                             std::to_string(ui->selected) +
+                             std::to_string(static_cast<int>(battle.phase()));
+      for (std::size_t i = 0; i < my_deck.hand().size(); ++i) {
+        const combat::Card* card = my_deck.hand()[i].get();
+        if (card == nullptr) continue;
+        const bool locked = battle.attack_locked(me) &&
+                            card->kind() == combat::CardKind::kActive;
+        hand_sig += "|" + card->name() + ":" + std::to_string(card->cost()) +
+                    (my_deck.hand()[i] != nullptr ? "1" : "0") +
+                    (battle.hero(me).CanAfford(card->cost()) && !locked ? "u"
+                                                                        : "d");
       }
       if (hand_sig != ui->hand_sig) {
         ui->hand_sig = hand_sig;
         hand_layer->removeAllChildren();
-        const auto& shown_hand = active_deck.hand();
-        const float spacing = std::min(ui::kCardSpacing, 860.0f /
-                                       std::max(1, static_cast<int>(shown_hand.size())));
-        const float first_x = 640.0f -
-            spacing * (static_cast<float>(shown_hand.size()) - 1) / 2.0f;
+        const auto& shown_hand = my_deck.hand();
+        const float spacing =
+            std::min(ui::kCardSpacing,
+                     860.0f / std::max(1, static_cast<int>(shown_hand.size())));
+        const float first_x =
+            640.0f - spacing * (static_cast<float>(shown_hand.size()) - 1) /
+                         2.0f;
         for (std::size_t i = 0; i < shown_hand.size(); ++i) {
           const combat::Card& card = *shown_hand[i];
-          const bool is_me = active == me;
-          const bool selected = is_me && static_cast<int>(i) == ui->selected;
-          const bool locked = is_me && battle.attack_locked(me) &&
+          const bool selected = my_turn &&
+                                static_cast<int>(i) == ui->selected;
+          const bool locked = battle.attack_locked(me) &&
                               card.kind() == combat::CardKind::kActive;
-          const bool redraw = is_me && battle.awaiting_redraw(me);
-          const bool usable = is_me &&
+          const bool usable = my_turn &&
               (redraw || (battle.hero(me).CanAfford(card.cost()) && !locked));
           auto* view = ui::CardView::Create(card, usable, selected,
-              [room, ui, i, is_me, redraw, active = active]() {
-                if (!is_me || room->seat() != active) return;
-                if (redraw) {
-                  room->Act(Game::RedrawCommand(static_cast<int>(i)));
+              [room, ui, i]() {
+                const int seat = room->seat();
+                const combat::Battle* b = room->match().battle();
+                if (!room->online() || b == nullptr) return;
+                if (b->phase() != combat::BattlePhase::kPlayerTurn ||
+                    b->active_seat() != seat) {
+                  return;
+                }
+                ui->play_failed = false;
+                ui->local_warning.clear();
+                if (b->awaiting_redraw(seat)) {
+                  if (!room->Act(Game::RedrawCommand(static_cast<int>(i)))) {
+                    const combat::Battle* after = room->match().battle();
+                    ui->play_failed = true;
+                    ui->local_warning =
+                        after != nullptr ? after->last_message()
+                                         : std::string();
+                  }
                   return;
                 }
                 ui->selected = ui->selected == static_cast<int>(i)
-                                   ? -1 : static_cast<int>(i);
+                                   ? -1
+                                   : static_cast<int>(i);
               });
           if (view == nullptr) continue;
           view->setScale(spacing / ui::kCardSpacing);
           view->setPosition(first_x + spacing * i,
-                            is_me && selected ? 160.0f : 140.0f);
+                            ui::kHandY + (selected ? ui::kSelectedCardLift
+                                                   : 0.0f));
           hand_layer->addChild(view);
         }
-        ui->hand_sig = hand_sig;
+        ui::AddHandNote(hand_layer, picked, first_x);
       }
+
+      // ---- 左上角日志、中央提示、牌堆 ----
+      std::string log_text;
+      for (const std::string& line : battle.log().Last(kVisibleLogLines)) {
+        log_text += line + "\n";
+      }
+      log_label->setString(log_text);
 
       std::string message_text;
       bool warning = false;
       if (!online) {
         message_text = "连接已断开：房主先点「恢复房间」，队友再点「重新连接」";
         warning = true;
-      } else if (active != me) {
-        message_text = "等待对方结束行动";
-      } else if (battle.phase() == combat::BattlePhase::kPlayerTurn &&
-                 battle.awaiting_redraw(me)) {
-        message_text = "请点击一张手牌重抽（弃掉该牌并抽一张）";
-      } else if (picked != nullptr) {
-        message_text = "已选择「" + picked->name() + "」：请点击" +
-            std::string(picked->target() == combat::TargetSide::kEnemy
-                            ? "敌人" : "自己") +
-            "的目标（再点一次该牌取消）";
+      } else if (!ui->local_warning.empty()) {
+        message_text = ui->local_warning;
+        warning = true;
       } else if (battle.IsOver()) {
         message_text = battle.last_message();
       } else if (!my_turn) {
-        message_text = "等待队友行动";
+        message_text = "等待对方结束行动";
+      } else if (redraw) {
+        message_text = "请点击一张手牌重抽（弃掉该牌并抽一张）";
+      } else if (picked != nullptr && !ui->play_failed) {
+        message_text = "已选择「" + picked->name() + "」：请点击" +
+                       (picked->target() == combat::TargetSide::kEnemy
+                            ? "一个敌人"
+                            : "自己") +
+                       "作为目标（再点一次该牌取消）";
       } else {
         message_text = battle.last_message();
       }
       message->setTextColor(warning ? ui::WarningColor() : ui::TextColor());
       message->setString(message_text);
-      std::string note_text;
-      if (picked != nullptr) {
-        note_text = picked->name() + "\n" + picked->Description();
-        if (!picked->note().empty()) note_text += "\n" + picked->note();
-      }
-      note_label->setString(note_text);
       piles->setString(
-          "抽牌堆 " + std::to_string(active_deck.draw_pile_size()) +
-          "    弃牌堆 " + std::to_string(active_deck.discard_pile_size()) +
-          "    消耗堆 " + std::to_string(active_deck.exhaust_pile_size()));
-      std::string log_text;
-      for (const std::string& line : battle.log().Last(3)) {
-        log_text += line + "\n";
-      }
-      log_label->setString(log_text);
-      end->setVisible(my_turn == 1 && online);
-      end->SetEnabled(my_turn == 1 && online &&
-          battle.phase() == combat::BattlePhase::kPlayerTurn &&
-          !battle.awaiting_redraw(me));
+          "抽牌堆 " + std::to_string(my_deck.draw_pile_size()) +
+          "    弃牌堆 " + std::to_string(my_deck.discard_pile_size()) +
+          "    消耗堆 " + std::to_string(my_deck.exhaust_pile_size()));
+      end->setVisible(my_turn && online);
+      end->SetEnabled(my_turn && online && !redraw);
     } else {
-      ui->hand_sig = -1;
-      ui->enemy_sig = -1;
+      ui->hand_sig.clear();
+      ui->enemy_sig.clear();
+      ui->hero_sig.clear();
+      ui->selected = -1;
     }
 
     // 奖励选择

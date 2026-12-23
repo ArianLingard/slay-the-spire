@@ -240,4 +240,4 @@ docs/        设计文档与代码风格指南
 
 双人合作直接复用单机主线「第一章 · 烬河渡口」：两名玩家各选一名单机预设英雄，共用一个地图、敌人和奖励池；战斗是 `combat::Battle` 的双英雄模式，`run` 的初始卡组、初始遗物、奖励牌、遗物掉落和金币函数也全部共用。连接中断时保留原窗口，房主点「恢复房间」，队友再点「重新连接」。两人各自管理生命、护盾、手牌、能量、牌组和遗物，任一英雄倒下即失败。联机不读取单机存档。请使用同一份新版程序。详见[双机准备、规则和核对步骤](docs/lan-coop.md)。
 
-本轮 AI 协助涉及 Classes/coop 下的 coop_game.h、coop_game.cc，Classes/combat 的多英雄 Battle 与敌人群体行动，Classes/run 导出的单机辅助函数，Classes/scenes 下的 lan_room.h、multiplayer_scene.cc，以及 tests/coop_test.cc、README 和联机说明。旧版联机专用代码留存在不提交的 archive/coop-legacy/ 目录。
+本轮 AI 协助涉及 Classes/coop 下的 coop_game.h、coop_game.cc，Classes/combat 的多英雄 Battle 与敌人群体行动，Classes/run 导出的单机辅助函数，Classes/ui/battle_layout.h/.cc（与单机共用的战斗界面布局）、Classes/scenes 下的 lan_room.h、multiplayer_scene.cc，以及 tests/coop_test.cc、README 和联机说明。旧版联机专用代码留存在不提交的 archive/coop-legacy/ 目录。

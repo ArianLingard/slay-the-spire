@@ -163,16 +163,18 @@ class Room {
     }
   }
 
-  void Act(char cmd) {
-    if (!online() || (match_.finished() && cmd != 'N')) return;
+  // 本机执行一条指令；返回是否被接受，拒绝原因在 status()。
+  bool Act(char cmd) {
+    if (!online() || (match_.finished() && cmd != 'N')) return false;
     if (!match_.Apply(seat_, cmd)) {
       status_ = match_.Refusal(seat_);
-      return;
+      return false;
     }
     Record(seat_, cmd);
     pending_ += cmd;
     status_ = "已连接";
     Flush();
+    return true;
   }
 
   void Poll(float dt) {

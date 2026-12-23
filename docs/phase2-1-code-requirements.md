@@ -868,7 +868,7 @@ class RelicManager {                              // 玩家已装备的遗物，
 - 房主保留 `journal_` 跨再战持续记录，所以同房再战后仍能断线恢复。
 - 旧版 `scenes/coop_match.h` 与旧 `multiplayer_scene.cc`、`coop_test.cc` 已移出仓库（留存在不提交的 `archive/coop-legacy/`）。
 
-**`MultiplayerScene`**（`multiplayer_scene.cc`）：Windows 与 Linux 都接 `Room`。联机大厅里输入房主 IPv4（默认 127.0.0.1），「创建房间」「加入房间」「恢复房间」「重新连接」调用 `Room::Open`/`Retry`；每 50 ms 轮询 `Poll` 并按 `match()` 重建界面：大厅五名英雄按钮与准备；地图按 `available_levels()` 画关卡按钮；战斗区画两个英雄面板（`HpBar`、名字、状态、当前行动方）、敌人面板（名字、`HpBar`、意图与状态）与目标按钮，手牌用 `CardView`（点选，再点目标出牌，大于 127 的指令字节由 `Room` 原样传输）、底部显示牌堆、最近日志与「结束行动」；奖励页把 3 张奖励牌以 `CardView` 展示并附说明、推荐理由与配合提示，确认/跳过发送 `'X'+index` 或 `'K'`；结算页显示通关或失败与「再来一局」；「遗物」「记录」为本地翻页查看。离开场景时释放套接字。
+**`MultiplayerScene`**（`multiplayer_scene.cc`）：Windows 与 Linux 都接 `Room`。联机大厅里输入房主 IPv4（默认 127.0.0.1），「创建房间」「加入房间」「恢复房间」「重新连接」调用 `Room::Open`/`Retry`；每 50 ms 轮询 `Poll` 并按 `match()` 重建界面：大厅五名英雄按钮与准备；地图按 `available_levels()` 画关卡按钮；战斗区与单机 `GameScene` 共用 `ui/battle_layout`（状态/意图文字、面板与手牌说明位置、`ui::CreateUnitPanel`、`ui::BuildEnemyRow`、`ui::AddHandNote`）：日志在左上角，两个英雄面板在左侧上下居中，右上敌人面板与左侧英雄面板都是 `TargetZone`，选中手牌后直接点击敌人或当前行动的英雄即可出牌（点错目标给出与单机相同的拒绝提示），不画额外目标按钮；手牌用 `CardView`（点选，大于 127 的指令字节由 `Room` 原样传输），选中牌的说明画在手牌正左侧，底部显示牌堆与「结束行动」；奖励页把 3 张奖励牌以 `CardView` 展示并附说明、推荐理由与配合提示，确认/跳过发送 `'X'+index` 或 `'K'`；结算页显示通关或失败与「再来一局」；「遗物」「记录」为本地翻页查看。离开场景时释放套接字。
 
 ---
 
