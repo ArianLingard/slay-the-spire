@@ -157,7 +157,7 @@ cmake --build build-cocos/win32 --config Release --target SpireEchoes --parallel
 - 敌人死亡立即胜利、不再行动；英雄死亡则失败。
 - 洗牌使用带种子的 `std::mt19937`，同一种子结果一致。
 
-详细设计见 `docs/phase2-1-code-requirements.md`（标题「第二阶段代码说明」，含 2.1–2.3）、`docs/phase2-4-heroes-decks.md`（2.4 英雄与卡组）、`docs/phase2-5-hero-selection.md`（2.5 横向选择与自定义英雄）、`docs/phase2-7-cards-heroes.md`（2.7 卡牌与英雄重做）与 `docs/glossary-and-mechanics.md`（当前名词与机制说明）。
+详细设计见 `docs/phase2-1-code-requirements.md`（标题「杀戮尖塔项目文档」，含 2.1–2.17）、`docs/phase2-4-heroes-decks.md`（2.4 英雄与卡组）、`docs/phase2-5-hero-selection.md`（2.5 横向选择与自定义英雄）、`docs/phase2-7-cards-heroes.md`（2.7 卡牌与英雄重做）与 `docs/glossary-and-mechanics.md`（当前名词与机制说明）。
 
 ## 菜单与场景
 
