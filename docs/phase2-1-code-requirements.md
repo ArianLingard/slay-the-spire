@@ -7,7 +7,7 @@
 > - 2.4–2.7 卡牌与英雄：图鉴卡牌与 4 套预设卡组、自定义卡组；状态系统（易伤、虚弱、中毒、灼烧、冰冻、眩晕、固守、专注、心流、荆棘等）；四名预设英雄与自定义英雄；敌人图册扩充到 7 种；沙盒地图编辑器改为拖放建点、拖线连接、同层换位。
 > - 2.8 闯关精进：选中卡牌在卡组页显示注释，恢复牌与装备牌两种新类别（2.9 已并入技能、消耗）；敌人分杂鱼怪、普通怪、精英怪、Boss怪四种标签并调整数值；战斗胜利后按标签发金币、给 3 张新卡可选，商店（原休息点）可用金币买补给；新增 3 张卡牌、猎人英雄，狂袭降为 1 费。
 > - 2.9 遗物与存档（现状）：卡牌改为主动（红）、被动（蓝）、技能（绿）、消耗（灰）四类；中毒、冰冻、固守不再跳过英雄回合；遗物系统（5 件初始遗物、15 件掉落遗物）、宝箱、商店上架设置；单机自动存档与「继续之前游戏」；战斗中可查看地图与遗物图鉴。
-> - 2.10 双人联机（Windows）：局域网 TCP 双人合作章节「烬河远征」，房主建房、队友加入，各选战士/护卫/刺客并同步出牌；五战路线与分支、各自开箱选遗物、营地奖励、双方再战与断线重放恢复（`Classes/scenes/coop_match.h`、`lan_room.h`、`multiplayer_scene.cc`）。单机新增主线「第一章 · 烬河渡口」（`MapLibrary::CreateChapter`）；甲壳虫半血反扑；战后推荐同时受职业偏好和已装备遗物影响；遗物图鉴显示本场触发记录。联机目前仅支持 Windows，单机之外的功能不读取单机存档和沙盒地图。文中凡标注「（2.2）」「（2.3）」「（2.7）」等的是该阶段新增或改动的部分。
+> - 2.10 双人联机（Windows 与 Linux，可跨平台）：局域网 TCP 双人合作章节「烬河远征」，房主建房、队友加入，各选战士/护卫/刺客并同步出牌；五战路线与分支、各自开箱选遗物、营地奖励、双方再战与断线重放恢复（`Classes/scenes/coop_match.h`、`lan_room.h`、`multiplayer_scene.cc`）。单机新增主线「第一章 · 烬河渡口」（`MapLibrary::CreateChapter`）；甲壳虫半血反扑；战后推荐同时受职业偏好和已装备遗物影响；遗物图鉴显示本场触发记录。联机两端可用 Windows 或 Linux 任意组合，单机之外的功能不读取单机存档和沙盒地图。文中凡标注「（2.2）」「（2.3）」「（2.7）」等的是该阶段新增或改动的部分。
 > 代码标准与命名遵循 `AGENTS.md` 指向的 Google C++ Style Guide（C++17）。所有新代码放在 `sts` 命名空间下，文件后缀 `.cc`/`.h`。
 
 ---
@@ -840,9 +840,9 @@ class RelicManager {                              // 玩家已装备的遗物，
 
 主菜单「开始单机游戏」进入单机页（`SceneId::kSinglePlayer`）：「新游戏」走选英雄、选地图；「继续之前游戏」恢复存档。存档文件为 `getWritablePath() + "single_player.sav"`，格式 `SPIRE-RUN-2`：英雄配置、当前生命、金币、力量药水、待进入的关卡、自带卡牌 id、剩余牌组 id、已通过关卡顺序、掉落遗物顺序，以及这局地图的文本（`MapLibrary::SerializeMap`），最后一行 `END`。存档点只在地图位置上：`SaveProgress` 在进入关卡、购买、领奖、开宝箱、回地图或主菜单时调用，战斗进行中不写（保留战前存档），通关或失败写 `FINISHED`；写入先写 `.tmp` 再改名，失败时页面提示。`Restore` 不重放奖励和战斗，只沿路线逐个 `CompleteLevel`，任何一项校验失败（版本、数值范围、卡牌 id、地图可玩性、路线可达）都返回空指针。读取兼容旧的 `SPIRE-RUN-1`（没有遗物行）。
 
-### 2.17 双人联机（`scenes/coop_match.h`、`scenes/lan_room.h`、`scenes/multiplayer_scene.cc`，2.10，仅 Windows）
+### 2.17 双人联机（`scenes/coop_match.h`、`scenes/lan_room.h`、`scenes/multiplayer_scene.cc`，2.10，Windows 与 Linux）
 
-联机把规则和网络分开：`sts::coop::Match` 是纯逻辑（不依赖 cocos2d 和 socket，可在 Linux 编译 `tests/coop_test.cc`），`Room` 只做 Winsock 非阻塞 TCP 收发，`MultiplayerScene` 只显示。玩家说明见 `docs/lan-coop.md`。
+联机把规则和网络分开：`sts::coop::Match` 是纯逻辑（不依赖 cocos2d 和 socket，可在 Linux 编译 `tests/coop_test.cc`），`Room` 只做非阻塞 TCP 收发（`#ifdef _WIN32` 用 Winsock，其他平台用 POSIX 套接字，接口由 `SocketHandle`、`SetNonBlocking`、`CheckConnect`、`ParseIpv4` 等小工具统一），`MultiplayerScene` 只显示，不区分平台。玩家说明见 `docs/lan-coop.md`。
 
 **`Match`**（`coop_match.h`）——五战章节「烬河远征」的状态机：
 
@@ -855,12 +855,12 @@ class RelicManager {                              // 玩家已装备的遗物，
 
 **`Room`**（`lan_room.h`）——局域网单队友连接：
 
-- 状态机 `kIdle → kListening（房主）/ kConnecting（客端）→ kHello → kOnline`，断线进 `kClosed`（`can_retry()`）；恢复时多一个 `kReplay`。TCP 端口固定 37641，非阻塞 `socket`/`bind`/`listen`/`connect`/`select`/`recv`/`send`，在主线程由 `Poll(dt)` 每约 50 ms 驱动，`Flush()` 写 `pending_` 缓冲。
+- 状态机 `kIdle → kListening（房主）/ kConnecting（客端）→ kHello → kOnline`，断线进 `kClosed`（`can_retry()`）；恢复时多一个 `kReplay`。TCP 端口固定 37641，非阻塞 `socket`/`bind`/`listen`/`connect`/`select`/`recv`/`send`，在主线程由 `Poll(dt)` 每约 50 ms 驱动，`Flush()` 写 `pending_` 缓冲。监听前设 `SO_REUSEADDR`，Linux 上 TIME_WAIT 也能立即重绑端口。两端的字节协议一致，Windows 与 Linux 可互通。
 - 握手与恢复：新房主发 `J` + 4 字节大端种子，队友回 `!` 即 `kOnline`；`established_` 后断线，房主发 `?`，原队友回 `K` + 自己保存的种子，房主发回 `journal_`（每步两字节「座位 + 指令」）并以 `|` 结束；客端在临时 `Match`（`replay_`）里逐条 `Apply` 重放，全部通过才用 `move` 替换原对局并回 `!`。种子不一致即拒绝（「房间不匹配」）。
 - 心跳：在线时每 3 秒发一个 `.`，收/发时跳过；超过 20 秒未收到任何数据判为断线；连接、握手、重放超过 10 秒超时。`Act(cmd)` 只在本机执行并记录 `journal_`（仅房主写），对方指令只通过 `Poll` 到达；收到无法 `Apply` 的对方指令立即断开并提示「收到无效操作」。
 - 房主保留 `journal_` 跨再战持续记录，所以同房再战后仍能断线恢复。
 
-**`MultiplayerScene`**（`multiplayer_scene.cc`，`#ifdef _WIN32` 才接 `Room`）：联机大厅里输入房主 IPv4（默认 127.0.0.1），「创建房间」「加入房间」「恢复房间」「重新连接」调用 `Room::Open`/`Retry`；每秒多次轮询 `Poll` 并把 `match()` 画出来：`PaintRoute` 画五战路线和分支、`PaintHero` 按角色画人物、`PaintMonster` 画当前敌人、`PaintValley` 画背景；手牌用 `CardView`，座位只允许操作自己的牌，按钮「结束行动」「双方遗物」「战斗记录」（翻页看 `history()`）「返回对局」「准备」「再战」等把点击翻译成 `Room::Act(cmd)`。离开场景时释放套接字。
+**`MultiplayerScene`**（`multiplayer_scene.cc`）：Windows 与 Linux 都接 `Room`。联机大厅里输入房主 IPv4（默认 127.0.0.1），「创建房间」「加入房间」「恢复房间」「重新连接」调用 `Room::Open`/`Retry`；每秒多次轮询 `Poll` 并把 `match()` 画出来：`PaintRoute` 画五战路线和分支、`PaintHero` 按角色画人物、`PaintMonster` 画当前敌人、`PaintValley` 画背景；手牌用 `CardView`，座位只允许操作自己的牌，按钮「结束行动」「双方遗物」「战斗记录」（翻页看 `history()`）「返回对局」「准备」「再战」等把点击翻译成 `Room::Act(cmd)`。离开场景时释放套接字。
 
 ---
 
@@ -1014,7 +1014,7 @@ class RelicManager {                              // 玩家已装备的遗物，
 各页面左下或底部有返回按钮；地图页面返回沙盒，节点设置页面返回地图页面。
 ```
 
-- **联机大厅** `scenes/multiplayer_scene`（2.10）：见 2.17，Windows 下真实 TCP，其他平台本场景只显示占位说明。
+- **联机大厅** `scenes/multiplayer_scene`（2.10）：见 2.17，Windows 与 Linux 下都是真实 TCP，可跨平台互连。
 - **地图选择页**（2.10）：右上角「第一章 · 烬河渡口」直接开始主线章节。
 - **敌人图册** `scenes/enemy_gallery_scene`：左侧列出图册里的敌人，被选中的用「【】」标出；右侧显示名称、标签行（`TagLine`，如「【Boss怪】【飞行怪】【特攻怪】」）、满血的血条（直接复用 `HpBar`）、生命值上限和「行动模式」文字（`DescribeAction`）。列表里每行 50 像素高，8 个敌人放得下。
 - **选英雄** `scenes/character_select_scene`：放在 `HorizontalScrollArea` 里，并排 4 个 260×400 的英雄卡片和最右侧虚线加号的「自定义英雄」模块。卡片显示栏位、名称、生命、能量、定位、预设卡组名称与构成（如「打击×4 防御×4 …」）、张数；点击记下英雄（`SetSelectedHero`）并进入选地图。

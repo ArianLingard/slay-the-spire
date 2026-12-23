@@ -1,9 +1,7 @@
 // Copyright 2026 The Spire Echoes Authors.
 // Licensed under the MIT License.
 
-#ifdef _WIN32
 #include "lan_room.h"
-#endif
 #include "scenes/multiplayer_scene.h"
 #include "ui/card_view.h"
 #include "ui/hp_bar.h"
@@ -19,7 +17,6 @@
 
 namespace sts::scenes {
 
-#ifdef _WIN32
 namespace {
 
 using cocos2d::Color4F;
@@ -136,7 +133,6 @@ void PaintMonster(DrawNode* pen, int stage, bool alternate) {
 }
 
 }  // namespace
-#endif
 
 MultiplayerScene* MultiplayerScene::Create() {
   auto* scene = new (std::nothrow) MultiplayerScene();
@@ -155,9 +151,6 @@ bool MultiplayerScene::Init() {
   ui::AddBackground(this);
   ui::AddSizedButton(this, "返回主菜单", {185, 46}, {1150, 661},
                      []() { GoTo(SceneId::kMainMenu); }, 22);
-#ifndef _WIN32
-  ui::AddHeading(this, "局域网初版暂支持 Windows");
-#else
   auto room = std::make_shared<coop::Room>();
   ui::AddLeftLabel(this, "双人协作  /  烬河远征", 36, ui::TitleColor(), {64, 660});
   auto status = ui::AddLabel(this, "", 22, ui::EnergyColor(), {640, 594});
@@ -533,7 +526,6 @@ bool MultiplayerScene::Init() {
       hand->addChild(card);
     }
   }, 0.05f, "coop_poll");
-#endif
   return true;
 }
 

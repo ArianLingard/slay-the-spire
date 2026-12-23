@@ -1,9 +1,9 @@
-# Windows 双人合作 · 烬河远征
+# 双人合作 · 烬河远征（Windows / Linux，可跨平台联机）
 
-两台电脑运行同一版本的 SpireEchoes，连入同一个可信局域网。房主打开 PowerShell，输入 `ipconfig`，查看当前 Wi-Fi 或以太网适配器的 IPv4 地址。
+两台电脑运行同一版本的 SpireEchoes，可以是 Windows 也可以是 Linux，也可以一边 Windows、一边 Linux；两边连入同一个可信局域网。房主查看自己的局域网 IPv4 地址：Windows 在 PowerShell 输入 `ipconfig`，看当前 Wi-Fi 或以太网适配器的 IPv4 地址；Linux 输入 `ip addr` 或 `hostname -I`，看同一网段网卡的地址（常见为 192.168.x.x、10.x.x.x）。连不上的两台电脑先互 ping 一次。
 
-1. 房主点「双人联机 → 创建房间」。若 Windows 弹出防火墙提示，仅对可信的专用网络允许游戏通信。使用 TCP 37641，不需要公网端口映射。
-2. 队友点「双人联机」，把输入框中的 127.0.0.1 换成房主的 IPv4 地址，按 Enter 后点「加入房间」。同一台电脑开两个游戏窗口测试可保留 127.0.0.1。
+1. 房主点「双人联机 → 创建房间」。使用 TCP 37641，不需要公网端口映射。Windows 弹出防火墙提示时，仅对可信的专用网络允许 `SpireEchoes.exe` 通信；Linux 如果开了 ufw 等防火墙，先放行该端口：`sudo ufw allow 37641/tcp`。
+2. 队友点「双人联机」，把输入框中的 127.0.0.1 换成房主的 IPv4 地址，按 Enter 后点「加入房间」。房主在 Windows、队友在 Linux 或反过来都可以，操作相同。同一台电脑开两个游戏窗口测试可保留 127.0.0.1。
 3. 连接后任选战士、护卫或刺客，可以同职业。点准备锁定角色。房主先出牌，点「结束行动」交给队友。队友结束后敌人攻击两人，护盾先抵消伤害，剩余伤害扣生命。下轮清盾、基础能量回到 3，遗物可额外加能量、换三张手牌。初始每人九张牌，首轮固定三张，其余随机。出牌立即进入弃牌堆，结束行动时弃掉剩余手牌。抽牌堆为空时洗混弃牌堆再抽，两个牌堆均空则停止。
 4. 击败前四关的敌人后，双方各自开箱、各选一次营地奖励。第一战后房主领路，第三战后队友领路。第五战击败龙王即通关，任一队员倒下则整章失败。双方点再战才会清空本章进度并回到选角。
 5. 点「双方遗物」核对装备和触发条件，点「战斗记录」翻页查阅本章结算。查看时对端仍可行动。点「返回对局」继续。
@@ -28,6 +28,30 @@
 | 支援 | 援护，1 费，双方各 6 盾 | 生息，1 费，双方各回复 4 生命 |
 | 施毒 | 毒雾，1 费，7 伤加 3 毒 | 疾刺，0 费，5 伤加 1 毒 |
 
+## Linux 与 Windows 的编译、运行
+
+联机两端必须使用同一份代码编译出的同一版本，所以两台电脑都先更新到同一提交再编译。
+
+**Windows**（Visual Studio 2026 Community、C++ 桌面开发工具、CMake 4.3、Win32、C++17）：
+
+~~~powershell
+cmake -S . -B build-cocos/win32 -G "Visual Studio 18 2026" -A Win32
+cmake --build build-cocos/win32 --config Release --target SpireEchoes --parallel 3
+.\build-cocos\win32\bin\SpireEchoes\Release\SpireEchoes.exe
+~~~
+
+**Linux**（Ubuntu 24.04，GCC 13；首次需先装依赖并放好引擎，见 `scripts/setup_from_scratch.sh`）：
+
+~~~bash
+./scripts/setup_from_scratch.sh   # 仅首次：安装依赖、下载 cocos2d-x 3.17.2 与预编译库、编译
+./scripts/build.sh                # 之后每次更新代码后重新编译
+./scripts/run.sh                  # 运行（无显示器时会启动 Xvfb :99）
+~~~
+
+本版联机在 Linux 上走 POSIX 套接字，在 Windows 上走 Winsock，协议和端口完全相同，因此两种系统可以互相建房、加入。Linux 与 Windows 的防火墙都需要放行入站的 TCP 37641（Linux 以 `sudo ufw status` 检查，Windows 在「高级安全 Windows Defender 防火墙」里允许专用网络的入站规则）。
+
+**跨平台联机核对步骤**：房主（例如 Windows）创建房间，队友（例如 Linux）填入房主 IPv4 点击加入。连上后双方状态都显示「已连接」，各选一次角色并点准备；房主选刺客、队友选护卫，按下面「结算与演示」第 1 步核对毒层和护盾是否一致。若提示「请双方使用相同版本」，说明两边程序不是同一提交编译的，重新拉取、两端都重编后再试。若提示「连接失败，请检查地址和局域网」，依次检查 IP 是否同一网段、房主防火墙是否放行 37641、路由器是否开启了访客网络隔离。
+
 ## 结算与演示
 
 1. 房主选刺客，队友选护卫。护卫的余烬护符在首轮清盾后加 5 盾。刺客连出两张毒刃，淬毒獠牙让每轮首次成功施毒额外叠 1 层，敌人应有 3 层毒。战士的熔火徽章在每轮首张主动牌后加 2 点基础盾。
@@ -50,11 +74,25 @@
 - RelicManager 用 unique_ptr 独占遗物，按虚函数分派开战、出牌和回合结束事件。std::stable_sort 让相同优先级的触发顺序可复现。查找首箱保底遗物时，先检查迭代器是否到达 end，再交换位置。
 - MultiplayerScene 通过回调共享 Room，主线程每 50 毫秒轮询。退出场景释放套接字。Room 用 Winsock 非阻塞 TCP，新房间由房主发送 J 和四字节大端种子，队友回复 !。恢复时房主发问号，原队友回复 K 和原种子。房主发出座位与指令对，以竖线结束，队友完成重放后确认。两端须运行同一构建，旧版不能混用。
 - 每字节一条指令。W/G/A 选角，R 准备，0/1/2 选择手牌，E 结束行动，X/Y/Z 选宝箱，H/P 休整或磨砺，B/C/D 选牌，L/U 选路，N 同意再战。每约 3 秒发送一个点作心跳，超过 20 秒无响应且收不到数据时提示恢复房间。
+- `lan_room.h` 用同一份 `Room` 代码：`#ifdef _WIN32` 时使用 Winsock 与 `WSAStartup`，其他平台使用 POSIX 套接字（`socket`/`select`/`fcntl` 非阻塞、`inet_pton`）；监听前设置 `SO_REUSEADDR`，所以 Linux 上也能立刻重绑 37641。`multiplayer_scene.cc` 不再区分平台。Windows 与 Linux 的联机两端必须运行同一提交编译的版本。
 - 当前只供可信局域网使用。没有账号认证、进程退出后的存档恢复或跨版本联机。连不上先检查版本、地址、TCP 37641、防火墙和访客网络隔离。无需公网映射。
 
 ## 独立测试
 
-测试覆盖开箱中断、同房再战后重连、卡牌守恒、无效指令及五战结算。关闭占用 37641 端口的游戏。在 VS 的 x86 Native Tools Command Prompt 进入仓库根目录，执行以下命令。测试程序在同一进程中启动两个真实 TCP 端点，不能替代两台电脑实测。
+测试覆盖开箱中断、同房再战后重连、卡牌守恒、无效指令及五战结算。关闭占用 37641 端口的游戏。测试程序在同一进程中启动两个真实 TCP 端点，不能替代两台电脑实测。
+
+Linux：
+
+```bash
+g++ -std=c++17 -IClasses tests/coop_test.cc Classes/combat/hero.cc \
+    Classes/combat/combatant.cc Classes/combat/relic.cc \
+    Classes/combat/relic_manager.cc Classes/combat/battle_log.cc \
+    -o build-tests/coop_test -lpthread && ./build-tests/coop_test
+```
+
+也可以直接运行 `./scripts/run_coop_tests.sh`。
+
+Windows，在 VS 的 x86 Native Tools Command Prompt 进入仓库根目录：
 
 ```bat
 cl /nologo /std:c++17 /EHsc /utf-8 /IClasses tests\coop_test.cc Classes\combat\hero.cc Classes\combat\combatant.cc Classes\combat\relic.cc Classes\combat\relic_manager.cc Classes\combat\battle_log.cc /Fo"%TEMP%\\" /Fe:"%TEMP%\coop_test.exe"

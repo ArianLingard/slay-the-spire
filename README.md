@@ -5,7 +5,7 @@
 ## 快速开始
 
 - **单机**　选“开始单机游戏 → 新游戏”，选择英雄，再点地图页右上角“第一章 · 烬河渡口”。首战浅滩哨卡，获胜后确认领取一张牌，或直接前进。第二层选旧船仓拿铁箱，或进孢子林挑战精英、争取额外选牌。两条路都通往火龙。主线独立于沙盒地图，旧地图仍可从下方列表进入。
-- **双人合作（Windows）**　两台电脑使用相同版本，连入同一可信局域网。房主输入 `ipconfig` 查看局域网 IPv4，进“双人联机 → 创建房间”。队友输入房主 IPv4 后加入，双方点准备。使用 TCP 37641。双方可自由选角。房主先出牌，队友随后行动，敌人攻击双方。详见[联机步骤与限制](docs/lan-coop.md)。
+- **双人合作（Windows 或 Linux，可跨平台）**　两台电脑使用同一提交编译的相同版本，连入同一可信局域网，Windows 与 Linux 两边可以互相建房、加入。房主查看局域网 IPv4（Windows 用 `ipconfig`，Linux 用 `ip addr`），进“双人联机 → 创建房间”；队友输入房主 IPv4 后加入，双方点准备。使用 TCP 37641，两端防火墙都要放行。双方可自由选角。房主先出牌，队友随后行动，敌人攻击双方。详见[联机步骤与限制](docs/lan-coop.md)。
 - **敌人意图**　甲壳虫通常先防后攻。规划下一步时若剩余生命不超过一半，就改成反扑，基础攻击加 2。本轮已公布的动作不变。火龙有飞行闪避，猎网能命中飞行怪，眩晕、冰冻或中毒也能抑制闪避。
 - **遗物**　同一时机按优先级数值从小到大触发，同值按获得顺序。开战前先完成首回合清盾，再触发开战遗物。战后推荐受职业和已装备遗物影响，角色偏好与遗物配合各最多增加 1 点权重。预选后可查看理由。
 
@@ -21,7 +21,19 @@ cmake --build build-cocos/win32 --config Release --target SpireEchoes --parallel
 .\build-cocos\win32\bin\SpireEchoes\Release\SpireEchoes.exe
 ~~~
 
-分发时保留同目录运行库和 `Resources/fonts`。Windows 以外的平台尚未接入本版局域网功能。下方阶段记录保留开发过程，当前单机提供五名预设英雄和 26 张卡牌。
+分发时保留同目录运行库和 `Resources/fonts`。Windows 与 Linux 都支持单机和局域网双人联机。下方阶段记录保留开发过程，当前单机提供五名预设英雄和 26 张卡牌。
+
+## Linux 构建与运行
+
+已验证 Ubuntu 24.04、GCC 13。首次在新机器上先安装依赖并下载 cocos2d-x 3.17.2 与配套预编译库，再编译；之后更新代码只需重新编译。
+
+~~~bash
+./scripts/setup_from_scratch.sh   # 仅首次：apt 依赖、下载引擎与 3rd-party 库、编译
+./scripts/build.sh                # 编译到 build-cocos/bin/SpireEchoes/SpireEchoes
+./scripts/run.sh                  # 运行；没有 X 显示时会启动 Xvfb :99
+~~~
+
+引擎也可以放在别处，用 `-DCOCOS2DX_ROOT=<路径>` 传给 cmake（`scripts/build.sh` 默认使用仓库根目录下的 `cocos2d-x-cocos2d-x-3.17.2`）。Linux 与 Windows 之间的双人联机步骤、防火墙设置和核对方法见[联机说明](docs/lan-coop.md)。
 
 ## 单机进度
 
@@ -174,7 +186,7 @@ cmake --build build-cocos/win32 --config Release --target SpireEchoes --parallel
 所有关卡地图底部均可「返回主菜单」，进度自动保存。战斗中通过 MAP 查看地图时，底部仍为「返回对局」。
 ```
 
-## Linux 开发环境
+## Linux 开发环境（阶段记录）
 
 | 项目 | 版本 |
 | --- | --- |
