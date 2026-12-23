@@ -74,18 +74,57 @@ void PaintHero(DrawNode* pen, char role) {
   }
 }
 
-void PaintMonster(DrawNode* pen, int stage) {
+// 第 2、4 战各有两条路。通过后只点亮实际走过的一支。
+Vec2 StopPosition(int stage, bool alternate) {
+  const float y = stage % 2 ? (alternate ? 373.f : 483.f) : 428.f;
+  return {164.f + stage * 238, y};
+}
+
+void PaintRoute(DrawNode* pen, const Match& game) {
+  pen->clear();
+  const Color4F muted(.31f, .36f, .44f, 1);
+  auto color = [&](int i, bool alternate) {
+    if (i > game.stage()) return i == game.stage() + 1 ? kGold : muted;
+    if (i % 2 && game.alternate(i) != alternate) return muted;
+    return kMint;
+  };
+  for (int i : {1, 3}) {
+    for (bool other : {false, true}) {
+      const auto p = StopPosition(i, other);
+      const auto tint = color(i, other);
+      pen->drawSegment(StopPosition(i - 1, false), p, 2, tint);
+      pen->drawSegment(p, StopPosition(i + 1, false), 2,
+          i <= game.stage() && game.alternate(i) == other ? color(i + 1, false) : muted);
+    }
+  }
+  for (int i = 0; i < 5; ++i) {
+    for (bool other : {false, true}) {
+      if (other && !(i % 2)) continue;
+      auto p = StopPosition(i, other);
+      pen->drawSolidCircle(p, 23, 0, 36, color(i, other));
+      pen->drawSolidCircle(p, 19, 0, 36, kInk);
+    }
+  }
+}
+
+void PaintMonster(DrawNode* pen, int stage, bool alternate) {
   pen->clear();
   const Color4F hide{.64f + .07f * stage, .24f, .28f + .05f * stage, 1};
   const float r = 30.f + stage * 4;
+  if (alternate && stage == 3) {
+    pen->drawSolidRect({-54, 0}, {54, 80}, kInk);
+    for (float x : {-45.f, -15.f, 15.f, 45.f}) {
+      pen->drawSolidRect({x - 9, 80}, {x + 9, 96}, kGold);
+    }
+  }
   if (stage == 4) {
     for (float side : {-1.f, 1.f}) {
       pen->drawTriangle({0, 22}, {side * 109, 101}, {side * 80, 22}, hide);
       pen->drawSegment({0, 22}, {side * 109, 101}, 2, kGold);
     }
   }
-  for (int i = 0; i < (stage == 1 ? 3 : 1); ++i) {
-    const float x = stage == 1 ? (i - 1) * 62.f : 0.f;
+  for (int i = 0; i < (stage == 1 && !alternate ? 3 : 1); ++i) {
+    const float x = stage == 1 && !alternate ? (i - 1) * 62.f : 0.f;
     pen->drawSolidCircle({x, r}, r, 0, stage == 2 ? 8 : 24, hide);
     for (float s : {-1.f, 1.f}) {
       pen->drawTriangle({x + s * r, r}, {x + s * r, 2*r + 13},
@@ -122,6 +161,11 @@ bool MultiplayerScene::Init() {
   auto room = std::make_shared<coop::Room>();
   ui::AddLeftLabel(this, "双人协作  /  烬河远征", 36, ui::TitleColor(), {64, 660});
   auto status = ui::AddLabel(this, "", 22, ui::EnergyColor(), {640, 594});
+  auto retry = ui::AddSizedButton(this, "重新连接", {190, 42}, {173, 593},
+      [room]() { room->Retry(); }, 19);
+  if (!retry) return false;
+  retry->setVisible(false);
+  retry->SetEnabled(false);
   auto lobby = cocos2d::Node::create();
   addChild(lobby);
   auto input = ui::TextInput::Create({330, 56}, "127.0.0.1", "房主 IPv4", 15, false, {});
@@ -180,27 +224,80 @@ bool MultiplayerScene::Init() {
   addChild(map);
   auto trail = DrawNode::create();
   map->addChild(trail);
-  ui::AddLabel(map, "渡口营地   /   两人各选一项，随后共同出发", 26,
-               ui::TitleColor(), {640, 552});
-  auto summary = ui::AddLabel(map, "", 21, ui::TextColor(), {640, 292});
-  auto next = ui::AddLabel(map, "", 22, ui::EnergyColor(), {640, 88});
+  auto caption = ui::AddLabel(map, "", 26, ui::TitleColor(), {640, 545});
+  auto summary = ui::AddLabel(map, "", 21, ui::TextColor(), {640, 300});
+  auto next = ui::AddLabel(map, "", 20, ui::EnergyColor(), {640, 61});
   for (int i = 0; i < 5; ++i) {
-    const float x = 164.f + i * 238;
-    const float y = 406.f + 54 * (i % 2);
-    ui::AddLabel(map, Match::kRoute[i].name, 20, ui::TextColor(), {x, y - 48});
-    ui::AddLabel(map, std::to_string(i + 1), 22, ui::TextColor(), {x, y});
+    for (bool other : {false, true}) {
+      if (other && !(i % 2)) continue;
+      const auto p = StopPosition(i, other);
+      const auto& stop = other ? (i == 1 ? Match::kFord : Match::kTower) : Match::kRoute[i];
+      ui::AddLabel(map, stop.name, 18, ui::TextColor(), {p.x, p.y - 37});
+      ui::AddLabel(map, std::to_string(i + 1), 20, ui::TextColor(), p);
+    }
   }
-  std::array<ui::MenuButton*, 3> rewards{};
-  const char* options[] = {"休整  ·  回复20生命", "磨砺  ·  每次攻击+2伤",
-                           "战技  ·  加入破浪牌"};
-  for (int i = 0; i < 3; ++i) {
-    rewards[i] = ui::AddSizedButton(map, options[i], {324, 70}, {282.f + 358*i, 199},
-        [room, i]() { room->Act("HPB"[i]); }, 22);
-    if (!rewards[i]) return false;
+  auto chest = DrawNode::create();
+  map->addChild(chest);
+  chest->drawSolidRect({332, 524}, {393, 564}, kGold);
+  chest->drawSolidRect({336, 528}, {389, 560}, {.51f, .23f, .10f, 1});
+  chest->drawSegment({332, 545}, {393, 545}, 2, kGold);
+  chest->drawSolidRect({356, 536}, {368, 550}, kGold);
+  std::array<ui::MenuButton*, 5> rewards{};
+  std::array<cocos2d::Label*, 5> hints{};
+  struct RewardMenu {
+    std::array<char, 5> commands{};
+    int phase = -1;
+    float delay = 0;
+  };
+  auto menu = std::make_shared<RewardMenu>();
+  for (int i = 0; i < 5; ++i) {
+    rewards[i] = ui::AddSizedButton(map, "", {220, 62}, {0, 215},
+        [room, menu, i]() {
+          if (menu->delay <= 0 && menu->commands[i]) {
+            room->Act(menu->commands[i]);
+            menu->delay = .35f;
+          }
+        }, 21);
+    hints[i] = ui::AddLabel(map, "", 17, ui::MutedTextColor(), {0, 144});
+    if (!rewards[i] || !hints[i]) return false;
     rewards[i]->SetEnabled(false);
   }
-  ui::AddLabel(map, "强化保留到本章结束。破浪耗1能量，造成12伤害并获得4盾。",
-               18, ui::MutedTextColor(), {640, 138});
+
+  struct Journal {
+    int tab = 0;
+    int page = 0;
+  };
+  auto view = std::make_shared<Journal>();
+  auto equipment = ui::AddSizedButton(this, "双方遗物", {156, 46}, {707, 661},
+      [view]() { view->tab = view->tab == 1 ? 0 : 1; view->page = 0; }, 21);
+  auto logs = ui::AddSizedButton(this, "战斗记录", {156, 46}, {885, 661},
+      [view]() { view->tab = view->tab == 2 ? 0 : 2; view->page = 0; }, 21);
+  auto journal = cocos2d::Node::create();
+  addChild(journal);
+  auto panel = DrawNode::create();
+  journal->addChild(panel);
+  panel->drawSolidRect({56, 48}, {1224, 564}, kInk);
+  panel->drawRect({56, 48}, {1224, 564}, kGold);
+  auto journal_title = ui::AddLabel(journal, "", 24, ui::TitleColor(), {640, 530});
+  std::array<cocos2d::Label*, 10> lines{};
+  for (int i = 0; i < 10; ++i) {
+    lines[i] = ui::AddLeftLabel(journal, "", 19, ui::TextColor(), {102, 482.f - i*38});
+    if (!lines[i]) return false;
+  }
+  auto older = ui::AddSizedButton(journal, "更早", {160, 45}, {355, 88},
+      [view]() { ++view->page; }, 20);
+  auto newer = ui::AddSizedButton(journal, "更新", {160, 45}, {925, 88},
+      [view]() { if (view->page) --view->page; }, 20);
+  auto back = ui::AddSizedButton(journal, "返回对局", {180, 45}, {640, 88},
+      [view]() { view->tab = 0; }, 20);
+  if (!caption || !journal_title || !older || !newer || !back || !equipment || !logs) {
+    return false;
+  }
+  for (auto* button : {older, newer, back, equipment, logs}) {
+    button->setVisible(false);
+    button->SetEnabled(false);
+  }
+  journal->setVisible(false);
   if (!host || !join || !ready || !seats || !piles || !event || !phase ||
       !end || !again || !summary || !next) return false;
   map->setVisible(false);
@@ -215,9 +312,55 @@ bool MultiplayerScene::Init() {
     const auto& game = room->match();
     const int me = room->seat();
     const auto& mine = game.player(me);
-    const bool active = room->online() && !game.over() && game.turn() == me;
+    if (!game.round()) view->tab = 0;
+    const bool reading = view->tab != 0;
+    for (auto* button : {equipment, logs}) {
+      button->setVisible(game.round() != 0);
+      button->SetEnabled(game.round() != 0);
+    }
+    journal->setVisible(reading);
+    back->setVisible(reading);
+    back->SetEnabled(reading);
+    older->setVisible(view->tab == 2);
+    newer->setVisible(view->tab == 2);
+    if (view->tab != 2) {
+      older->SetEnabled(false);
+      newer->SetEnabled(false);
+    }
+    if (reading) {
+      for (auto* line : lines) line->setString("");
+      if (view->tab == 1) {
+        journal_title->setString("已装备遗物   /   按结算优先级排列");
+        for (int i : {0, 1}) {
+          int row = 5 * i;
+          for (const auto& info : game.player(i).relics.EquippedInfo()) {
+            if (row >= 5 * (i + 1)) break;
+            lines[row++]->setString(std::string(i ? "队友" : "房主") +
+                (i == me ? "（你）  " : "（对方）") + info.name + "     " + info.description);
+          }
+        }
+      } else {
+        const auto& entries = game.history();
+        const int count = static_cast<int>(entries.size());
+        const int pages = std::max(1, (count + 9) / 10);
+        view->page = std::min(view->page, pages - 1);
+        older->SetEnabled(view->page < pages - 1);
+        newer->SetEnabled(view->page > 0);
+        journal_title->setString("战斗记录   /   第 " + to_string(pages - view->page) +
+                                " 页，共 " + to_string(pages) + " 页");
+        const int last = count - 10 * view->page;
+        const int first = std::max(0, last - 10);
+        for (int i = first; i < last; ++i) {
+          lines[i - first]->setString(to_string(i + 1) + "    " + entries[i]);
+        }
+      }
+    }
+    const bool active = !reading && room->online() && !game.over() && game.turn() == me;
     status->setString((room->idle() ? std::string() : std::string(me ? "你是队友 · " : "你是房主 · ") + mine.hero.name() + "  ·  ") +
                       room->status());
+    retry->setVisible(room->can_retry());
+    retry->SetEnabled(room->can_retry());
+    if (room->can_retry()) retry->SetText(me ? "重新连接" : "恢复房间");
     const bool choosing = room->online() && !game.round();
     input->setVisible(room->idle());
     host->setVisible(room->idle());
@@ -229,14 +372,16 @@ bool MultiplayerScene::Init() {
       role->SetEnabled(choosing && !mine.ready);
     }
     again->setVisible(game.finished());
-    again->SetEnabled(room->online() && game.finished() && !mine.rematch);
+    again->SetEnabled(!reading && room->online() && game.finished() && !mine.rematch);
     ready->setVisible(choosing);
     lobby->setVisible(!game.round());
-    const bool fighting = game.round() && !game.camp();
+    const bool fighting = !reading && game.round() && !game.camp();
     field->setVisible(fighting);
-    map->setVisible(game.camp());
-    for (auto* button : rewards) {
-      button->SetEnabled(room->online() && game.camp() && !mine.reward);
+    map->setVisible(!reading && game.camp());
+    if (reading || !game.camp()) {
+      menu->phase = -1;
+      menu->commands.fill(0);
+      for (auto* button : rewards) button->SetEnabled(false);
     }
     end->SetEnabled(active);
     end->setVisible(active);
@@ -244,6 +389,8 @@ bool MultiplayerScene::Init() {
       hand->removeAllChildren();
       signature = last_hp = -1;
     }
+    if (room->can_retry() && !reading) painted = -1;
+    if (reading) return;
     if (!game.round()) {
       painted = -1;
       ready->SetEnabled(choosing && !mine.ready);
@@ -258,33 +405,69 @@ bool MultiplayerScene::Init() {
     ready->SetEnabled(false);
     if (game.camp()) {
       if (painted != -2) {
-        trail->clear();
-        Vec2 previous;
-        for (int i = 0; i < 5; ++i) {
-          const Vec2 pos{164.f + i * 238, 406.f + 54 * (i % 2)};
-          const auto color = i <= game.stage() ? kMint :
-              (i == game.stage() + 1 ? kGold : Color4F(.38f, .42f, .50f, 1));
-          if (i) trail->drawSegment(previous, pos, 2, color);
-          previous = pos;
-        }
-        for (int i = 0; i < 5; ++i) {
-          const Vec2 pos{164.f + i * 238, 406.f + 54 * (i % 2)};
-          const auto color = i <= game.stage() ? kMint :
-              (i == game.stage() + 1 ? kGold : Color4F(.38f, .42f, .50f, 1));
-          trail->drawSolidCircle(pos, 27, 0, 36, color);
-          trail->drawSolidCircle(pos, 23, 0, 36, kInk);
-        }
+        PaintRoute(trail, game);
         painted = -2;
       }
+      const bool loot = game.looting();
+      const bool route = game.routing();
+      const int n = loot ? 3 : route ? 2 : 5;
+      // 同一排按钮依次用于开箱、营地和岔路，切换时拦截连点。
+      if (menu->phase != n) {
+        menu->phase = n;
+        menu->delay = .35f;
+        menu->commands.fill(0);
+      } else {
+        menu->delay -= dt;
+      }
+      const bool can_pick = loot ? mine.picked < 0 :
+                            route ? me == game.leader() : !mine.reward;
+      chest->setVisible(loot);
+      caption->setString(loot ? "战利品宝箱   /   每人选择一件遗物" :
+          route ? "岔路   /   " + std::string(game.leader() ? "队友" : "房主") + "领路" :
+                  "渡口营地   /   休整、磨砺或将一张牌加入牌组");
       auto info = [&](int seat) {
         const auto& p = game.player(seat);
+        const std::string pick = loot ? (p.picked < 0 ? "开箱中" : p.offers[p.picked].name) :
+                                       Match::Reward(p);
         return std::string(seat ? "队友 " : "房主 ") + p.hero.name() +
-            "  " + to_string(p.hero.hp()) + "/" + to_string(p.hero.max_hp()) +
-            "  ·  " + Match::Reward(p.reward);
+            "  " + to_string(p.hero.hp()) + "/" + to_string(p.hero.max_hp()) + "  ·  " + pick;
       };
       summary->setString(info(0) + "          " + info(1));
-      next->setString(std::string(mine.reward ? "等待对方选择    " : "本战胜利    ") +
-          "下一战   " + Match::kRoute[game.stage() + 1].name);
+      for (int i = 0; i < 5; ++i) {
+        rewards[i]->setVisible(i < n);
+        hints[i]->setVisible(i < n);
+        if (i >= n) continue;
+        const float x = 640.f + (i - (n - 1) / 2.f) * (n == 5 ? 244 : 390);
+        rewards[i]->setPositionX(x);
+        hints[i]->setPositionX(x);
+        menu->commands[i] = (loot ? "XYZ" : route ? "LU" : "HPBCD")[i];
+        rewards[i]->SetEnabled(can_pick && room->online() && menu->delay <= 0);
+        if (loot) {
+          rewards[i]->SetText(mine.offers[i].name);
+          hints[i]->setString(mine.offers[i].description);
+        } else if (route) {
+          const bool early = !game.stage();
+          rewards[i]->SetText(early ? (i ? "浅滩潜猎者" : "渡口狼群") :
+                                      (i ? "烽塔守卫" : "灰烬骑士"));
+          hints[i]->setString(early ? (i ? "78血 · 起始群攻9" : "90血 · 起始群攻7，偶数轮+2") :
+              (i ? "122血 · 起始群攻7，半血+3" : "106血 · 起始群攻9，每三轮+4"));
+        } else {
+          if (i < 2) {
+            rewards[i]->SetText(i ? "磨砺" : "休整");
+            hints[i]->setString(i ? "本章每次攻击+2伤" : "恢复20生命");
+          } else {
+            const auto& card = Match::kCards[mine.choices[i - 2]];
+            rewards[i]->SetText(card.name);
+            hints[i]->setString(to_string(card.cost) + "费 · " + card.effect);
+          }
+        }
+      }
+      next->setString(!room->online() ? "请保留本窗口，房主先恢复房间，队友再重新连接" :
+          route && !can_pick ? "等待领队选择下一战" :
+          !can_pick ? "已确认，等待对方选择" :
+          loot ? "点击领取，双方确定后自动装备。已拥有的遗物不会再出现。" :
+          route ? "点击路线带领双方出发，敌人每回合增加 1 点攻击。" :
+          "选牌会加入本章牌组，下一战起手可用。点击即确认。");
       return;
     }
     if (painted != game.stage()) {
@@ -292,7 +475,7 @@ bool MultiplayerScene::Init() {
       PaintValley(valley, painted);
       PaintHero(actors[0], game.player(0).role);
       PaintHero(actors[1], game.player(1).role);
-      PaintMonster(actors[2], painted);
+      PaintMonster(actors[2], painted, game.alternate(painted));
     }
     if (last_hp > game.hp()) {
       actors[2]->stopAllActions();
@@ -311,9 +494,12 @@ bool MultiplayerScene::Init() {
     bars[2]->SetValue(game.hp(), game.enemy().life, 0);
     labels[2]->setString(std::string(game.enemy().name) + "   毒 " +
         to_string(game.poison()) + (game.over() ? "" : "   群攻 " + to_string(game.intent())));
-    piles->setString("抽牌堆 " + to_string(mine.draw.size()) + "     弃牌堆 " +
+    piles->setString("遗物 " + to_string(mine.relics.size()) +
+        "    力量 " + to_string(mine.hero.strength()) +
+        "    敏捷 " + to_string(mine.hero.dexterity()) +
+        "    再生 " + to_string(mine.hero.regeneration()) + "    抽牌堆 " + to_string(mine.draw.size()) + "     弃牌堆 " +
         to_string(mine.discard.size()) + "     磨砺 +" + to_string(mine.power) +
-        "       ·       敌人中毒时扣2血，本次攻击减2，消耗1层");
+        "    ·    毒伤2，群攻减2，消耗1层");
     event->setString(game.event());
     const auto progress = "第 " + to_string(game.stage() + 1) + " / 5 战   ·   ";
     if (game.finished()) {
@@ -326,23 +512,21 @@ bool MultiplayerScene::Init() {
           (!room->online() ? "连接中断" : active ? "轮到你出牌" : "等待对方行动"));
     }
     int key = active ? 10 + mine.hero.energy() : 1;
-    for (int id : mine.hand) key = key * 10 + id;
+    for (int id : mine.hand) key = key * 16 + id;
     if (game.over()) key = 0;
     if (signature == key) return;
     signature = key;
     hand->removeAllChildren();
     if (!key) return;
-    const char* titles[] = {"", "打击", "防御", "重击", "守望", "毒刃", "破浪"};
-    const char* effects[] = {"", "6 伤害", "6 护盾", "14 伤害", "双方加8盾", "4伤 + 1毒", "12伤 + 4盾"};
     for (int i = 0; i < 3; ++i) {
       const int id = mine.hand[i];
       if (!id) continue;
       const int cost = Match::Cost(id);
       const bool playable = active && mine.hero.CanAfford(cost);
-      auto kind = id == 2 || id == 4 ? combat::CardKind::kSkill : combat::CardKind::kActive;
-      auto* card = ui::CardView::Create(titles[id], cost, kind, effects[id], playable,
-          false, [room, i, playable]() {
-            if (playable) room->Act(static_cast<char>('0' + i));
+      const auto& spec = Match::kCards[id];
+      auto* card = ui::CardView::Create(spec.name, cost, spec.kind(), spec.effect, playable,
+          false, [room, i]() {
+            room->Act(static_cast<char>('0' + i));
           });
       if (!card) continue;
       card->setPosition(480.f + i * 160, 149);
