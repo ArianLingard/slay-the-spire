@@ -4,6 +4,7 @@
 #ifndef STS_COMBAT_RELIC_MANAGER_H_
 #define STS_COMBAT_RELIC_MANAGER_H_
 
+#include <cstddef>
 #include <memory>
 #include <vector>
 
@@ -21,6 +22,8 @@ class RelicManager
 
     // 判断是否拥有指定遗物
     bool HasRelic(RelicId id) const;
+
+    std::size_t size() const { return relics_.size(); }
 
     // 复制展示数据，界面不持有遗物对象的地址
     std::vector<RelicInfo> EquippedInfo() const;
