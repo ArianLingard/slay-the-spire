@@ -250,8 +250,8 @@ Run::Run(std::uint32_t seed, HeroTemplate hero, sandbox::MapDef map)
     case 1:  // 护卫
       relics_.AddRelic(std::make_unique<combat::EmberCharm>());
       break;
-    case 2:  // 刺客
-      relics_.AddRelic(std::make_unique<combat::VenomFang>());
+    case 2:  // 武者
+      relics_.AddRelic(std::make_unique<combat::QiDanTian>());
       break;
     case 3:  // 法师
       relics_.AddRelic(std::make_unique<combat::StarCrystal>());
@@ -462,6 +462,7 @@ int ShopPrice(ShopItem item) {
     case ShopItem::kAdrenaline:
       return 4;
     case ShopItem::kGoldenBell:
+    case ShopItem::kHuntingNet:
       return 10;
   }
   return 0;
@@ -481,6 +482,8 @@ const char* ShopItemName(ShopItem item) {
       return "肾上腺素";
     case ShopItem::kGoldenBell:
       return "金钟罩";
+    case ShopItem::kHuntingNet:
+      return "猎网";
   }
   return "";
 }
@@ -607,6 +610,10 @@ PurchaseResult Run::Buy(ShopItem item) {
     case ShopItem::kGoldenBell:
       AddCatalogCard("golden_bell");
       result.message = "买下「金钟罩」，已加入牌组";
+      break;
+    case ShopItem::kHuntingNet:
+      AddCatalogCard("hunting_net");
+      result.message = "买下「猎网」，已加入牌组";
       break;
   }
   gold_ -= price;

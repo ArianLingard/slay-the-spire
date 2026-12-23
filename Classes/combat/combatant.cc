@@ -56,6 +56,12 @@ void Combatant::ResolveDamage(int amount, Combatant* attacker, bool fire,
     damage = std::max(0, damage - damage_reduction_);
     damage_reduction_ = 0;
   }
+  if (attacker != nullptr) {
+    const FlightHit flight = OnIncomingAttack(&damage);
+    result->flight_halved = flight.halved;
+    result->flight_broken = flight.broken;
+    result->flight_layers = flight.layers_left;
+  }
   if (invincible_) {
     // All damage is ignored; thorns below still answer the attacker.
     damage = 0;
@@ -224,16 +230,15 @@ int Combatant::TickPoison() {
   if (poison_ <= 0) {
     return 0;
   }
-  const int lost = LoseHp(2);
   --poison_;
-  return lost;
+  return 0;
 }
 
 int Combatant::TickBurn() {
   if (burn_ <= 0) {
     return 0;
   }
-  const int lost = LoseHp(1);
+  const int lost = LoseHp(2);
   --burn_;
   return lost;
 }

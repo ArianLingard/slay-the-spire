@@ -8,6 +8,7 @@
 > - 2.8 闯关精进：选中卡牌在卡组页显示注释，恢复牌与装备牌两种新类别（2.9 已并入技能、消耗）；敌人分杂鱼怪、普通怪、精英怪、Boss怪四种标签并调整数值；战斗胜利后按标签发金币、给 3 张新卡可选，商店（原休息点）可用金币买补给；新增 3 张卡牌、猎人英雄，狂袭降为 1 费。
 > - 2.9 遗物与存档（现状）：卡牌改为主动（红）、被动（蓝）、技能（绿）、消耗（灰）四类；中毒、冰冻、固守不再跳过英雄回合；遗物系统（5 件初始遗物、15 件掉落遗物）、宝箱、商店上架设置；单机自动存档与「继续之前游戏」；战斗中可查看地图与遗物图鉴。
 > - 2.10 双人联机（Windows 与 Linux，可跨平台）：局域网 TCP 双人合作章节「烬河远征」，房主建房、队友加入，各选战士/护卫/刺客并同步出牌；五战路线与分支、各自开箱选遗物、营地奖励、双方再战与断线重放恢复（`Classes/scenes/coop_match.h`、`lan_room.h`、`multiplayer_scene.cc`）。单机新增主线「第一章 · 烬河渡口」（`MapLibrary::CreateChapter`）；甲壳虫半血反扑；战后推荐同时受职业偏好和已装备遗物影响；遗物图鉴显示本场触发记录。联机两端可用 Windows 或 Linux 任意组合，单机之外的功能不读取单机存档和沙盒地图。文中凡标注「（2.2）」「（2.3）」「（2.7）」等的是该阶段新增或改动的部分。
+> - 2.11 规则修订（现状）：联机岔路自由选路；洞穴蝙蝠、孢子花改为普通怪；毒刃改名「巫毒」（2伤×n 中毒）；中毒改为每回合攻击 -2、持续 2 回合，灼烧改为每回合扣 2 血、持续 2 回合；飞行怪改为每回合获得飞行层数，每次受攻击伤害减半并消耗 1 层，归零即失去飞行、眩晕并打断意图（蝙蝠 1 层，火龙 3 层）；猎网改为 1 费灰色消耗牌，可在商店购买，效果为清空飞行怪的飞行状态；猎人卡组中的猎网换成巫毒；刺客改为武者（70 血，5 打击 3 防御 七伤拳 自在极意），专属遗物改为「气沉丹田」（剩余能量下回合转为 2 倍力量）。
 > 代码标准与命名遵循 `AGENTS.md` 指向的 Google C++ Style Guide（C++17）。所有新代码放在 `sts` 命名空间下，文件后缀 `.cc`/`.h`。
 
 ---
@@ -32,13 +33,13 @@
                                    |  读取 hero() / enemies() / deck() / phase()
 +----------------------------------v-----------------------------------------------+
 |  run/run             一局游戏：持有英雄、卡组、地图副本与进度，结算每场战斗       |
-|  run/hero_roster     英雄栏位：5 个预设英雄（战士、护卫、刺客、法师、猎人）            |
+|  run/hero_roster     英雄栏位：5 个预设英雄（战士、护卫、武者、法师、猎人）            |
 |  gallery/card_catalog、deck_library  （2.7）图鉴卡牌、预设与自定义卡组          |
 |  sandbox/map_def、map_library  地图数据（分层有向无环图）与全部地图的文本存取    |
 |  sandbox/enemy_catalog  敌人图册，以及每种关卡能放哪些敌人的规则                |
 |  combat/battle       战斗门面：借用英雄与卡组，持有敌人，驱动回合状态机          |
 |  combat/hero         英雄（能量；护盾与状态继承自 Combatant）                    |
-|  combat/enemy        敌人基类（意图、标签、闪避）与 Slime、Shellback、Orc、SpecialAttacker |
+|  combat/enemy        敌人基类（意图、标签、飞行）与 Slime、Shellback、Orc、SpecialAttacker |
 |  combat/combatant    战斗单位抽象基类（生命、护盾、状态、伤害结算）              |
 |  combat/card         卡牌抽象基类与 AttackCard、DefendCard、EffectCard           |
 |  combat/deck         抽牌堆、手牌、弃牌堆、消耗堆与洗牌、抽牌算法                |
@@ -67,7 +68,7 @@
 | `max_hp_`、`hp_`、`block_` | 生命上限、当前生命 `[0, max_hp_]`、当前护盾 `>= 0` |
 | `strength_`、`dexterity_` | 力量（每次攻击加伤害）、敏捷（每次获得护盾加数值） |
 | `vulnerable_`、`weak_`、`frail_` | 易伤（受伤 ×1.5）、虚弱（造成伤害 ×0.75）、脆弱（获得护盾 ×0.75），按回合数计 |
-| `poison_`、`burn_`、`poison_penalty_` | 中毒、灼烧：开始行动时扣生命；中毒时本回合攻击每段 -2 |
+| `poison_`、`burn_`、`poison_penalty_` | 中毒：剩余回合内本回合攻击每段 -2（不扣血）；灼烧：开始行动时扣 2 点生命 |
 | `freeze_`、`fortify_` | 冰冻、固守：敌人跳过下一次行动；英雄只是不能用主动牌，固守还让下回合保留剩余护盾（`OnTurnStart` 在固守时不清盾） |
 | `stun_`、`focus_`、`flow_`、`dodge_next_attack_` | 眩晕（被攻击每次多 2 点）、专注（每次攻击 +3）、心流与闪避 |
 | `regeneration_`、`thorns_`、`turn_thorns_`、`thorn_armor_` | 再生、永久荆棘、本回合荆棘、藤甲荆棘 |
@@ -121,7 +122,7 @@ class Combatant {
 
 - 护盾在该单位**自己的回合开始时**清空（`OnTurnStart`）。
 - 易伤、虚弱、脆弱在持有者自己的行动阶段结束时各减一层；**本行动阶段内刚施加的层数不扣**（`*_added_in_action_`），这样刚施加的效果能完整作用于下一轮。英雄的易伤在敌人阶段之后才减（`BeginDefensePhase` 重置计数）。
-- 中毒：开始行动时扣 2 点生命，减 1 层，并使自己本回合**每段攻击伤害 -2**（`poison_penalty_`，行动结束时 `EndPoisonPenalty`）；敌我一视同仁，不再跳过行动。灼烧：开始行动时扣 1 点生命，减 1 层。冰冻、固守：敌人各跳过一次行动后消失（`ConsumeSkipTurn`）；英雄冰冻、固守只禁用红色主动牌，用 `ConsumeFreeze` / `ConsumeFortify` 分开消耗。
+- 中毒（2.11）：开始行动时若还有毒层就开启本回合**每段攻击伤害 -2**（`poison_penalty_`，行动结束时 `EndPoisonPenalty`），然后减 1 回合；不扣生命、不跳过行动。灼烧（2.11）：开始行动时扣 2 点生命，减 1 回合。冰冻、固守：敌人各跳过一次行动后消失（`ConsumeSkipTurn`）；英雄冰冻、固守只禁用红色主动牌，用 `ConsumeFreeze` / `ConsumeFortify` 分开消耗。
 - 所有扣生命都走私有的 `LoseHp`，同时累加 `total_hp_lost_`（实际失血，与回复无关），供「复仇」「血之契约」读取。
 - 眩晕持续到对手的下一个回合结束（`TickStunEndOfOpponentTurn`，刚施加的第一次不扣）。专注持续自己的两个回合。
 - 再生在自己回合结束时回复层数点生命（不超过上限），再减 1 层。
@@ -209,7 +210,7 @@ class Enemy : public Combatant {
 
 **敌人标签**：主标签 `EnemyTag { kMinion, kNormal, kElite, kBoss }`（杂鱼怪、普通怪、精英怪、Boss怪），`TagName` 给中文名，`GoldForTag` 给金币权重 1 / 2 / 5 / 20。另有两个附加标签：飞行怪（`flying`）和特攻怪（`special_attacker`），`TagLine(spec)` 把它们连成「【Boss怪】【飞行怪】【特攻怪】」。`MakeEnemy` 把这些设到 `Enemy` 上。
 
-**飞行怪的闪避**：`Enemy::TryDodgeAttack(ignores_flying_dodge)` 在 `flying` 的敌人被攻击牌打中时掷 50%；眩晕、冰冻、中毒中不能闪避，`ignores_flying_dodge` 的牌（猎网）也无法被闪避。闪避成功时 `DodgedByFlyer`（`card.cc`）写日志「X 闪避了攻击！」，这张牌对该目标的伤害和状态都不生效；`Battle::TryPlayCard` 比较出牌前后每个敌人的 `dodges()`，把「X 闪避了「卡名」！」放进反馈行。
+**飞行怪（2.11 重做）**：飞行是可消耗的防御资源，不再随机闪避。`EnemySpec::flying_layers` 给出每回合层数（洞穴蝙蝠 1，火龙 3），`Battle::BeginPlayerTurn` 与开战时对存活敌人调 `Enemy::RefillFlying()` 补满层数。攻击结算到 `Combatant::ResolveDamage` 时调用虚函数 `OnIncomingAttack(int* damage)`，`Enemy` 的覆写：若 `flying_layers_ > 0`，伤害减半（`*damage /= 2`）、层数减 1，结果记入 `DamageResult` 的 `flight_halved` / `flight_broken` / `flight_layers`；层数归零时立刻调用 `AddStun(1)` 并置 `flight_interrupted_ = true`，`TakeTurn` 见到该标记就跳过本回合的 `ExecuteIntent`（日志「飞行被打断，眩晕，本次行动被取消」）。`Enemy::BreakFlying()` 用于猎网：清空层数、眩晕并打断意图。飞行的减伤在力量、易伤等修正之后、护盾之前。旧的 TryDodgeAttack / DodgedByFlyer 与 `ignores_flying_dodge` 字段已删除；`Battle::TryPlayCard` 比较出牌前后每个敌人的 `dodges()`，把「X 闪避了「卡名」！」放进反馈行。
 
 **死亡分裂**：`EnemySpec::on_death` 列出敌人被击败后补位的新敌人（史莱姆之王分成两个史莱姆，它们的 `on_death` 为空，不再分裂）。`Battle::SpawnReplacements` 造出它们、写日志、规划意图；`RemoveDeadEnemies` 把它们放在死者原来的位置，`RunEnemyPhase` 里被毒死的敌人也一样，但新敌人在当前敌人阶段不行动。有分裂体时战斗不会胜利。
 
@@ -229,7 +230,8 @@ struct EnemySpec {                // 纯数据
   int block = 0;                  // 仅 kShellback、kOrc
   int special_damage = 0;         // kOrc 的重击、kSporeling / kDragon 的特殊攻击
   EnemyTag tag = EnemyTag::kNormal;
-  bool flying = false;            // 飞行怪：50% 闪避
+  bool flying = false;            // 飞行怪：每回合获得飞行层数
+  int flying_layers = 1;          // 每回合飞行层数（蝙蝠 1，火龙 3）
   bool special_attacker = false;  // 特攻怪
   int special_poison = 0;         // 特殊攻击使英雄中毒的回合数
   int special_stun = 0;           // 重击使英雄眩晕的回合数
@@ -518,11 +520,11 @@ std::string AllowedEnemyHint(LevelType type);                // 节点设置页�
 | `slime` | 史莱姆 | 普通怪 | `kSlime` | 15 | 6 | |
 | `small_slime` | 小史莱姆 | 杂鱼怪 | `kSlime` | 8 | 4 | |
 | `shellback` | 甲壳虫 | 普通怪 | `kShellback` | 18 | 4 | 防御 6 |
-| `bat` | 洞穴蝙蝠 | 精英怪、飞行怪 | `kBat`（同 `Slime`） | 15 | 7 | 50% 闪避 |
-| `sporeling` | 孢子花 | 精英怪、特攻怪 | `kSporeling` | 12 | 5 | 毒攻 5，打掉生命时使英雄中毒（中毒后其攻击 -2） |
+| `bat` | 洞穴蝙蝠 | 普通怪、飞行怪 | `kBat`（同 `Slime`） | 15 | 7 | 每回合飞行 1 层，受攻击伤害减半；层数用尽眩晕并打断意图 |
+| `sporeling` | 孢子花 | 普通怪、特攻怪 | `kSporeling` | 12 | 5 | 毒攻 5，打掉生命时使英雄中毒 2 回合（每回合攻击 -2） |
 | `stone_guard` | 半兽人 | 精英怪 | `kOrc` | 40 | 8 | 攻击 8、防御 5、重击 12 并眩晕 |
 | `slime_king` | 史莱姆之王 | 精英怪 | `kSlimeKing`（同 `Slime`） | 50 | 8 | 被击败后分裂成 2 个史莱姆 |
-| `fire_dragon` | 火龙 | Boss怪、飞行怪、特攻怪 | `kDragon` | 70 | 15 | 火攻 15，扣血时烧掉藤甲并施加 2 回合灼烧；50% 闪避 |
+| `fire_dragon` | 火龙 | Boss怪、飞行怪、特攻怪 | `kDragon` | 70 | 15 | 火攻 15，扣血时烧掉藤甲并施加 2 回合灼烧；每回合飞行 3 层 |
 
 火龙没有在需求里写主标签，按「Boss 关需要 Boss怪」定为 Boss怪。
 
@@ -554,7 +556,7 @@ class MapLibrary {
 | 0 | 1 | 林间小径 | 小史莱姆 ×2 | 起点 | 2 |
 | 1 | 1 | 岩石洞窟 | 甲壳虫、小史莱姆 | 起点 | 2 |
 
-**主线第一章**（2.10）：`MapLibrary::CreateChapter()` 返回固定地图「烬河渡口」：第 1 层「浅滩哨卡」（甲壳虫 + 史莱姆）→ 第 2 层二选一「旧船仓」（铁宝箱）或「孢子林」（精英·孢子花）→ 第 3 层「龙火渡口」（Boss 火龙）。它不写进沙盒，旧地图或空地图库都能开局；选地图页右上角「第一章 · 烬河渡口」按钮调用 `StartNewRun(SelectedHero(), MapLibrary::CreateChapter())`，沙盒为空时提示「沙盒暂无地图，可直接进入第一章」。
+**主线第一章**（2.10）：`MapLibrary::CreateChapter()` 返回固定地图「烬河渡口」：第 1 层「浅滩哨卡」（甲壳虫 + 史莱姆）→ 第 2 层二选一「旧船仓」（铁宝箱）或「孢子林」（精英·半兽人、孢子花）→ 第 3 层「龙火渡口」（Boss 火龙）。它不写进沙盒，旧地图或空地图库都能开局；选地图页右上角「第一章 · 烬河渡口」按钮调用 `StartNewRun(SelectedHero(), MapLibrary::CreateChapter())`，沙盒为空时提示「沙盒暂无地图，可直接进入第一章」。
 | 2 | 2 | 峡谷出口 | 史莱姆 | 0、1 | 无 |
 
 **存取算法**：地图保存为按行的 `key=value` 文本（第一行 `STS-MAPS 2`），`map=` 开始一张地图，`node=` 开始一个关卡，其后的 `title/layer/layout_y/type/chest/text/enemy/next` 属于当前关卡，`enemy` 和 `next` 可重复；`type` 的商店写成 `shop`，读取时仍认旧文件里的 `rest`；`layout_y` 只在手动摆放过的节点上出现（范围 50 到 100000），旧版程序读到会当作未知字段忽略。值里的反斜杠和换行写成 `\\`、`\n`、`\r`，所以名称和事件描述里可以含任意字符。读取时先建好全部关卡并 `CompactLayers()` 补齐空层，再用 `AddEdge` 逐条连接，因此文件里同层连接、返回前面层的连接、指向不存在关卡的连接都会被拒绝，整个读取失败且不改动原来的地图库（失败时回到基础地图）。唯一的例外是旧文件里的跳层连线：`AddEdge` 返回 `kSkippedLayer` 时仍把它保留下来（重复的除外），让玩家能在编辑器里看到并断开，但 `PlayProblem()` 会阻止这张地图开局。未知的 key 被忽略，方便以后加字段。
@@ -703,13 +705,13 @@ HeroTemplate HeroForSlot(int slot);        // 栏位 -> 英雄配置，越界返
 | --- | --- | --- | --- | --- | --- |
 | 0 | 战士 | 80 | 3 | 劈砍 / 重击 / 均衡 | 战士 |
 | 1 | 护卫 | 90 | 3 | 格挡 / 盾击 / 急救 | 护卫 |
-| 2 | 刺客 | 60 | 3 | 中毒 / 重抽 / 爆发 | 刺客 |
+| 2 | 武者 | 70 | 3 | 七伤拳 / 自在极意 / 蓄力 | 武者 |
 | 3 | 法师 | 65 | 3 | 冰冻 / 灼烧 / 全体攻击 | 法师 |
-| 4 | 猎人 | 70 | 3 | 猎网 / 回复 / 控场 | 猎人 |
+| 4 | 猎人 | 70 | 3 | 巫毒 / 回复 / 控场 | 猎人 |
 
 猎人的生命和能量需求里没有给，按 70 生命、3 能量设定。
 
-预设英雄在 `Run` 构造时装备各自的初始遗物（自定义英雄没有）：战士熔火徽章、护卫余烬护符、刺客淬毒獠牙、法师星辉水晶、猎人森林之心。
+预设英雄在 `Run` 构造时装备各自的初始遗物（自定义英雄没有）：战士熔火徽章、护卫余烬护符、武者气沉丹田、法师星辉水晶、猎人森林之心。
 
 自定义英雄不占栏位：名称、定位、生命（20 到 200，步长 10）、能量（1 到 5）和卡牌列表由玩家填写，保存在会话里的 `HeroTemplate`，卡牌列表取自任意一套预设或自定义卡组。
 
@@ -741,13 +743,14 @@ class CardCatalog {
 | 0 | 肾上腺素（`adrenaline`，灰） | 回满能量 |
 | 1 | 打击（红）、防御（蓝） | 6伤、5防 |
 | 1 | 狂袭（`frenzy`，绿） | 重抽所有手牌 |
-| 1 | 冰霜、火花、毒刃（红） | 4伤 冰冻、4伤 灼烧、2伤 中毒（中毒目标攻击每段 -2） |
+| 1 | 冰霜、火花（红） | 4伤 冰冻、4伤 灼烧（灼烧每回合扣 2 血，持续 2 回合） |
+| 1 | 巫毒（`poisoned_blade`，红） | 2伤×n 中毒（对所有敌人 2 伤并中毒 2 回合，每回合攻击 -2） |
 | 1 | 急救（`first_aid`，绿） | 回4血 |
 | 1 | 重整旗鼓（`regroup`，绿） | 清除负面状态（已降为 1 费） |
 | 1 | 冲击（`impact`，红） | 手牌数×2伤 |
 | 1 | 背水一战（`last_stand`，红） | 6伤，生命低于 20% 时 12伤 |
 | 2 | 重击、劈砍、盾击、雷击、七伤拳（红） | 8伤 眩晕、6伤×2（目标及其身后）、8防 4伤、4伤×n（所有敌人）、12伤 自伤4 |
-| 2 | 猎网（`hunting_net`，红） | 6伤 眩晕，飞行怪无法躲闪 |
+| 1 | 猎网（`hunting_net`，灰） | 清除飞行状态（清空所有飞行怪的飞行层数，使其眩晕并打断当前意图；商店可买，使用后消耗） |
 | 2 | 茹毛饮血（`blood_feast`，红） | 4伤 回4血 回1能量 |
 | 2 | 复仇（`revenge`，红） | 伤害 = 上回合实际失血 |
 | 2 | 自在极意（`ultra_instinct`，蓝） | 5防 心流（已降为 2 费） |
@@ -782,9 +785,9 @@ class DeckLibrary {                             // 玩家自建的卡组
 | --- | --- | --- |
 | 1 | 战士 | 打击×4、防御×4、劈砍、重击 |
 | 2 | 护卫 | 打击×4、防御×4、盾击、急救 |
-| 3 | 刺客 | 打击×5、防御×3、毒刃、疾走 |
+| 3 | 武者 | 打击×5、防御×3、七伤拳、自在极意 |
 | 4 | 法师 | 打击×3、防御×4、冰霜、火花、雷击 |
-| 5 | 猎人 | 打击×4、防御×4、猎网、茹毛饮血 |
+| 5 | 猎人 | 打击×4、防御×4、巫毒、茹毛饮血 |
 
 `DeckLibrary::UpdateDeck(id, name, card_ids)` 替换某套自定义卡组的名称和牌（名称空或没有牌返回 `false` 且不改动）；卡组页详情页的「编辑卡组」通过 `SetEditingDeckId` 让编辑页载入这套卡组，保存时走 `UpdateDeck`。
 
@@ -818,7 +821,7 @@ class RelicManager {                              // 玩家已装备的遗物，
 };
 ```
 
-管理器按 `priority`（小的先）触发各事件。5 件初始遗物各是一个子类：余烬护符（开战 +5 护盾）、熔火徽章（每回合首次打出主动牌 +2 护盾）、淬毒獠牙（每回合首次施毒时给第一个中毒敌人多 1 层）、星辉水晶（每场首次打出技能牌或施加冰冻、灼烧 +1 能量）、森林之心（胜利回 3 点生命）。15 件掉落遗物共用一个按 `RelicId` 分支的类，分七类：
+管理器按 `priority`（小的先）触发各事件。5 件初始遗物各是一个子类：余烬护符（开战 +5 护盾）、熔火徽章（每回合首次打出主动牌 +2 护盾）、武者专属「气沉丹田」（`QiDanTian`，`RelicId::kQiDanTian = 6`；`OnTurnEnd` 时把剩余 x 点能量转为 `AddStrength(2 * x)`，力量累积到后续回合）、旧「淬毒獠牙」（仍保留但不再作为初始遗物：每回合首次施毒多 1 回合）、星辉水晶（每场首次打出技能牌或施加冰冻、灼烧 +1 能量）、森林之心（胜利回 3 点生命）。15 件掉落遗物共用一个按 `RelicId` 分支的类，分七类：
 
 | 类别 | 遗物（稀有度） |
 | --- | --- |
@@ -834,7 +837,7 @@ class RelicManager {                              // 玩家已装备的遗物，
 
 **宝箱**：`OpenChest` 发金币（木 3–6、铁 6–10、金 10–16）；木宝箱 30% 概率出遗物，铁、金宝箱必出遗物；结算后立即完成该节点并存档，结果由 `ShowChestReward` 场景显示。
 
-**商店上架**：`NodeDef::shop_stock`（`std::bitset<6>`，位序即 `ShopItem` 的值）记录这家商店卖什么，旧地图全部上架；`Buy` 前先 `ShopOffers` 检查；节点设置页的商店面板用六个按钮切换上架，文件里写成 `shop_stock=010101`。商店可反复进入，点地图上的「下一关」（`AdvanceShop`）才算结束购物。
+**商店上架**：`NodeDef::shop_stock`（`std::bitset<7>`，位序即 `ShopItem` 的值，新增 `kHuntingNet = 6` 猎网 10 金币，买下后加入牌组）记录这家商店卖什么，旧地图全部上架；文件里写成 7 位 `shop_stock=0101011`，读到旧的 6 位串时把缺少的猎网补为已上架。`Buy` 前先 `ShopOffers` 检查；节点设置页的商店面板用七个按钮切换上架。商店可反复进入，点地图上的「下一关」（`AdvanceShop`）才算结束购物。
 
 ### 2.16 单机存档（`run::Run::Checkpoint/Restore`、`scenes/session.cc`，2.9）
 
@@ -846,11 +849,11 @@ class RelicManager {                              // 玩家已装备的遗物，
 
 **`Match`**（`coop_match.h`）——五战章节「烬河远征」的状态机：
 
-- `Player`：`role`（`'W'` 战士 40 血、`'G'` 护卫 45 血、`'A'` 刺客 36 血）、`RelicManager relics`（构造时按角色装 `MoltenBadge` / `EmberCharm` / `VenomFang`）、`hero`、`deck`（9 张 `std::vector<int>` 牌号）、`draw`/`discard`、`std::array<int, 3> hand`（0 = 空槽）、`power`（磨砺加成）、`offers`/`picked` 宝箱、`choices`/`reward` 营地、`rematch`。
+- `Player`：`role`（`'W'` 战士 40 血、`'G'` 护卫 45 血、`'A'` 武者 35 血，牌组为巫毒×4、打击×2、防御×3）、`RelicManager relics`（构造时按角色装 `MoltenBadge` / `EmberCharm` / `QiDanTian`）、`hero`、`deck`（9 张 `std::vector<int>` 牌号）、`draw`/`discard`、`std::array<int, 3> hand`（0 = 空槽）、`power`（磨砺加成）、`offers`/`picked` 宝箱、`choices`/`reward` 营地、`rematch`。
 - `Opponent` 是 `Combatant` 子类，`OnTurnStart` 只结算中毒，敌人也是一方；`kRoute` 固定五战（守门人 86/7、渡口狼群 90/6、熔岩甲兽 96/7、精英·灰烬骑士 106/8、首领·烬河龙王 124/9），第 2、4 战各有岔路 `kFord` / `kTower`，由 `detour_` 决定；`intent()` 按回合数、半血、中毒实时算本次攻击值（中毒 -2）。
-- `kCards` 是 1 起编号的卡表（0 为「已使用」占位）：打击、防御、重击、守望、毒刃，以及营地才给的破浪、毒雾、援护、合击、生息、疾刺；`CardSpec::kind()` 有伤害为 `kActive`，否则 `kSkill`；`team` 为真时护盾、治疗同时给两人。
+- `kCards` 是 1 起编号的卡表（0 为「已使用」占位）：打击、防御、重击、守望、巫毒（2伤+中毒），以及营地才给的破浪、毒雾、援护、合击、生息、疾刺；`CardSpec::kind()` 有伤害为 `kActive`，否则 `kSkill`；`team` 为真时护盾、治疗同时给两人。
 - `Apply(seat, cmd)` 一字节指令：选角 `W/G/A`、准备 `R`（两人都准备后 `std::shuffle` 抽牌堆除末尾三张以外的牌，末尾三张固定起手）、手牌槽 `0/1/2`（校验出牌方 `turn_ == seat`、槽非空、能量够，扣能量、算伤害/毒/盾/血，牌进弃牌堆，触发 `OnCardPlayed`）、结束行动 `E`（触发 `OnTurnEnd` 与再生、弃掉余手；房主结束只是换手，队友结束才 `ResolveEnemy` 并开新回合）、营地 `H/P/B/C/D`、宝箱 `X/Y/Z`、选路 `L/U`（仅领路人，`leader() = stage_/2`）、再战 `N`（两人都同意后重置 `Match`，保留同一随机数引擎抽出的新种子）。
-- 阶段判定：`camp()` 为胜后未到最后一战时，`looting()` 等双方各选一个宝箱，`routing()` 等领路人选路；`Win()` 按座位顺序为每人从十件双人遗物池抽 3 件（排除已有；首箱把暮色城墙换到首位），并准备营地三组候选（首战后固定破浪、援护、毒雾，之后每组随机二选一）；`Advance()` 结算休整（+20 血）、磨砺（`power += 2`）或新牌（加入 `deck` 末尾），重建牌堆进入下一战。`StartRound()` 首回合清状态、`OnTurnStart`、首回合再 `OnBattleStart`、抽满三个槽（抽牌堆空则洗弃牌堆）。
+- 阶段判定：`camp()` 为胜后未到最后一战时，`looting()` 等双方各选一个宝箱，`routing()` 等任一玩家选路（岔路自由选路，`leader()` 只决定写哪条岔路；任一方点击 L/U 即推进，另一方再点被拒）；`Win()` 按座位顺序为每人从十件双人遗物池抽 3 件（排除已有；首箱把暮色城墙换到首位），并准备营地三组候选（首战后固定破浪、援护、毒雾，之后每组随机二选一）；`Advance()` 结算休整（+20 血）、磨砺（`power += 2`）或新牌（加入 `deck` 末尾），重建牌堆进入下一战。`StartRound()` 首回合清状态、`OnTurnStart`、首回合再 `OnBattleStart`、抽满三个槽（抽牌堆空则洗弃牌堆）。
 - 所有日志进 `BattleLog history_`，`event()` 给出最近一条或本批两条，界面只读它。
 
 **`Room`**（`lan_room.h`）——局域网单队友连接：
@@ -896,7 +899,7 @@ class RelicManager {                              // 玩家已装备的遗物，
 用一个循环实现，这样连续被跳过回合时不会递归：
 
 1. `phase_ = kPlayerTurn`，`++turn_`，清空 `play_context_`。
-2. 先记下上回合实际失血量（`total_hp_lost()` 相减，第 1 回合为 0）。英雄中毒则 `TickPoison()` 扣 2 点生命并使本回合攻击 -2；再 `TickBurn()` 扣 1 点。两步之后英雄死亡 → `kDefeat`，直接返回。
+2. 先记下上回合实际失血量（`total_hp_lost()` 相减，第 1 回合为 0）。英雄中毒则 `TickPoison()` 开启本回合攻击 -2；再 `TickBurn()` 扣 2 点。两步之后英雄死亡 → `kDefeat`，直接返回。
 3. `ConsumeFreeze()` 记下「冰冻」；`hero_.OnTurnStart()`（固守时保留护盾，其余清盾与回合效果、回满能量）；第 1 回合此时才触发开战遗物（`RelicManager::OnBattleStart`），每回合再触发 `OnTurnStart` 遗物；然后 `ConsumeFortify()`。冰冻或固守 → `attack_locked_ = true`，本回合不能使用红色主动牌，蓝、绿、灰色牌照常用。**英雄的回合不再被跳过**，所以这里不再需要循环。
 4. 抽 5 张牌；有旧手札（首回合）或星图卷（偶数回合）再多抽 1 张；日志写出被锁的原因，触发 `on_changed`。
 

@@ -101,15 +101,32 @@ bool Enemy::Chance(int percent) {
   return roll(rng_) < percent;
 }
 
-bool Enemy::TryDodgeAttack(bool ignores_flying_dodge) {
-  if (!flying_ || ignores_flying_dodge || stun() > 0 || freeze() > 0 ||
-      poison() > 0) {
+FlightHit Enemy::OnIncomingAttack(int* damage) {
+  FlightHit hit;
+  if (flying_layers_ <= 0 || !IsAlive()) {
+    return hit;
+  }
+  *damage /= 2;
+  --flying_layers_;
+  hit.halved = true;
+  hit.layers_left = flying_layers_;
+  if (flying_layers_ == 0) {
+    // The last layer is gone: flying ends, the enemy is stunned and the
+    // intent it had planned this turn is interrupted.
+    AddStun(1);
+    flight_interrupted_ = true;
+    hit.broken = true;
+  }
+  return hit;
+}
+
+bool Enemy::BreakFlying() {
+  if (!flying_ || flying_layers_ <= 0) {
     return false;
   }
-  if (!Chance(50)) {
-    return false;
-  }
-  ++dodges_;
+  flying_layers_ = 0;
+  AddStun(1);
+  flight_interrupted_ = true;
   return true;
 }
 
@@ -118,19 +135,16 @@ void Enemy::ChooseNextIntent(const Hero& hero) {
 }
 
 void Enemy::TakeTurn(Hero& hero, BattleLog& log) {
-  const int poison_damage = TickPoison();
-  if (poison_damage > 0) {
-    log.Add(name() + " 受到 " + std::to_string(poison_damage) +
-            " 点中毒伤害，本回合每段攻击伤害 -2（剩余 " + std::to_string(poison()) + " 层）");
-  }
-  if (!IsAlive()) {
-    log.Add(name() + " 被毒倒了");
-    return;
+  const bool was_poisoned = poison() > 0;
+  TickPoison();
+  if (was_poisoned) {
+    log.Add(name() + " 中毒发作，本回合每段攻击伤害 -2（剩余 " +
+            std::to_string(poison()) + " 回合）");
   }
   const int burn_damage = TickBurn();
   if (burn_damage > 0) {
     log.Add(name() + " 受到 " + std::to_string(burn_damage) +
-            " 点灼烧伤害（剩余 " + std::to_string(burn()) + " 层）");
+            " 点灼烧伤害（剩余 " + std::to_string(burn()) + " 回合）");
   }
   if (!IsAlive()) {
     log.Add(name() + " 被烧倒了");
@@ -144,6 +158,9 @@ void Enemy::TakeTurn(Hero& hero, BattleLog& log) {
   }
   if (!skip_reason.empty()) {
     log.Add(name() + " " + skip_reason + "，无法行动");
+  } else if (flight_interrupted_) {
+    flight_interrupted_ = false;
+    log.Add(name() + " 飞行被打断，眩晕，本次行动被取消");
   } else {
     ExecuteIntent(hero, log);
   }
@@ -318,6 +335,7 @@ std::unique_ptr<Enemy> MakeEnemy(const EnemySpec& spec, std::uint32_t seed) {
   if (enemy != nullptr) {
     enemy->set_tag(spec.tag);
     enemy->set_flying(spec.flying);
+    enemy->set_flying_max(spec.flying ? spec.flying_layers : 0);
     enemy->set_special_attacker(spec.special_attacker);
     enemy->set_on_death(spec.on_death);
     enemy->SeedRandom(seed);

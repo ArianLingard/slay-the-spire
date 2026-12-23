@@ -39,14 +39,15 @@ std::vector<EnemyEntry> BuildEntries() {
                               EnemyTag::kNormal);
   shellback.block = 6;
   EnemySpec bat = Basic(EnemyKind::kBat, "洞穴蝙蝠", 15, 7,
-                        EnemyTag::kElite);
+                        EnemyTag::kNormal);
   bat.flying = true;
+  bat.flying_layers = 1;
   // 孢子花: 5 damage normally, or a 5 damage poisonous attack.
   EnemySpec sporeling = Basic(EnemyKind::kSporeling, "孢子花", 12, 5,
-                              EnemyTag::kElite);
+                              EnemyTag::kNormal);
   sporeling.special_attacker = true;
   sporeling.special_damage = 5;
-  sporeling.special_poison = 1;
+  sporeling.special_poison = 2;
   // 半兽人 (id stone_guard): attack 8, guard 5, heavy attack 12 with stun.
   EnemySpec orc = Basic(EnemyKind::kOrc, "半兽人", 40, 8, EnemyTag::kElite);
   orc.block = 5;
@@ -64,6 +65,7 @@ std::vector<EnemyEntry> BuildEntries() {
   EnemySpec dragon = Basic(EnemyKind::kDragon, "火龙", 70, 15,
                            EnemyTag::kBoss);
   dragon.flying = true;
+  dragon.flying_layers = 3;
   dragon.special_attacker = true;
   dragon.special_damage = 15;
 
@@ -198,7 +200,7 @@ std::string DescribeAction(const combat::EnemySpec& spec) {
       break;
     case combat::EnemyKind::kSporeling:
       text = "每回合攻击，造成 " + attack + " 点伤害；也可能毒攻，造成 " +
-             special + " 点伤害，打掉生命时使英雄中毒";
+             special + " 点伤害，打掉生命时使英雄中毒（2 回合攻击 -2）";
       break;
     case combat::EnemyKind::kDragon:
       text = "每回合攻击，造成 " + attack + " 点伤害；也可能火攻，造成 " +
@@ -211,7 +213,9 @@ std::string DescribeAction(const combat::EnemySpec& spec) {
             "概率再次出现";
   }
   if (spec.flying) {
-    text += "。飞行：50% 概率闪避攻击，眩晕、冰冻、中毒时不能闪避";
+    text += "。飞行：每回合开局获得 " + std::to_string(spec.flying_layers) +
+            " 层，每次受到攻击伤害减半并消耗 1 层；层数归零时飞行取消，"
+            "敌人眩晕且当前意图被打断";
   }
   return text;
 }

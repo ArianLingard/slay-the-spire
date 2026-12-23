@@ -100,15 +100,15 @@ const std::vector<DeckEntry>& PresetDecks() {
       {2, "护卫", "以格挡、盾击和急救稳住战线。",
        {"strike", "strike", "strike", "strike", "defend", "defend",
         "defend", "defend", "shield_bash", "first_aid"}},
-      {3, "刺客", "用毒刃和疾走快速解决战斗。",
+      {3, "武者", "以七伤拳和自在极意正面迎敌，靠气沉丹田蓄力。",
        {"strike", "strike", "strike", "strike", "strike", "defend",
-        "defend", "defend", "poisoned_blade", "quick_step"}},
+        "defend", "defend", "seven_wounds", "ultra_instinct"}},
       {4, "法师", "以冰冻、灼烧和雷击控制全场。",
        {"strike", "strike", "strike", "defend", "defend", "defend",
         "defend", "frost", "spark", "lightning"}},
-      {5, "猎人", "用猎网克制飞行怪，靠茹毛饮血边打边回。",
+      {5, "猎人", "用巫毒消耗敌人，靠茹毛饮血边打边回。",
        {"strike", "strike", "strike", "strike", "defend", "defend",
-        "defend", "defend", "hunting_net", "blood_feast"}},
+        "defend", "defend", "poisoned_blade", "blood_feast"}},
   });
   return *decks;
 }

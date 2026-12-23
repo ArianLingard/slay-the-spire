@@ -56,7 +56,7 @@ struct CardEntry {
   bool refresh_hand = false;
   bool redraw_choice = false;
   bool fire = false;
-  bool ignores_flying_dodge = false;
+  bool break_flying = false;
   // Energy gained when played, and invincibility until the next turn.
   int energy_gain = 0;
   bool invincible = false;

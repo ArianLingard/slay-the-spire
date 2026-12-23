@@ -58,20 +58,6 @@ std::string ConditionText(CardCondition condition) {
   return "";
 }
 
-// Rolls the dodge of a flying enemy against an attack and logs a success.
-// Anything that is not an enemy never dodges this way.
-bool DodgedByFlyer(const Hero& hero, Combatant* target,
-                   bool ignores_flying_dodge, const std::string& card_name,
-                   BattleLog& log) {
-  Enemy* enemy = dynamic_cast<Enemy*>(target);
-  if (enemy == nullptr || !enemy->TryDodgeAttack(ignores_flying_dodge)) {
-    return false;
-  }
-  log.Add(hero.name() + " 使用「" + card_name + "」，" + enemy->name() +
-          " 闪避了攻击！");
-  return true;
-}
-
 std::string JoinedNames(const std::vector<std::string>& names) {
   std::string joined;
   for (const std::string& name : names) {
@@ -109,9 +95,6 @@ void AttackCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
     return;
   }
   Combatant& target = *targets.front();
-  if (DodgedByFlyer(hero, &target, false, name(), log)) {
-    return;
-  }
   const DamageResult result = target.TakeAttackDamage(damage_, hero);
   std::string line = hero.name() + " 使用「" + name() + "」，对 " +
                      target.name() + " 造成 " +
@@ -132,6 +115,12 @@ void AttackCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
   }
   if (result.armor_burned) {
     line += "；藤甲被火焰烧毁";
+  }
+  if (result.flight_halved) {
+    line += "；飞行减半（剩余 " + std::to_string(result.flight_layers) + " 层）";
+  }
+  if (result.flight_broken) {
+    line += "；飞行被打破，眩晕，意图被打断";
   }
   if (!result.dodged) {
     line += "）";
@@ -165,7 +154,8 @@ std::string DefendCard::Description() const {
 
 EffectCard::EffectCard(const CardSpec& spec)
     : Card(spec.name, spec.cost, spec.kind,
-           spec.kind == CardKind::kActive || spec.damage > 0
+           spec.kind == CardKind::kActive || spec.damage > 0 ||
+                   spec.break_flying
                ? TargetSide::kEnemy
                : TargetSide::kHero,
            spec.scope, spec.description,
@@ -224,8 +214,6 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
     log.Add(line);
   }
 
-  // Targets that dodged the attack take no damage and no status from it.
-  std::vector<const Combatant*> dodgers;
   if (damage > 0 || bonus_damage > 0) {
     for (Combatant* target : targets) {
       // Thorns can kill the hero in the middle of a multi-target card.
@@ -233,11 +221,6 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
         break;
       }
       if (target == nullptr || !target->IsAlive()) {
-        continue;
-      }
-      if (DodgedByFlyer(hero, target, spec_.ignores_flying_dodge, name(),
-                        log)) {
-        dodgers.push_back(target);
         continue;
       }
       int total = 0;
@@ -250,6 +233,9 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
       int hits_done = 0;
       bool dodged = false;
       bool armor_burned = false;
+      bool flight_halved = false;
+      bool flight_broken = false;
+      int flight_layers = 0;
       const int hits = std::max(1, spec_.hits);
       for (int i = 0; i < hits && target->IsAlive(); ++i) {
         const int hit_damage = damage + (i == 0 ? bonus_damage : 0);
@@ -264,6 +250,9 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
         weak_applied += result.weak_applied;
         dodged = dodged || result.dodged;
         armor_burned = armor_burned || result.armor_burned;
+        flight_halved = flight_halved || result.flight_halved;
+        flight_broken = flight_broken || result.flight_broken;
+        flight_layers = result.flight_layers;
         ++hits_done;
       }
       std::string line = hero.name() + " 使用「" + name() + "」，对 " +
@@ -291,8 +280,24 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
       if (armor_burned) {
         line += "；藤甲被火焰烧毁";
       }
+      if (flight_halved) {
+        line += "；飞行减半（剩余 " + std::to_string(flight_layers) + " 层）";
+      }
+      if (flight_broken) {
+        line += "；飞行被打破，眩晕，意图被打断";
+      }
       line += "）";
       log.Add(line);
+    }
+  }
+  if (spec_.break_flying) {
+    for (Combatant* target : targets) {
+      if (target == nullptr || !target->IsAlive()) continue;
+      auto* enemy = dynamic_cast<Enemy*>(target);
+      if (enemy != nullptr && enemy->BreakFlying()) {
+        log.Add(hero.name() + " 使用「" + name() + "」，" + enemy->name() +
+                " 的飞行状态被清空，陷入眩晕，当前意图被打断");
+      }
     }
   }
   if (heal > 0) {
@@ -357,8 +362,7 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
     log.Add(hero.name() + " 进入无敌：下一回合内无视所有伤害");
   }
   for (Combatant* target : targets) {
-    if (target == nullptr || !target->IsAlive() ||
-        std::find(dodgers.begin(), dodgers.end(), target) != dodgers.end()) {
+    if (target == nullptr || !target->IsAlive()) {
       continue;
     }
     if (spec_.vulnerable > 0) {
@@ -370,12 +374,12 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
     if (spec_.poison > 0) {
       target->AddPoison(spec_.poison);
       log.Add(target->name() + " 中毒 " + std::to_string(spec_.poison) +
-              " 回合（下一回合无法行动并损失 2 点生命）");
+              " 回合（每回合攻击伤害 -2）");
     }
     if (spec_.burn > 0) {
       target->AddBurn(spec_.burn);
       log.Add(target->name() + " 灼烧 " + std::to_string(spec_.burn) +
-              " 回合（每回合损失 1 点生命）");
+              " 回合（每回合损失 2 点生命）");
     }
     if (spec_.freeze > 0) {
       target->AddFreeze(spec_.freeze);
@@ -546,7 +550,7 @@ std::unique_ptr<Card> MakeCard(const CardSpec& spec) {
       spec.fortify != 0 || spec.focus != 0 || spec.flow || spec.heal != 0 ||
       spec.self_damage != 0 || spec.thorn_armor != 0 || spec.purify ||
       spec.refill_energy || spec.refresh_hand || spec.redraw_choice ||
-      spec.fire || spec.ignores_flying_dodge ||
+      spec.fire ||
       spec.energy_gain != 0 || spec.invincible;
   const bool plain_attack =
       spec.kind == CardKind::kActive && std::max(1, spec.hits) == 1 &&

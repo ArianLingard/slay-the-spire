@@ -85,8 +85,10 @@ void TestRewards() {
       assert(game.Apply(1, 'H'));
       if (stage != 1) {
         assert(game.routing());
-        assert(!game.Apply(1 - stage / 2, 'L'));
-        assert(game.Apply(stage / 2, seed & (stage + 1) ? 'U' : 'L'));
+        // 岔路自由选路：不是领路人的一方也可以决定下一张地图。
+        const char pick = seed & (stage + 1) ? 'U' : 'L';
+        assert(game.Apply(1 - stage / 2, pick));
+        assert(!game.Apply(stage / 2, 'L'));
       }
       CheckCards(game);
       const auto& owner = game.player(0);
@@ -247,9 +249,11 @@ int main() {
       until(same);
       if (stage == 1 || stage == 3) {
         assert(a.routing());
-        (stage == 1 ? guest : host).Act('L');
-        assert(a.routing());
-        (stage == 1 ? host : guest).Act('U');
+        // 自由选路：由非领路人一方选另一条支路，对方再选会被拒绝。
+        (stage == 1 ? guest : host).Act('U');
+        until(same);
+        assert(!a.routing());
+        (stage == 1 ? host : guest).Act('L');
         until(same);
         assert(a.enemy().life == (stage == 1 ? 78 : 122));
       }
@@ -288,22 +292,22 @@ int main() {
     guest.Act('W');
     host.Act('R');
     until(same);
-    assert(a.player(1).role == 'A' && a.player(0).hero.hp() == 36);
+    assert(a.player(1).role == 'A' && a.player(0).hero.hp() == 35);
     host.Act('0');
     assert(a.poison() == 2);
     host.Act('1');
-    assert(a.poison() == 3 && a.intent() == 6);
+    assert(a.poison() == 4 && a.intent() == 6);
     host.Act('E');
     until(same);
     guest.Act('E');
     until(same);
-    assert(a.hp() == 76 && a.poison() == 2 && a.player(1).hero.hp() == 30);
+    assert(a.hp() == 82 && a.poison() == 3 && a.player(1).hero.hp() == 29);
     assert(a.round() == 2 && a.player(0).relics.size() == 1);
     const auto history = a.history();
     // 此处队友保持连接但不再发包，模拟静默超时。
     for (int i = 0; i < 4 && host.online(); ++i) host.Poll(21.f);
     assert(!host.online() && host.status().find("20 ") != std::string::npos);
-    assert(a.history() == history && a.hp() == 76);
+    assert(a.history() == history && a.hp() == 82);
     auto reconnect = [&]() {
       until([&]{ return host.can_retry() && guest.can_retry(); });
       host.Retry();
@@ -312,7 +316,7 @@ int main() {
       assert(same());
     };
     reconnect();
-    assert(b.history() == history && b.hp() == 76 && b.poison() == 2);
+    assert(b.history() == history && b.hp() == 82 && b.poison() == 3);
     host.Act('E');
     until(same);
     assert(b.turn() == 1);

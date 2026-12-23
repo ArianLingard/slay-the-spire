@@ -56,9 +56,13 @@ struct EnemySpec {
   int block = 0;
   int special_damage = 0;
   EnemyTag tag = EnemyTag::kNormal;
-  // Extra tags. A flying enemy dodges half of the attacks that hit it; a
-  // special attacker has an attack that shows in its intent and cools down.
+  // Extra tags. A flying enemy gains flying layers at the start of every
+  // round: each attack against it is halved and uses one layer; when the
+  // last layer is used the enemy is stunned and its current intent is
+  // interrupted. A special attacker has an attack that shows in its intent
+  // and cools down.
   bool flying = false;
+  int flying_layers = 1;  // Layers gained each round (1 bat, 3 dragon).
   bool special_attacker = false;
   // What the special attack adds: poison turns on the hero (only when the hit
   // costs hp), stun turns on the hero, or fire (burns rattan armor).
@@ -95,6 +99,18 @@ class Enemy : public Combatant {
   void set_tag(EnemyTag tag) { tag_ = tag; }
   bool flying() const { return flying_; }
   void set_flying(bool flying) { flying_ = flying; }
+  int flying_layers() const { return flying_layers_; }
+  int flying_max() const { return flying_max_; }
+  void set_flying_max(int layers) { flying_max_ = std::max(0, layers); }
+  // Restores the flying layers at the start of each round.
+  void RefillFlying() {
+    if (flying_ && flying_max_ > 0 && IsAlive()) {
+      flying_layers_ = flying_max_;
+    }
+  }
+  // Clears the flying state at once: stuns the enemy and interrupts the
+  // intent it had planned for this turn. Returns false when not flying.
+  bool BreakFlying();
   bool special_attacker() const { return special_attacker_; }
   void set_special_attacker(bool special) { special_attacker_ = special; }
   // The enemies that appear when this one is defeated.
@@ -103,12 +119,7 @@ class Enemy : public Combatant {
     on_death_ = std::move(specs);
   }
 
-  // How many attacks this enemy dodged so far.
-  int dodges() const { return dodges_; }
-  // Rolls the dodge of a flying enemy against one incoming attack and counts
-  // it. A flying enemy that is stunned, frozen or poisoned never dodges, and
-  // an attack that ignores flying dodges is never dodged.
-  bool TryDodgeAttack(bool ignores_flying_dodge);
+  FlightHit OnIncomingAttack(int* damage) override;
 
   void SeedRandom(std::uint32_t seed) { rng_.seed(seed); }
 
@@ -148,9 +159,11 @@ class Enemy : public Combatant {
   Intent intent_;
   EnemyTag tag_ = EnemyTag::kNormal;
   bool flying_ = false;
+  int flying_max_ = 0;
+  int flying_layers_ = 0;
+  bool flight_interrupted_ = false;
   bool special_attacker_ = false;
   std::vector<EnemySpec> on_death_;
-  int dodges_ = 0;
   std::mt19937 rng_{12345u};
 };
 

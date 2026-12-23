@@ -502,8 +502,8 @@ void TestSpecialHitNeedsHpLoss() {
     CHECK(hero.hp() == (mode == 0 ? 79 : 80));
     CHECK(hero.thorn_armor() == (mode == 0 ? 0 : 2));
     CHECK(hero.burn() == (mode == 0 ? 2 : 0));
-    CHECK(hero.TickBurn() == (mode == 0 ? 1 : 0));
-    CHECK(hero.TickBurn() == (mode == 0 ? 1 : 0));
+    CHECK(hero.TickBurn() == (mode == 0 ? 2 : 0));
+    CHECK(hero.TickBurn() == (mode == 0 ? 2 : 0));
     CHECK(hero.TickBurn() == 0);
   }
   for (int block : {4, 5}) {
@@ -525,53 +525,72 @@ void TestSpecialHitNeedsHpLoss() {
   }
 }
 
-void TestFlyingEnemiesDodgeHalfTheAttacks() {
+void TestFlyingLayersHalveAndBreak() {
   const auto& catalog = sts::sandbox::EnemyCatalog::Default();
+  // 洞穴蝙蝠、孢子花都是普通怪；蝙蝠 1 层飞行，火龙 3 层。
+  CHECK(catalog.Find("bat")->spec.tag == sts::combat::EnemyTag::kNormal);
+  CHECK(catalog.Find("sporeling")->spec.tag == sts::combat::EnemyTag::kNormal);
+  CHECK(catalog.Find("bat")->spec.flying_layers == 1);
+  CHECK(catalog.Find("fire_dragon")->spec.flying_layers == 3);
+
   auto bat = sts::combat::MakeEnemy(catalog.Find("bat")->spec, 7);
-  int dodged = 0;
-  for (int i = 0; i < 400; ++i) {
-    if (bat->TryDodgeAttack(false)) {
-      ++dodged;
-    }
+  Hero hero("测试", 30, 3);
+  BattleLog log;
+  CHECK(bat->flying() && bat->flying_layers() == 0);
+  bat->RefillFlying();
+  CHECK(bat->flying_layers() == 1);
+  bat->ChooseNextIntent(hero);
+  // 每次受到攻击伤害减半并消耗 1 层；层数归零时眩晕、意图被打断。
+  const auto hit = bat->TakeAttackDamage(4, hero);
+  CHECK(hit.damage == 2);
+  CHECK(hit.flight_halved && hit.flight_broken && hit.flight_layers == 0);
+  CHECK(bat->flying_layers() == 0);
+  CHECK(bat->stun() > 0);
+  const int hp_before = hero.hp();
+  bat->TakeTurn(hero, log);
+  CHECK(hero.hp() == hp_before);
+  CHECK(log.Last(1).size() == 1);
+  if (log.Last(1).size() == 1) {
+    CHECK(log.Last(1)[0].find("飞行被打断") != std::string::npos);
   }
-  CHECK(dodged > 120 && dodged < 280);
-  CHECK(bat->dodges() == dodged);
-  // An attack that ignores flying dodge always lands.
-  for (int i = 0; i < 100; ++i) {
-    CHECK(!bat->TryDodgeAttack(true));
-  }
-  // Stun, freeze and poison take the dodge away.
-  bat->AddStun(1);
-  for (int i = 0; i < 100; ++i) {
-    CHECK(!bat->TryDodgeAttack(false));
-  }
+  // 没有层数时不再减伤，也不再打断（眩晕使此次伤害 +2）。
+  const auto plain = bat->TakeAttackDamage(4, hero);
+  CHECK(plain.damage == 6);
+  CHECK(!plain.flight_halved && !plain.flight_broken);
+  // 下一回合开局重新获得层数。
+  bat->RefillFlying();
+  CHECK(bat->flying_layers() == 1);
+
+  auto dragon = sts::combat::MakeEnemy(catalog.Find("fire_dragon")->spec, 7);
+  dragon->RefillFlying();
+  CHECK(dragon->flying_layers() == 3);
+  CHECK(dragon->TakeAttackDamage(8, hero).flight_layers == 2);
+  CHECK(dragon->TakeAttackDamage(8, hero).flight_layers == 1);
+  const auto last = dragon->TakeAttackDamage(8, hero);
+  CHECK(last.flight_broken && dragon->stun() > 0);
+  CHECK(dragon->TakeAttackDamage(8, hero).damage == 10);  // 眩晕 +2。
+
   auto slime = sts::combat::MakeEnemy(catalog.Find("slime")->spec, 7);
-  for (int i = 0; i < 100; ++i) {
-    CHECK(!slime->TryDodgeAttack(false));  // Not a flyer.
-  }
+  slime->RefillFlying();
+  CHECK(!slime->flying() && slime->flying_layers() == 0);
+  CHECK(slime->TakeAttackDamage(10, hero).damage == 10);
 }
 
-void TestDodgedAttackDoesNothingAndIsReported() {
+void TestFlyingRefillsEachRoundInBattle() {
   const auto& catalog = sts::sandbox::EnemyCatalog::Default();
-  bool saw_dodge = false;
-  bool saw_hit = false;
-  for (std::uint32_t seed = 1; seed < 60 && !(saw_dodge && saw_hit); ++seed) {
-    Enemies enemies;
-    enemies.push_back(sts::combat::MakeEnemy(catalog.Find("bat")->spec, seed));
-    Fixture f(Repeat(10, 1, 6), std::move(enemies));
-    f.battle.Start();
-    f.battle.TryPlayCard(0, Target::OnEnemy(0));
-    const int hp = f.battle.enemies()[0]->hp();
-    if (hp == 15) {
-      saw_dodge = true;
-      CHECK(f.battle.last_message().find("闪避") != std::string::npos);
-      CHECK(f.battle.enemies()[0]->dodges() == 1);
-    } else {
-      saw_hit = true;
-      CHECK(hp == 9);
-    }
+  Enemies enemies;
+  enemies.push_back(sts::combat::MakeEnemy(catalog.Find("fire_dragon")->spec, 3));
+  Fixture f(Repeat(10, 1, 8), std::move(enemies));
+  f.battle.Start();
+  CHECK(f.battle.enemies()[0]->flying_layers() == 3);
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->flying_layers() == 2);
+  // 8 点伤害被飞行减半成 4。
+  CHECK(f.battle.enemies()[0]->hp() == 70 - 4);
+  f.battle.EndPlayerTurn();
+  if (f.battle.phase() == BattlePhase::kPlayerTurn) {
+    CHECK(f.battle.enemies()[0]->flying_layers() == 3);
   }
-  CHECK(saw_dodge && saw_hit);
 }
 
 void TestSlimeKingSplitsIntoTwoSlimes() {
@@ -1189,18 +1208,18 @@ void TestEnemyCatalog() {
   CHECK(catalog.Find("sporeling")->spec.max_hp == 12);
   CHECK(catalog.Find("sporeling")->spec.name == "孢子花");
   CHECK(catalog.Find("bat")->spec.max_hp == 15);
-  CHECK(catalog.Find("bat")->spec.tag == sts::combat::EnemyTag::kElite);
-  CHECK(catalog.Find("sporeling")->spec.tag == sts::combat::EnemyTag::kElite);
+  CHECK(catalog.Find("bat")->spec.tag == sts::combat::EnemyTag::kNormal);
+  CHECK(catalog.Find("sporeling")->spec.tag == sts::combat::EnemyTag::kNormal);
   auto map = SingleLevelMap();
   auto* node = map.FindMutable(0);
   CHECK(map.PlayProblem().empty());
   node->enemy_ids = {"slime", "bat"};
-  CHECK(!map.PlayProblem().empty());
+  CHECK(map.PlayProblem().empty());  // 蝙蝠已是普通怪。
   node->type = LevelType::kEliteBattle;
-  CHECK(map.PlayProblem().empty());
-  node->enemy_ids = {"slime", "small_slime"};
   CHECK(!map.PlayProblem().empty());
-  node->enemy_ids.push_back("sporeling");
+  node->enemy_ids = {"slime", "small_slime", "sporeling"};
+  CHECK(!map.PlayProblem().empty());
+  node->enemy_ids = {"stone_guard", "sporeling"};
   CHECK(map.PlayProblem().empty());
   node->type = LevelType::kBossBattle;
   CHECK(!map.PlayProblem().empty());
@@ -1443,7 +1462,7 @@ void TestDropSettlement() {
     auto map = SingleLevelMap();
     auto* node = map.FindMutable(0);
     node->type = type;
-    if (type == LevelType::kEliteBattle) node->enemy_ids = {"sporeling"};
+    if (type == LevelType::kEliteBattle) node->enemy_ids = {"stone_guard"};
     if (type == LevelType::kBossBattle) node->enemy_ids = {"fire_dragon"};
     const int next = map.AddNode("下一关", 2);
     map.FindMutable(next)->enemy_ids = {"small_slime"};
@@ -1527,7 +1546,7 @@ void TestDropSave() {
   const auto* base = run.Settle();
   CHECK(base && result->gold_earned == base->gold_earned + 2);
   map.FindMutable(0)->type = LevelType::kEliteBattle;
-  map.FindMutable(0)->enemy_ids = {"sporeling"};
+  map.FindMutable(0)->enemy_ids = {"stone_guard"};
   data = Run(1, 0, map).Checkpoint();
   std::string all = "15";
   for (const auto& item : DropPool()) {
@@ -1563,7 +1582,7 @@ void TestDropSave() {
 void TestStarterAssignments() {
   using sts::combat::RelicId;
   const RelicId ids[] = {RelicId::kMoltenBadge, RelicId::kEmberCharm,
-                         RelicId::kVenomFang, RelicId::kStarCrystal,
+                         RelicId::kQiDanTian, RelicId::kStarCrystal,
                          RelicId::kForestHeart};
   for (int slot = 0; slot < sts::run::kHeroSlotCount; ++slot) {
     Run run(5, slot, DefaultMap());
@@ -1709,12 +1728,7 @@ void TestForestHeart() {
     Deck deck(Repeat(5, 1, 6), 1);
     Battle battle(hero, deck, Slimes(1, 2, 0), &manager);
     battle.Start();
-    if (loss == 8) {
-      battle.enemies()[0]->AddPoison(1);
-      battle.EndPlayerTurn();
-    } else {
-      CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
-    }
+    CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
     CHECK(battle.phase() == BattlePhase::kVictory);
     battle.EndPlayerTurn();
     CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kBattleEnded);
@@ -2177,7 +2191,9 @@ void TestShopStockRoundTripAndPurchases() {
   CHECK(MapLibrary::Parse(old, &loaded));
   CHECK(loaded.Find(1)->Find(0)->shop_stock.all());
   CHECK(!MapLibrary::Parse(old + "shop_stock=00002x\n", &loaded));
-  CHECK(!MapLibrary::Parse(old + "shop_stock=111\n", &loaded));
+  // 只有 6 位的旧文件缺少的猎网按已上架补齐。
+  CHECK(MapLibrary::Parse(old + "shop_stock=010101\n", &loaded));
+  CHECK(loaded.Find(1)->Find(0)->shop_stock.to_string() == "0101011");
 }
 
 void TestShopNeedsARestPointAndGold() {
@@ -2268,6 +2284,67 @@ void TestShopSellsAdrenalineAndGoldenBell() {
   const auto names = run->deck().AllCardNames();
   CHECK(std::find(names.begin(), names.end(), "肾上腺素") != names.end());
   CHECK(std::find(names.begin(), names.end(), "金钟罩") != names.end());
+  // 猎网上架，10 金币，可反复购买加入牌组。
+  run->AddGold(10);
+  CHECK(run->Buy(sts::run::ShopItem::kHuntingNet).ok);
+  CHECK(run->deck().total_cards() == cards + 3);
+  const auto names2 = run->deck().AllCardNames();
+  CHECK(std::find(names2.begin(), names2.end(), "猎网") != names2.end());
+  CHECK(std::string(sts::run::ShopItemName(sts::run::ShopItem::kHuntingNet)) ==
+        "猎网");
+  CHECK(sts::run::ShopPrice(sts::run::ShopItem::kHuntingNet) == 10);
+  // 新地图的商店默认七件商品全部上架。
+  auto map = SingleLevelMap();
+  map.FindMutable(0)->type = LevelType::kShop;
+  CHECK(map.FindMutable(0)->shop_stock.count() == 7);
+}
+
+void TestVoodooHitsEveryEnemyAndPoisons() {
+  auto* entry = sts::gallery::CardCatalog::Default().Find("poisoned_blade");
+  CHECK(entry != nullptr);
+  if (!entry) return;
+  Cards cards;
+  for (int i = 0; i < 4; ++i) {
+    cards.push_back(MakeCard(sts::gallery::ToCardSpec(*entry)));
+  }
+  Fixture f(std::move(cards), Slimes(2, 50, 5));
+  f.battle.Start();
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.battle.enemies()[0]->hp() == 48);
+  CHECK(f.battle.enemies()[1]->hp() == 48);
+  CHECK(f.battle.enemies()[0]->poison() == 2);
+  CHECK(f.battle.enemies()[1]->poison() == 2);
+  f.battle.EndPlayerTurn();
+  // 两只敌人都中毒：本回合攻击各 5 - 2 = 3。
+  CHECK(f.hero.hp() == 74);
+  CHECK(f.battle.enemies()[0]->poison() == 1);
+  CHECK(f.battle.enemies()[1]->poison() == 1);
+  CHECK(f.battle.enemies()[0]->hp() == 48);  // 中毒不扣血。
+}
+
+void TestQiDanTianStoresEnergyAsStrength() {
+  sts::combat::RelicManager manager;
+  CHECK(manager.AddRelic(std::make_unique<sts::combat::QiDanTian>()));
+  Hero hero("武者", 70, 3);
+  Deck deck(Repeat(8, 1, 1), 1);
+  Battle battle(hero, deck, Slimes(1, 50, 5), &manager);
+  battle.Start();
+  CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(hero.energy() == 2);
+  battle.EndPlayerTurn();  // 剩余 2 能量 -> 下回合力量 +4。
+  CHECK(battle.turn() == 2);
+  CHECK(hero.strength() == 4);
+  const auto lines = battle.log().entries();
+  bool found = false;
+  for (const auto& line : lines) {
+    if (line.find("[遗物] 气沉丹田：留存2点能量，下回合力量+4") == 0) found = true;
+  }
+  CHECK(found);
+  CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(battle.enemies()[0]->hp() == 44);  // 49 - (1 + 4 力量)。
+  CHECK(hero.energy() == 2);
+  battle.EndPlayerTurn();
+  CHECK(hero.strength() == 8);  // 力量累积。
 }
 
 void TestStrengthPotionLastsFiveTurns() {
@@ -2290,8 +2367,8 @@ void TestStrengthPotionLastsFiveTurns() {
 // ---- Heroes and preset decks ----------------------------------------
 
 void TestHeroRoster() {
-  const char* const names[] = {"战士", "护卫", "刺客", "法师", "猎人"};
-  const int max_hp[] = {80, 90, 60, 65, 70};
+  const char* const names[] = {"战士", "护卫", "武者", "法师", "猎人"};
+  const int max_hp[] = {80, 90, 70, 65, 70};
   CHECK(sts::run::kHeroSlotCount == 5);
   for (int slot = 0; slot < sts::run::kHeroSlotCount; ++slot) {
     const sts::run::HeroTemplate hero = HeroForSlot(slot);
@@ -2332,8 +2409,8 @@ void TestDeckRecipes() {
   CHECK(DeckRecipeForSlot(2).size() == 10);
   CHECK(CountName(DeckRecipeForSlot(2), "打击") == 5);
   CHECK(CountName(DeckRecipeForSlot(2), "防御") == 3);
-  CHECK(CountName(DeckRecipeForSlot(2), "毒刃") == 1);
-  CHECK(CountName(DeckRecipeForSlot(2), "疾走") == 1);
+  CHECK(CountName(DeckRecipeForSlot(2), "七伤拳") == 1);
+  CHECK(CountName(DeckRecipeForSlot(2), "自在极意") == 1);
 
   CHECK(DeckRecipeForSlot(3).size() == 10);
   CHECK(CountName(DeckRecipeForSlot(3), "打击") == 3);
@@ -2345,7 +2422,7 @@ void TestDeckRecipes() {
   CHECK(DeckRecipeForSlot(4).size() == 10);
   CHECK(CountName(DeckRecipeForSlot(4), "打击") == 4);
   CHECK(CountName(DeckRecipeForSlot(4), "防御") == 4);
-  CHECK(CountName(DeckRecipeForSlot(4), "猎网") == 1);
+  CHECK(CountName(DeckRecipeForSlot(4), "巫毒") == 1);
   CHECK(CountName(DeckRecipeForSlot(4), "茹毛饮血") == 1);
 }
 
@@ -2466,10 +2543,15 @@ void TestRunBuildsTheSelectedHero() {
   CHECK(guard.hero().energy() == 3);
   CHECK(guard.deck().total_cards() == 10);
 
-  Run assassin(9, 2, DefaultMap());
-  CHECK(assassin.hero().name() == "刺客");
-  CHECK(assassin.hero().max_hp() == 60);
-  CHECK(assassin.deck().total_cards() == 10);
+  Run martial(9, 2, DefaultMap());
+  CHECK(martial.hero().name() == "武者");
+  CHECK(martial.hero().max_hp() == 70);
+  CHECK(martial.hero().energy() == 3);
+  CHECK(martial.deck().total_cards() == 10);
+
+  Run hunter(9, 4, DefaultMap());
+  CHECK(hunter.hero().name() == "猎人");
+  CHECK(hunter.deck().total_cards() == 10);
 
   Run mage(9, 3, DefaultMap());
   CHECK(mage.hero().name() == "法师");
@@ -2559,33 +2641,38 @@ void TestHeroVulnerableCoversTheEnemyPhase() {
   CHECK(f.hero.vulnerable() == 0);
 }
 
-void TestPoisonIgnoresBlock() {
+void TestPoisonReducesAttackDamage() {
   Hero hero("测试", 10, 3);
   hero.GainBlock(6);
-  hero.AddPoison(3);
-  CHECK(hero.TickPoison() == 2);
-  CHECK(hero.hp() == 8);
+  hero.AddPoison(2);
+  CHECK(hero.TickPoison() == 0);
+  CHECK(hero.hp() == 10);  // Poison no longer costs hp.
   CHECK(hero.block() == 6);
-  CHECK(hero.poison() == 2);
-
-  // One stack is consumed even when the last hit kills.
-  Hero dying("测试", 1, 3);
-  dying.AddPoison(5);
-  CHECK(dying.TickPoison() == 1);
-  CHECK(dying.hp() == 0);
-  CHECK(dying.poison() == 4);
+  CHECK(hero.poison() == 1);
+  CHECK(hero.poison_penalty());
+  // While poisoned, each hit deals 2 less damage.
+  Hero attacker("攻", 30, 3);
+  attacker.AddPoison(1);
+  attacker.TickPoison();
+  Hero target("守", 30, 3);
+  CHECK(target.TakeAttackDamage(6, attacker).damage == 4);
+  hero.TickPoison();
+  CHECK(hero.poison() == 0);
+  CHECK(hero.poison_penalty());  // Still applies this turn.
+  hero.EndPoisonPenalty();
+  CHECK(!hero.poison_penalty());
 }
 
 void TestBurnTicksAndExpires() {
   Hero hero("测试", 10, 3);
   hero.GainBlock(6);
   hero.AddBurn(2);
-  CHECK(hero.TickBurn() == 1);
-  CHECK(hero.hp() == 9);
+  CHECK(hero.TickBurn() == 2);
+  CHECK(hero.hp() == 8);
   CHECK(hero.block() == 6);
   CHECK(hero.burn() == 1);
-  CHECK(hero.TickBurn() == 1);
-  CHECK(hero.hp() == 8);
+  CHECK(hero.TickBurn() == 2);
+  CHECK(hero.hp() == 6);
   CHECK(hero.burn() == 0);
   CHECK(hero.TickBurn() == 0);
 }
@@ -3005,10 +3092,16 @@ void TestCatalogCarriesNewStatuses() {
 
   const auto* net = catalog.Find("hunting_net");
   CHECK(net != nullptr);
-  CHECK(net->kind == CardKind::kActive);
-  CHECK(net->cost == 2 && net->damage == 6 && net->stun == 1);
-  CHECK(net->ignores_flying_dodge);
-  CHECK(net->description.find("飞行怪无法躲闪") != std::string::npos);
+  CHECK(net->kind == CardKind::kConsumable);
+  CHECK(net->cost == 1 && net->damage == 0 && net->stun == 0);
+  CHECK(net->break_flying);
+
+  const auto* voodoo = catalog.Find("poisoned_blade");
+  CHECK(voodoo != nullptr);
+  CHECK(voodoo->name == "巫毒");
+  CHECK(voodoo->kind == CardKind::kActive && voodoo->cost == 1);
+  CHECK(voodoo->damage == 2 && voodoo->poison == 2);
+  CHECK(voodoo->scope == sts::combat::TargetScope::kAllEnemies);
 
   const auto* feast = catalog.Find("blood_feast");
   CHECK(feast != nullptr);
@@ -3117,7 +3210,7 @@ void TestPreviousLossCards() {
   f.hero.GainBlock(10);
   f.battle.EndPlayerTurn();
   CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
-  CHECK(f.battle.enemies()[0]->hp() == 49);  // Only the burn tick.
+  CHECK(f.battle.enemies()[0]->hp() == 48);  // Only the burn tick (2).
   Fixture pact(CopiesFromCatalog("blood_pact"), Slimes(1, 50, 5));
   pact.battle.Start();
   pact.hero.TakeDamage(10);
@@ -3176,22 +3269,41 @@ void TestBloodFeastHitsHealsAndGivesEnergy() {
   CHECK(f.hero.energy() == 2);  // 3 - 2 + 1.
 }
 
-void TestHuntingNetCannotBeDodgedByFlyers() {
-  const auto& catalog = sts::sandbox::EnemyCatalog::Default();
+void TestHuntingNetClearsFlying() {
+  const auto& enemies_catalog = sts::sandbox::EnemyCatalog::Default();
   const auto* net = sts::gallery::CardCatalog::Default().Find("hunting_net");
-  for (std::uint32_t seed = 1; seed < 40; ++seed) {
-    Cards cards;
-    for (int i = 0; i < 10; ++i) {
-      cards.push_back(MakeCard(sts::gallery::ToCardSpec(*net)));
-    }
-    Enemies enemies;
-    enemies.push_back(sts::combat::MakeEnemy(catalog.Find("bat")->spec, seed));
-    Fixture f(std::move(cards), std::move(enemies));
-    f.battle.Start();
-    CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
-    CHECK(f.battle.enemies()[0]->hp() == 9);  // 15 - 6, never dodged.
-    CHECK(f.battle.enemies()[0]->stun() == 1);
-  }
+  CHECK(net != nullptr);
+  CHECK(net->kind == CardKind::kConsumable && net->cost == 1);
+  Cards cards;
+  cards.push_back(MakeCard(sts::gallery::ToCardSpec(*net)));
+  cards.push_back(MakeCard(sts::gallery::ToCardSpec(*net)));
+  Enemies enemies;
+  enemies.push_back(sts::combat::MakeEnemy(
+      enemies_catalog.Find("bat")->spec, 3));
+  enemies.push_back(sts::combat::MakeEnemy(
+      enemies_catalog.Find("fire_dragon")->spec, 4));
+  enemies.push_back(sts::combat::MakeEnemy(
+      enemies_catalog.Find("slime")->spec, 5));
+  Fixture f(std::move(cards), std::move(enemies));
+  f.battle.Start();
+  CHECK(f.battle.enemies()[0]->flying_layers() == 1);
+  CHECK(f.battle.enemies()[1]->flying_layers() == 3);
+  CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(f.hero.energy() == 2);  // 3 - 1.
+  CHECK(f.battle.enemies()[0]->flying_layers() == 0);
+  CHECK(f.battle.enemies()[1]->flying_layers() == 0);
+  CHECK(f.battle.enemies()[0]->stun() > 0);
+  CHECK(f.battle.enemies()[1]->stun() > 0);
+  CHECK(f.battle.enemies()[0]->hp() == 15);  // No damage.
+  CHECK(f.battle.enemies()[2]->hp() ==
+        enemies_catalog.Find("slime")->spec.max_hp);  // The slime is not flying.
+  // 消耗牌：打出后进入消耗堆，不在弃牌堆里。
+  CHECK(f.battle.deck().discard_pile_size() == 0);
+  CHECK(f.battle.deck().exhaust_pile_size() == 1);
+  // 意图被打断：轮到敌人时双方都不行动。
+  const int hero_hp = f.hero.hp();
+  f.battle.EndPlayerTurn();
+  CHECK(f.hero.hp() == hero_hp - 6);  // Only the slime attacks.
 }
 
 void TestInvincibleSkipsPoisonAndBurnDamage() {
@@ -3239,19 +3351,20 @@ void TestPoisonReducesEnemyAttack() {
   CHECK(f.battle.enemies()[0]->poison() == 1);
 
   f.battle.EndPlayerTurn();
-  CHECK(f.battle.enemies()[0]->hp() == 46);  // Poison ignores block.
+  CHECK(f.battle.enemies()[0]->hp() == 48);  // Poison no longer deals hp.
   CHECK(f.battle.enemies()[0]->poison() == 0);
   CHECK(f.hero.hp() == 76);  // 6 - 2.
 }
 
-void TestPoisonKillsEnemyDuringItsTurn() {
+void TestPoisonDoesNotKillDuringItsTurn() {
   Fixture f(Repeat(10, 1, 1), Slimes(1, 2, 6));
   f.battle.Start();
   f.battle.enemies()[0]->AddPoison(5);
   f.battle.EndPlayerTurn();
-  CHECK(f.battle.phase() == BattlePhase::kVictory);
-  CHECK(f.battle.enemies().empty());
-  CHECK(f.hero.hp() == 80);  // The dead slime never attacked.
+  CHECK(f.battle.phase() == BattlePhase::kPlayerTurn);
+  CHECK(f.battle.enemies()[0]->hp() == 2);
+  CHECK(f.hero.hp() == 76);  // 6 - 2 attack penalty.
+  CHECK(f.battle.enemies()[0]->poison() == 4);
 }
 
 void TestHeroPoisonAtTurnStart() {
@@ -3259,33 +3372,36 @@ void TestHeroPoisonAtTurnStart() {
   f.battle.Start();
   f.hero.AddPoison(2);
   f.battle.EndPlayerTurn();
-  // Each poison turn costs 2 hp and reduces attack damage, but the hero
-  // still gets the turn: turn 2 and 3 are poisoned, turn 4 is normal.
+  // 中毒的 2 回合里每段攻击 -2，不扣生命；第 4 回合恢复正常。
   CHECK(f.battle.turn() == 2);
-  CHECK(f.hero.hp() == 78);
+  CHECK(f.hero.hp() == 80);
+  CHECK(f.hero.poison_penalty());
   CHECK(!f.battle.attack_locked());
   CHECK(f.deck.hand_size() == 5);
   CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
-  CHECK(f.battle.enemies()[0]->hp() == 16);
+  CHECK(f.battle.enemies()[0]->hp() == 16);  // 6 - 2.
   f.battle.EndPlayerTurn();
   CHECK(f.battle.turn() == 3);
-  CHECK(f.hero.hp() == 76);
+  CHECK(f.hero.hp() == 80);
+  CHECK(f.hero.poison_penalty());
   CHECK(!f.battle.attack_locked());
   f.battle.EndPlayerTurn();
   CHECK(f.battle.turn() == 4);
-  CHECK(f.hero.hp() == 76);
+  CHECK(f.hero.hp() == 80);
+  CHECK(!f.hero.poison_penalty());
   CHECK(!f.battle.attack_locked());
   CHECK(f.battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
   CHECK(f.battle.enemies()[0]->hp() == 10);
 }
 
-void TestHeroDiesFromPoisonAtTurnStart() {
+void TestHeroSurvivesPoisonAtTurnStart() {
   Fixture f(Repeat(10, 1, 1), Slimes(1, 20, 0), 1);
   f.battle.Start();
   f.hero.AddPoison(100);
   f.battle.EndPlayerTurn();
-  CHECK(f.battle.phase() == BattlePhase::kDefeat);
-  CHECK(f.hero.hp() == 0);
+  CHECK(f.battle.phase() == BattlePhase::kPlayerTurn);
+  CHECK(f.hero.hp() == 1);  // Poison does not cost hp.
+  CHECK(f.hero.poison_penalty());
   CHECK(f.battle.turn() == 2);  // The poison tick happens after turn += 1.
 }
 
@@ -3328,12 +3444,12 @@ void TestBurnTicksForTwoEnemyTurns() {
   CHECK(f.battle.enemies()[0]->burn() == 2);
 
   f.battle.EndPlayerTurn();
-  CHECK(f.battle.enemies()[0]->hp() == 45);  // First burn tick.
+  CHECK(f.battle.enemies()[0]->hp() == 44);  // First burn tick: 2 hp.
   CHECK(f.hero.hp() == 74);                  // The slime still attacks.
   CHECK(f.battle.enemies()[0]->burn() == 1);
 
   f.battle.EndPlayerTurn();
-  CHECK(f.battle.enemies()[0]->hp() == 44);  // Second and last tick.
+  CHECK(f.battle.enemies()[0]->hp() == 42);  // Second and last tick.
   CHECK(f.battle.enemies()[0]->burn() == 0);
   CHECK(f.hero.hp() == 68);
 }
@@ -3964,10 +4080,8 @@ int main() {
       {"dragon fire attack burns rattan armor",
        TestDragonFireAttackBurnsRattanArmor},
       {"special effects require HP loss", TestSpecialHitNeedsHpLoss},
-      {"flying enemies dodge half the attacks",
-       TestFlyingEnemiesDodgeHalfTheAttacks},
-      {"dodged attack does nothing and is reported",
-       TestDodgedAttackDoesNothingAndIsReported},
+      {"flying layers halve and break", TestFlyingLayersHalveAndBreak},
+      {"flying refills each round", TestFlyingRefillsEachRoundInBattle},
       {"slime king splits into two slimes", TestSlimeKingSplitsIntoTwoSlimes},
       {"blocked poison hit does not poison",
        TestBlockedPoisonHitDoesNotPoison},
@@ -3986,6 +4100,9 @@ int main() {
       {"per-node shop stock and persistence", TestShopStockRoundTripAndPurchases},
       {"shop items work", TestShopItemsWork},
       {"strength potion lasts five turns", TestStrengthPotionLastsFiveTurns},
+      {"voodoo hits every enemy and poisons", TestVoodooHitsEveryEnemyAndPoisons},
+      {"qi dan tian stores energy as strength",
+       TestQiDanTianStoresEnergyAsStrength},
       {"shop sells adrenaline and golden bell",
        TestShopSellsAdrenalineAndGoldenBell},
       {"card kinds and consumable lifetime", TestCardKindsAndConsumableLifetime},
@@ -3996,7 +4113,7 @@ int main() {
       {"blood feast hits, heals and gives energy",
        TestBloodFeastHitsHealsAndGivesEnergy},
       {"hunting net cannot be dodged by flyers",
-       TestHuntingNetCannotBeDodgedByFlyers},
+       TestHuntingNetClearsFlying},
       {"invincible skips poison and burn damage",
        TestInvincibleSkipsPoisonAndBurnDamage},
       {"enemy placement follows the level type",
@@ -4060,7 +4177,7 @@ int main() {
       {"vulnerable applies before block", TestVulnerableAppliesBeforeBlock},
       {"hero vulnerable covers the enemy phase",
        TestHeroVulnerableCoversTheEnemyPhase},
-      {"poison ignores block", TestPoisonIgnoresBlock},
+      {"poison ignores block", TestPoisonReducesAttackDamage},
       {"burn ticks and expires", TestBurnTicksAndExpires},
       {"clear statuses", TestClearStatuses},
       {"vulnerable affects later attacks", TestVulnerableAffectsLaterAttacks},
@@ -4082,10 +4199,10 @@ int main() {
       {"poison reduces enemy attack",
        TestPoisonReducesEnemyAttack},
       {"poison kills enemy during its turn",
-       TestPoisonKillsEnemyDuringItsTurn},
+       TestPoisonDoesNotKillDuringItsTurn},
       {"hero poison at turn start", TestHeroPoisonAtTurnStart},
-      {"hero dies from poison at turn start",
-       TestHeroDiesFromPoisonAtTurnStart},
+      {"hero survives poison at turn start",
+       TestHeroSurvivesPoisonAtTurnStart},
       {"freeze skips the enemy turn", TestFreezeSkipsTheEnemyTurn},
       {"burn ticks for two enemy turns", TestBurnTicksForTwoEnemyTurns},
       {"stun adds damage for one round", TestStunAddsDamageForOneRound},

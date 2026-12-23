@@ -30,11 +30,12 @@ std::vector<CardEntry> BuildEntries() {
       {"frost", CardKind::kActive, "冰霜", 1, "4伤 冰冻",
        "4伤 冰冻（被打击的对象下一回合无法行动）", 4},
       {"spark", CardKind::kActive, "火花", 1, "4伤 灼烧",
-       "4伤 灼烧（被打击的对象从下一回合开始，每回合自动扣 1 血，持续 2 "
+       "4伤 灼烧（被打击的对象从下一回合开始，每回合自动扣 2 血，持续 2 "
        "回合）",
        4},
-      {"poisoned_blade", CardKind::kActive, "毒刃", 1, "2伤 中毒",
-       "2伤 中毒（目标下一回合扣 2 血，每段攻击伤害减 2）", 2},
+      {"poisoned_blade", CardKind::kActive, "巫毒", 1, "2伤×n 中毒",
+       "2伤×n 中毒（对所有敌人各造成 2 点伤害，并使他们中毒：每回合攻击"
+       "伤害 -2，持续 2 回合）", 2},
       {"first_aid", CardKind::kSkill, "急救", 1, "回4血",
        "回4血（恢复 4 点生命）"},
       {"heavy_blade", CardKind::kActive, "重击", 2, "8伤 眩晕",
@@ -63,10 +64,9 @@ std::vector<CardEntry> BuildEntries() {
        0, 1, 10},
       {"adrenaline", CardKind::kConsumable, "肾上腺素", 0, "回满能量",
        "回满能量（能量恢复到上限；使用后消耗）"},
-      {"hunting_net", CardKind::kActive, "猎网", 2, "6伤 眩晕\n飞行怪无法躲闪",
-       "6伤 眩晕（造成 6 点伤害，被打击对象下一回合若被打击，每次多扣 2 血；"
-       "飞行怪无法躲闪这次攻击）",
-       6},
+      {"hunting_net", CardKind::kConsumable, "猎网", 1, "清除飞行状态",
+       "清除飞行状态（清空所有飞行怪的飞行层数，使它们眩晕并打断当前意图；"
+       "使用后消耗）"},
       {"blood_feast", CardKind::kActive, "茹毛饮血", 2, "4伤 回4血 回1能量",
        "4伤 回4血 回1能量（造成 4 点伤害，恢复 4 点生命，获得 1 点能量）",
        4},
@@ -100,7 +100,8 @@ std::vector<CardEntry> BuildEntries() {
       entry.burn = 2;
       entry.fire = true;
     } else if (entry.id == "poisoned_blade") {
-      entry.poison = 1;
+      entry.poison = 2;
+      entry.scope = TargetScope::kAllEnemies;
     } else if (entry.id == "first_aid") {
       entry.heal = 4;
     } else if (entry.id == "heavy_blade") {
@@ -124,8 +125,8 @@ std::vector<CardEntry> BuildEntries() {
     } else if (entry.id == "adrenaline") {
       entry.refill_energy = true;
     } else if (entry.id == "hunting_net") {
-      entry.stun = 1;
-      entry.ignores_flying_dodge = true;
+      entry.break_flying = true;
+      entry.scope = TargetScope::kAllEnemies;
     } else if (entry.id == "blood_feast") {
       entry.heal = 4;
       entry.energy_gain = 1;
@@ -193,7 +194,7 @@ combat::CardSpec ToCardSpec(const CardEntry& entry) {
   spec.refresh_hand = entry.refresh_hand;
   spec.redraw_choice = entry.redraw_choice;
   spec.fire = entry.fire;
-  spec.ignores_flying_dodge = entry.ignores_flying_dodge;
+  spec.break_flying = entry.break_flying;
   spec.energy_gain = entry.energy_gain;
   spec.invincible = entry.invincible;
   spec.scaling = entry.scaling;

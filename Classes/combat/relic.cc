@@ -90,6 +90,23 @@ void StarCrystal::OnBattleStart(Hero&, BattleLog&) {
   used_ = false;
 }
 
+const RelicInfo QiDanTian::kInfo{
+    RelicId::kQiDanTian, RelicCategory::kEnergy, RelicRarity::kCommon,
+    "气沉丹田", "回合结束时每点未使用的能量使下回合获得2点力量", true, 10};
+
+const RelicInfo& QiDanTian::info() const {
+  return kInfo;
+}
+
+void QiDanTian::OnTurnEnd(Hero& hero, BattleLog& log) {
+  const int left = hero.energy();
+  if (left <= 0) return;
+  hero.AddStrength(2 * left);
+  log.Add("[遗物] " + Name() + "：留存" + std::to_string(left) +
+          "点能量，下回合力量+" + std::to_string(2 * left) + "（当前力量" +
+          std::to_string(hero.strength()) + "）");
+}
+
 const RelicInfo ForestHeart::kInfo{
     RelicId::kForestHeart, RelicCategory::kHealth, RelicRarity::kCommon,
     "森林之心", "战斗胜利时恢复3点生命", true, 10};

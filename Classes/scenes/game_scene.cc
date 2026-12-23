@@ -92,7 +92,12 @@ std::string StatusText(const combat::Combatant& unit) {
     text += mark.name;
     text += " " + std::to_string(mark.stacks);
   }
-  if (unit.poison_penalty()) text += "  中毒伤害输出 -2";
+  const auto* enemy = dynamic_cast<const combat::Enemy*>(&unit);
+  if (enemy != nullptr && enemy->flying_layers() > 0) {
+    if (!text.empty()) text += "    ";
+    text += "飞行 " + std::to_string(enemy->flying_layers());
+  }
+  if (unit.poison_penalty()) text += "  中毒输出 -2";
   if (unit.flow()) {
     if (!text.empty()) {
       text += "    ";

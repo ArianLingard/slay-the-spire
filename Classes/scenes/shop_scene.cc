@@ -29,6 +29,7 @@ const ShopRow kRows[] = {
     {run::ShopItem::kRattanArmor, "牌组加入一张藤甲"},
     {run::ShopItem::kAdrenaline, "牌组加入一张肾上腺素（回满能量）"},
     {run::ShopItem::kGoldenBell, "牌组加入一张金钟罩（下一回合无敌）"},
+    {run::ShopItem::kHuntingNet, "牌组加入一张猎网（清除飞行状态，消耗）"},
 };
 
 constexpr float kRowX = 640.0f;
