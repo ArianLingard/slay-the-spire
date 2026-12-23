@@ -155,6 +155,20 @@ void ForestHeart::OnBattleWon(Hero& hero, BattleLog& log) {
 }
 
 // 只保存不可变的定义。触发次数属于每个玩家装备的实例
+const std::vector<RelicInfo>& StarterPool() {
+  static const std::vector<RelicInfo> pool = [] {
+    std::vector<RelicInfo> items;
+    items.push_back(EmberCharm().info());
+    items.push_back(MoltenBadge().info());
+    items.push_back(VenomFang().info());
+    items.push_back(StarCrystal().info());
+    items.push_back(ForestHeart().info());
+    items.push_back(QiDanTian().info());
+    return items;
+  }();
+  return pool;
+}
+
 const std::vector<RelicInfo>& DropPool() {
   static const std::vector<RelicInfo> pool = {
       {RelicId::kDawnCell, RelicCategory::kEnergy, RelicRarity::kCommon,

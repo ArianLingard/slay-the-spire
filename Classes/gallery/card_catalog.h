@@ -60,6 +60,10 @@ struct CardEntry {
   // Energy gained when played, and invincibility until the next turn.
   int energy_gain = 0;
   bool invincible = false;
+  // 可对队友英雄使用的牌（防御、急救、重整旗鼓）。
+  bool ally_target = false;
+  // 打出后本回合必须仍有能量留存（自在极意）。
+  bool requires_spare_energy = false;
   combat::CardScaling scaling = combat::CardScaling::kNone;
 };
 

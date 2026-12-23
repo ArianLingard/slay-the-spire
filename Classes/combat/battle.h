@@ -31,6 +31,7 @@ enum class PlayResult {
   kNotEnoughEnergy,
   kAwaitingRedraw,
   kAttackLocked,  // Frozen heroes cannot play attack cards.
+  kRequirementUnmet,  // E.g. 自在极意 needs energy left after paying.
 };
 
 // What happened in one battle, for the settlement screen.

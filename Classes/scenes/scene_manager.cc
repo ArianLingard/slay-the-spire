@@ -23,6 +23,7 @@
 #include "scenes/map_select_scene.h"
 #include "scenes/multiplayer_scene.h"
 #include "scenes/node_editor_scene.h"
+#include "scenes/relic_gallery_scene.h"
 #include "scenes/sandbox_scene.h"
 #include "scenes/settings_scene.h"
 #include "scenes/session.h"
@@ -147,6 +148,8 @@ cocos2d::Scene* CreateScene(SceneId id) {
       return EnemyGalleryScene::Create();
     case SceneId::kCardGallery:
       return CardGalleryScene::Create();
+    case SceneId::kRelicGallery:
+      return RelicGalleryScene::Create();
     case SceneId::kDecks:
       return DeckScene::Create();
     case SceneId::kCustomDeck:

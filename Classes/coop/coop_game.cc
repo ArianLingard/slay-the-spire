@@ -151,8 +151,9 @@ bool Game::Apply(int seat, char cmd) {
         const int target_index = code % 4;
         const combat::Card* card = battle_->deck(seat).CardAt(hand_index);
         if (card == nullptr) return false;
+        // 目标序号在攻击牌里是敌人序号，在辅助牌里是英雄座位（自己或队友）。
         combat::Target target = card->target() == combat::TargetSide::kHero
-                                    ? combat::Target::OnHero()
+                                    ? combat::Target::OnHero(target_index)
                                     : combat::Target::OnEnemy(target_index);
         const combat::PlayResult result =
             battle_->TryPlayCard(seat, hand_index, target);
@@ -162,7 +163,8 @@ bool Game::Apply(int seat, char cmd) {
             combat::PlayResult::kInvalidHandIndex,
             combat::PlayResult::kInvalidTarget,
             combat::PlayResult::kNotEnoughEnergy,
-            combat::PlayResult::kAttackLocked};
+            combat::PlayResult::kAttackLocked,
+            combat::PlayResult::kRequirementUnmet};
         for (combat::PlayResult refused : kRefused) {
           if (result == refused) return false;
         }

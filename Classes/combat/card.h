@@ -35,10 +35,14 @@ enum class TargetScope { kSingle, kAllEnemies, kTargetAndBehind };
 struct Target {
   TargetSide side = TargetSide::kEnemy;
   std::size_t enemy_index = 0;
+  // 目标为英雄时的座位（联机双英雄）；-1 表示当前行动的英雄自己。
+  int hero_seat = -1;
 
-  static Target OnHero() { return Target{TargetSide::kHero, 0}; }
+  static Target OnHero() { return Target{TargetSide::kHero, 0, -1}; }
+  // 以 `seat` 座位上的英雄为目标（联机时可以是队友）。
+  static Target OnHero(int seat) { return Target{TargetSide::kHero, 0, seat}; }
   static Target OnEnemy(std::size_t index) {
-    return Target{TargetSide::kEnemy, index};
+    return Target{TargetSide::kEnemy, index, -1};
   }
 };
 
@@ -114,6 +118,10 @@ struct CardSpec {
   // Energy gained when played, and invincibility until the next turn.
   int energy_gain = 0;
   bool invincible = false;
+  // 蓝卡「防御」、绿卡「急救」「重整旗鼓」可以施加给队友。
+  bool ally_target = false;
+  // 蓝卡「自在极意」：打出后本回合必须还有能量留存（至少剩 1 点）。
+  bool requires_spare_energy = false;
   CardScaling scaling = CardScaling::kNone;
 };
 
@@ -134,6 +142,10 @@ class Card {
   bool exhaust() const { return kind_ == CardKind::kConsumable; }
   bool requires_card_choice() const { return requires_card_choice_; }
   bool fire() const { return fire_; }
+  // 该牌除了自己以外还可以以队友的英雄为目标。
+  bool ally_target() const { return ally_target_; }
+  // 打出后要求本回合仍有能量留存（能量多于费用）。
+  bool requires_spare_energy() const { return requires_spare_energy_; }
   // The full effect text of the card; empty when there is nothing to add to
   // the card face.
   const std::string& note() const { return note_; }
@@ -156,6 +168,10 @@ class Card {
        bool requires_card_choice = false, bool fire = false);
 
   void set_note(std::string note) { note_ = std::move(note); }
+  void set_ally_target(bool ally_target) { ally_target_ = ally_target; }
+  void set_requires_spare_energy(bool required) {
+    requires_spare_energy_ = required;
+  }
 
  private:
   std::string name_;
@@ -167,6 +183,8 @@ class Card {
   std::string note_;
   bool requires_card_choice_;
   bool fire_;
+  bool ally_target_ = false;
+  bool requires_spare_energy_ = false;
 };
 
 // Deals a fixed amount of damage to the enemy.
