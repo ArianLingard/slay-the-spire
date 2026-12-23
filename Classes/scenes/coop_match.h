@@ -9,20 +9,35 @@
 #include <utility>
 #include <vector>
 #include <string>
-#include "combat/hero.h"
+#include "combat/relic_manager.h"
 
 namespace sts::coop {
 
 // 双方共享开局种子，按座位顺序抽牌，不依赖帧率或系统时间
 class Match {
  public:
+  using Id = combat::RelicId;
+
+  class Opponent final : public combat::Combatant {
+   public:
+    Opponent(const char* name, int life) : Combatant(name, life) {}
+    void OnTurnStart() override { TickPoison(); }
+  };
+
   struct Player {
     Player(char role, const char* name, int hp, std::vector<int> cards)
-        : role(role), hero(name, hp, 3), deck(std::move(cards)), draw(deck) {}
+        : role(role), hero(name, hp, 3), deck(std::move(cards)), draw(deck) {
+      if (role == 'W') relics.AddRelic(std::make_unique<combat::MoltenBadge>());
+      if (role == 'G') relics.AddRelic(std::make_unique<combat::EmberCharm>());
+      if (role == 'A') relics.AddRelic(std::make_unique<combat::VenomFang>());
+    }
 
     char role;
     bool rematch = false;
-    bool triggered = false;
+    combat::RelicManager relics;
+    std::vector<combat::RelicInfo> offers;
+    int picked = -1;
+    std::array<int, 3> choices{};
     char reward = 0;
     int power = 0;
     combat::Hero hero;
@@ -43,13 +58,52 @@ class Match {
       {"精英 · 灰烬骑士", 106, 8}, {"首领 · 烬河龙王", 124, 9}}};
 
   int stage() const { return stage_; }
-  const Encounter& enemy() const { return kRoute[stage_]; }
-  bool camp() const { return !hp_ && stage_ + 1 < static_cast<int>(kRoute.size()); }
+  inline static constexpr Encounter kFord{"浅滩潜猎者", 78, 8};
+  inline static constexpr Encounter kTower{"精英 · 烽塔守卫", 122, 6};
+  bool alternate(int index) const {
+    return (index == 1 || index == 3) && detour_[index / 2];
+  }
+  const Encounter& encounter(int index) const {
+    if (index == 1 && detour_[0]) return kFord;
+    if (index == 3 && detour_[1]) return kTower;
+    return kRoute[index];
+  }
+  const Encounter& enemy() const { return encounter(stage_); }
+  bool looting() const { return camp() && (player(0).picked < 0 || player(1).picked < 0); }
+  bool routing() const {
+    return camp() && player(0).reward && player(1).reward && (stage_ == 0 || stage_ == 2);
+  }
+  int leader() const { return stage_ / 2; }
+  bool camp() const { return !hp() && stage_ + 1 < static_cast<int>(kRoute.size()); }
   bool finished() const { return over() && !camp(); }
-  static const char* Reward(char cmd) {
-    if (cmd == 'H') return "休整";
-    if (cmd == 'P') return "磨砺";
-    if (cmd == 'B') return "战技";
+  struct CardSpec {
+    const char* name;
+    int cost;
+    const char* effect;
+    int damage = 0;
+    int shield = 0;
+    int poison = 0;
+    bool team = false;
+    int heal = 0;
+
+    combat::CardKind kind() const {
+      return damage ? combat::CardKind::kActive : combat::CardKind::kSkill;
+    }
+  };
+
+  inline static constexpr std::array<CardSpec, 12> kCards{{
+      {"已使用", 0, ""}, {"打击", 1, "6伤", 6}, {"防御", 1, "6盾", 0, 6},
+      {"重击", 2, "14伤", 14}, {"守望", 2, "双方8盾", 0, 8, 0, true},
+      {"毒刃", 1, "4伤+1毒", 4, 0, 1}, {"破浪", 1, "12伤+4盾", 12, 4},
+      {"毒雾", 1, "7伤+3毒", 7, 0, 3}, {"援护", 1, "双方6盾", 0, 6, 0, true},
+      {"合击", 2, "18伤+双方3盾", 18, 3, 0, true},
+      {"生息", 1, "双方回血4", 0, 0, 0, true, 4},
+      {"疾刺", 0, "5伤+1毒", 5, 0, 1}}};
+
+  static const char* Reward(const Player& p) {
+    if (p.reward == 'H') return "休整";
+    if (p.reward == 'P') return "磨砺";
+    if (p.reward >= 'B' && p.reward <= 'D') return kCards[p.choices[p.reward - 'B']].name;
     return "选择中";
   }
 
@@ -59,42 +113,28 @@ class Match {
   }
 
   const Player& player(int seat) const { return *players_[seat]; }
-  int poison() const { return poison_; }
-  int hp() const { return hp_; }
+  int poison() const { return target_->poison(); }
+  int hp() const { return target_->hp(); }
   int turn() const { return turn_; }
   int round() const { return round_; }
   int intent() const {
     int hit = enemy().attack + round_;
-    if (stage_ == 1 && round_ % 2 == 0) hit += 2;
-    if (stage_ == 2 && hp_ * 2 <= enemy().life) hit += 2;
-    if (stage_ == 3 && round_ % 3 == 0) hit += 4;
+    if (stage_ == 1 && !detour_[0] && round_ % 2 == 0) hit += 2;
+    if (stage_ == 2 && hp() * 2 <= enemy().life) hit += 2;
+    if (stage_ == 3 && !detour_[1] && round_ % 3 == 0) hit += 4;
+    if (stage_ == 3 && detour_[1] && hp() * 2 <= enemy().life) hit += 3;
     if (stage_ == 4 && round_ % 2 == 0) hit += 4;
-    return hit - (poison_ ? 2 : 0);
+    return hit - (poison() ? 2 : 0);
   }
-  bool over() const { return hp_ == 0 || players_[0]->hero.hp() == 0 ||
+  bool over() const { return hp() == 0 || players_[0]->hero.hp() == 0 ||
                              players_[1]->hero.hp() == 0; }
+  const std::vector<std::string>& history() const { return history_.entries(); }
   const std::string& event() const { return event_; }
-  static int Cost(int id) { return id == 3 || id == 4 ? 2 : 1; }
-  static const char* Card(int id) {
-    switch (id) {
-      case 1: return "打击  1费  6伤";
-      case 2: return "防御  1费  6盾";
-      case 3: return "重击  2费  14伤";
-      case 4: return "守望  2费  双方+8盾";
-      case 5: return "毒刃  1费  4伤+1毒";
-      case 6: return "破浪  1费  12伤+4盾";
-      default: return "已使用";
-    }
-  }
+  static int Cost(int id) { return kCards.at(id).cost; }
 
   bool Apply(int seat, char cmd) {
     if (seat < 0 || seat > 1) return false;
-    if (camp()) {
-      if (player(seat).reward || (cmd != 'H' && cmd != 'P' && cmd != 'B')) return false;
-      players_[seat]->reward = cmd;
-      if (player(1 - seat).reward) Advance();
-      return true;
-    }
+    if (camp()) return Choose(seat, cmd);
     if (over()) {
       if (cmd != 'N' || player(seat).rematch) return false;
       players_[seat]->rematch = true;
@@ -125,6 +165,13 @@ class Match {
     auto& p = *players_[seat];
     if (turn_ != seat) return false;
     if (cmd == 'E') {
+      combat::BattleLog effects;
+      p.relics.OnTurnEnd(p.hero, effects);
+      AppendEffects(seat, effects);
+      if (p.hero.regeneration()) {
+        Log(std::string(seat ? "队友" : "房主") + "再生 +" +
+            std::to_string(p.hero.TickRegeneration()));
+      }
       for (auto& id : p.hand) {
         if (id) p.discard.push_back(id);
         id = 0;
@@ -134,38 +181,45 @@ class Match {
         Log("房主结束行动，轮到队友");
       } else {
         ResolveEnemy();
-        if (!over()) StartRound();
+        if (!hp()) Win();
+        else if (!over()) StartRound();
+        else Log("队员倒下，远征结束");
       }
       return true;
     }
     if (cmd < '0' || cmd > '2') return false;
     int& id = p.hand[cmd - '0'];
     if (id == 0 || !p.hero.SpendEnergy(Cost(id))) return false;
-    std::string action = (seat ? "队友 " : "房主 ") + p.hero.name() + " · " + Card(id);
-    if (id == 2) {
-      p.hero.GainBlock(6);
-    } else if (id == 4) {
-      for (auto& ally : players_) ally->hero.GainBlock(8);
-    } else {
-      if (p.role == 'W' && !p.triggered) {
-        p.hero.GainBlock(2);
-        p.triggered = true;
-        action += "  ·  熔火徽章 +2盾";
+    const auto& card = kCards[id];
+    std::string action = (seat ? "队友 " : "房主 ") + p.hero.name() +
+        " · " + card.name + "  -" + std::to_string(card.cost) + "费";
+    if (card.damage) {
+      const int actual = target_->TakeDamage(card.damage + p.power + p.hero.strength()).hp_lost;
+      action += "  实伤 " + std::to_string(actual);
+    }
+    if (card.poison && hp()) {
+      target_->AddPoison(card.poison);
+      action += "  中毒 +" + std::to_string(card.poison);
+    }
+    for (int i : {0, 1}) {
+      if (!card.team && i != seat) continue;
+      auto& hero = players_[i]->hero;
+      if (card.shield || card.heal) action += i ? "  队友" : "  房主";
+      if (card.shield) {
+        const int before = hero.block();
+        hero.GainBlock(card.shield);
+        action += "盾+" + std::to_string(hero.block() - before);
       }
-      if (id == 5) {
-        poison_ += p.triggered ? 1 : 2;
-        if (!p.triggered) action += "  ·  淬毒獠牙 +1毒";
-        p.triggered = true;
-      }
-      if (id == 6) p.hero.GainBlock(4);
-      const int base = id == 3 ? 14 : (id == 5 ? 4 : (id == 6 ? 12 : 6));
-      const int damage = base + p.power;
-      if (p.power) action += "  磨砺 +" + std::to_string(p.power);
-      hp_ = hp_ > damage ? hp_ - damage : 0;
+      if (card.heal) action += "回血+" + std::to_string(hero.Heal(card.heal));
     }
     Log(action);
+    combat::BattleLog effects;
+    p.relics.OnCardPlayed({card.kind(), card.poison && hp() ? target_.get() : nullptr},
+                          p.hero, effects);
+    AppendEffects(seat, effects);
     p.discard.push_back(id);
     id = 0;
+    if (!hp()) Win();
     return true;
   }
 
@@ -181,46 +235,124 @@ class Match {
     return std::make_unique<Player>('W', "战士", 40, Deck{1, 1, 1, 2, 3, 3, 2, 1, 3});
   }
 
+  // 按座位生成候选，实际点击次序不参与随机抽取。
+  void Win() {
+    turn_ = -1;
+    Log(std::string(enemy().name) + (camp() ? " 已击败 · 获得双人宝箱" : " 已击败 · 通关"));
+    for (int seat : {0, 1}) {
+      auto& p = *players_[seat];
+      combat::BattleLog effects;
+      p.relics.OnBattleWon(p.hero, effects);
+      AppendEffects(seat, effects);
+      if (!camp()) continue;
+      for (const auto& info : combat::DropPool()) {
+        if (p.relics.HasRelic(info.id)) continue;
+        switch (info.id) {
+          case Id::kDawnCell: case Id::kTideClock: case Id::kSunCore:
+          case Id::kIronSeal: case Id::kRedQuill: case Id::kShell:
+          case Id::kSilk: case Id::kNightWall: case Id::kDew: case Id::kRoot:
+            p.offers.push_back(info);
+            break;
+          default: break;
+        }
+      }
+      std::shuffle(p.offers.begin(), p.offers.end(), random_);
+      if (!stage_) {
+        auto wall = std::find_if(p.offers.begin(), p.offers.end(),
+            [](const auto& item) { return item.id == Id::kNightWall; });
+        if (wall != p.offers.end()) std::iter_swap(p.offers.begin(), wall);
+      }
+      p.offers.resize(3);
+      // 每组提供一种进攻、防护和施毒手段。首战固定，之后各自抽取。
+      p.choices = {6, 8, 7};
+      if (stage_) {
+        if (random_() % 2) p.choices[0] = 9;
+        if (random_() % 2) p.choices[1] = 10;
+        if (random_() % 2) p.choices[2] = 11;
+      }
+    }
+  }
+
+  bool Choose(int seat, char cmd) {
+    auto& p = *players_[seat];
+    if (looting()) {
+      if (p.picked >= 0 || cmd < 'X' || cmd > 'Z') return false;
+      p.picked = cmd - 'X';
+      if (!looting()) {
+        for (int i : {0, 1}) {
+          auto& ally = *players_[i];
+          const auto& info = ally.offers[ally.picked];
+          ally.relics.AddRelic(combat::MakeDropRelic(info.id));
+          Log(std::string(i ? "队友" : "房主") + "装备 " + info.name);
+        }
+      }
+      return true;
+    }
+    if (routing()) {
+      if (seat != leader() || (cmd != 'L' && cmd != 'U')) return false;
+      detour_[leader()] = cmd == 'U';
+      Advance();
+      return true;
+    }
+    if (p.reward || !cmd || std::string("HPBCD").find(cmd) == std::string::npos) return false;
+    p.reward = cmd;
+    if (player(1 - seat).reward && !routing()) Advance();
+    return true;
+  }
+
   // 章节保留生命和牌组，战斗只使用牌组的副本。
   void Advance() {
     ++stage_;
-    hp_ = enemy().life;
-    round_ = poison_ = 0;
+    target_ = std::make_unique<Opponent>(enemy().name, enemy().life);
+    round_ = 0;
     last_.clear();
-    Log(std::string("遭遇 ") + enemy().name);
+
     for (auto& p : players_) {
+      Log(std::string(p == players_[0] ? "房主" : "队友") + "选择 " + Reward(*p));
       if (p->reward == 'H') p->hero.Heal(20);
       if (p->reward == 'P') p->power += 2;
-      if (p->reward == 'B') p->deck.push_back(6);
+      if (p->reward >= 'B' && p->reward <= 'D') p->deck.push_back(p->choices[p->reward - 'B']);
+      p->offers.clear();
+      p->choices.fill(0);
+      p->picked = -1;
       p->reward = 0;
       p->hand.fill(0);
       p->discard.clear();
       p->draw = p->deck;
       std::shuffle(p->draw.begin(), p->draw.end() - 3, random_);
     }
+    Log(std::string("遭遇 ") + enemy().name);
     StartRound();
   }
 
   void Log(const std::string& message) {
+    history_.Add(message);
     event_ = last_.empty() ? message : last_ + "\n" + message;
     last_ = message;
   }
 
+  void AppendEffects(int seat, const combat::BattleLog& effects) {
+    for (const auto& entry : effects.entries()) {
+      Log(std::string(seat ? "队友 " : "房主 ") + entry);
+    }
+  }
+
   void ResolveEnemy() {
     const int damage = intent();
-    if (poison_) {
-      hp_ = std::max(0, hp_ - 2);
-      --poison_;
-      Log(std::string(enemy().name) + "中毒 -2生命，本次攻击 -2");
-      if (!hp_) return;
+    if (poison()) {
+      const int before = hp();
+      target_->OnTurnStart();
+      Log(std::string(enemy().name) + "中毒 -" + std::to_string(before - hp()) +
+          "生命，本次攻击 -2，余 " + std::to_string(poison()) + " 层");
+      if (!hp()) return;
     }
     std::string result = std::string(enemy().name) + "攻击";
     for (int i : {0, 1}) {
       auto& hero = players_[i]->hero;
       const int before = hero.hp();
-      hero.TakeDamage(damage);
+      const auto hit = hero.TakeDamage(damage);
       result += i ? "    队友" : "    房主";
-      result += "损失 " + std::to_string(before - hero.hp()) + " 生命";
+      result += "格挡 " + std::to_string(hit.blocked) + "，损失 " + std::to_string(before - hero.hp()) + " 生命";
     }
     Log(result);
   }
@@ -228,14 +360,16 @@ class Match {
   void StartRound() {
     ++round_;
     turn_ = 0;
-    for (auto& slot : players_) {
-      auto& p = *slot;
-      p.triggered = false;
+    Log("第 " + std::to_string(stage_ + 1) + " 战 · 第 " +
+        std::to_string(round_) + " 回合");
+    for (int i : {0, 1}) {
+      auto& p = *players_[i];
+      if (round_ == 1) p.hero.ClearStatuses();
       p.hero.OnTurnStart();
-      if (round_ == 1 && p.role == 'G') {
-        p.hero.GainBlock(5);
-        Log("护卫 · 余烬护符 +5盾");
-      }
+      combat::BattleLog effects;
+      if (round_ == 1) p.relics.OnBattleStart(p.hero, effects);
+      p.relics.OnTurnStart(p.hero, effects);
+      AppendEffects(i, effects);
       for (auto& id : p.hand) {
         if (p.draw.empty()) {
           p.draw.swap(p.discard);
@@ -249,11 +383,13 @@ class Match {
   }
 
   std::array<std::unique_ptr<Player>, 2> players_{MakePlayer('W'), MakePlayer('G')};
-  int poison_ = 0;
+  combat::BattleLog history_;
   std::string last_;
   std::mt19937 random_{0};
+  std::array<bool, 2> detour_{};
   int stage_ = 0;
-  int hp_ = kRoute[0].life;
+  std::unique_ptr<Opponent> target_ =
+      std::make_unique<Opponent>(kRoute[0].name, kRoute[0].life);
   int round_ = 0;
   int turn_ = -1;
   std::string event_ = "双方准备后，房主先行动";

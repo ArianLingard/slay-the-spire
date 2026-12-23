@@ -38,6 +38,20 @@ class Room {
   const Match& match() const { return match_; }
   const std::string& status() const { return status_; }
 
+  bool can_retry() const { return state_ == State::kClosed; }
+
+  // 房主保留已接受的指令，断线时客端未送达的操作不计入结果。
+  void Retry() {
+    if (!can_retry()) return;
+    pending_.clear();
+    elapsed_ = pulse_ = silence_ = 0;
+    received_ = 0;
+    peer_seed_ = 0;
+    replay_.reset();
+    state_ = State::kIdle;
+    Open(seat_ == 0, address_);
+  }
+
   void Open(bool host, const std::string& ip) {
     if (!started_ || !idle()) return;
     sockaddr_in addr{};
@@ -48,6 +62,7 @@ class Room {
       return;
     }
     seat_ = host ? 0 : 1;
+    address_ = ip;
     socket_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (socket_ == INVALID_SOCKET || !NonBlocking(socket_)) {
       return Fail("无法创建套接字");
@@ -58,7 +73,7 @@ class Room {
         return Fail("无法建房，请检查端口 37641 是否被占用");
       }
       state_ = State::kListening;
-      status_ = "等待队友加入 · TCP 37641";
+      status_ = established_ ? "等待原队友点击重新连接" : "等待队友加入 · TCP 37641";
     } else {
       if (connect(socket_, address, sizeof(addr)) == 0) {
         Handshake();
@@ -74,9 +89,11 @@ class Room {
   void Act(char cmd) {
     if (!online() || (match_.finished() && cmd != 'N')) return;
     if (!match_.Apply(seat_, cmd)) {
-      status_ = "操作无效，请检查回合、手牌和能量";
+      status_ = match_.camp() ? "选择已锁定或尚未轮到你" :
+          match_.turn() != seat_ ? "请等待对方结束行动" : "请检查剩余能量和手牌";
       return;
     }
+    Record(seat_, cmd);
     pending_ += cmd;
     status_ = "已连接";
     Flush();
@@ -95,7 +112,7 @@ class Room {
       if (!NonBlocking(socket_)) return Fail("连接初始化失败");
       Handshake();
     }
-    if (state_ == State::kConnecting || state_ == State::kHello) {
+    if (state_ == State::kConnecting || state_ == State::kHello || state_ == State::kReplay) {
       elapsed_ += dt;
       if (elapsed_ > 10) return Fail("连接超时，请检查 IP 和防火墙");
     }
@@ -111,53 +128,146 @@ class Room {
       if (!n) return;
       Handshake();
     }
+    if (online()) {
+      silence_ += dt;
+      pulse_ += dt;
+      if (pulse_ >= 3) {
+        pending_ += '.';
+        pulse_ = 0;
+      }
+    }
     if (!Flush()) return;
     // 每条指令固定一字节，TCP 合并发送时也逐条处理
-    char buf[32];
+    char buf[1024];
     const int n = recv(socket_, buf, sizeof(buf), 0);
-    if (n < 0 && WSAGetLastError() == WSAEWOULDBLOCK) return;
-    if (n <= 0) return Fail("对方已断开，请返回主菜单重新建房");
+    if (n < 0 && WSAGetLastError() == WSAEWOULDBLOCK) {
+      // 先读已到达的心跳，避免窗口恢复后因一次大 dt 误判。
+      if (online() && silence_ > 20) {
+        Fail("20 秒未收到响应，请房主先恢复房间");
+      }
+      return;
+    }
+    if (n <= 0) return Fail("连接中断，请房主先恢复房间");
+    silence_ = 0;
     for (int i = 0; i < n; ++i) {
-      if (state_ == State::kHello) {
-        if (seat_ == 0) {
-          if (buf[i] != 'Z') return Fail("请双方使用相同版本");
-        } else {
-          if (received_ == 0 && buf[i] != 'T') return Fail("请双方使用相同版本");
-          if (received_ > 0) {
-            seed_ = (seed_ << 8) | static_cast<unsigned char>(buf[i]);
-          }
-          if (++received_ < 5) continue;
-          match_.SetSeed(seed_);
-          pending_ += 'Z';
-        }
-        state_ = State::kOnline;
-      } else if (!match_.Apply(1 - seat_, buf[i])) {
+      if (online() && buf[i] == '.') continue;
+      if (!online()) {
+        ReadHandshake(buf[i]);
+        if (can_retry()) return;
+        continue;
+      }
+      if (!match_.Apply(1 - seat_, buf[i])) {
         return Fail("收到无效操作，已停止本局");
       }
+      Record(1 - seat_, buf[i]);
       status_ = "已连接";
     }
   }
 
  private:
-  enum class State { kIdle, kListening, kConnecting, kHello, kOnline, kClosed };
+  enum class State { kIdle, kListening, kConnecting, kHello, kReplay, kOnline, kClosed };
   static bool NonBlocking(SOCKET s) {
     u_long mode = 1;
     return ioctlsocket(s, FIONBIO, &mode) == 0;
   }
+  void Record(int seat, char cmd) {
+    if (seat_ != 0) return;
+    // 每条记录固定两字节，座位在前。完整对局结束后仍可在同一房间再战。
+    journal_ += static_cast<char>('0' + seat);
+    journal_ += cmd;
+  }
+
+  void SendSeed() {
+    for (int shift = 24; shift >= 0; shift -= 8) {
+      pending_ += static_cast<char>((seed_ >> shift) & 255);
+    }
+  }
+
   void Handshake() {
     state_ = State::kHello;
     if (seat_ == 0) {
-      seed_ = static_cast<unsigned int>(
-          std::chrono::steady_clock::now().time_since_epoch().count());
-      match_.SetSeed(seed_);
-      // T 后四字节按高位优先发送，接收时允许跨多次 recv
-      pending_ = "T";
-      for (int shift = 24; shift >= 0; shift -= 8) {
-        pending_ += static_cast<char>((seed_ >> shift) & 255);
+      if (established_) {
+        pending_ = "?";
+      } else {
+        seed_ = static_cast<unsigned int>(
+            std::chrono::steady_clock::now().time_since_epoch().count());
+        match_.SetSeed(seed_);
+        pending_ = "J";
+        SendSeed();
       }
     }
     status_ = "等待对方确认";
   }
+
+  void Connected() {
+    established_ = true;
+    state_ = State::kOnline;
+    status_ = "已连接";
+  }
+
+  void ReadHandshake(char byte) {
+    if (state_ == State::kReplay) {
+      if (seat_ == 0) {
+        if (byte != '!') return Fail("恢复确认失败");
+      } else {
+        // 客端在临时对局中重放，全部通过才替换原画面。
+        if (replay_seat_ < 0) {
+          if (byte == '0' || byte == '1') {
+            replay_seat_ = byte - '0';
+            return;
+          }
+          if (byte != '|') return Fail("恢复记录格式错误");
+          match_ = std::move(*replay_);
+          replay_.reset();
+          pending_ += '!';
+        } else {
+          if (!replay_->Apply(replay_seat_, byte)) return Fail("恢复记录不一致");
+          replay_seat_ = -1;
+          return;
+        }
+      }
+      return Connected();
+    }
+    if (established_) {
+      if (seat_ == 1) {
+        if (byte != '?') return Fail("请连接原房间");
+        pending_ += 'K';
+        SendSeed();
+        replay_ = std::make_unique<Match>();
+        replay_->SetSeed(seed_);
+        replay_seat_ = -1;
+      } else {
+        if (!received_) {
+          if (byte != 'K') return Fail("请原队友使用重新连接");
+          ++received_;
+          return;
+        }
+        peer_seed_ = (peer_seed_ << 8) | static_cast<unsigned char>(byte);
+        if (++received_ < 5) return;
+        if (peer_seed_ != seed_) return Fail("房间不匹配，请原队友重连");
+        pending_ += journal_;
+        pending_ += '|';
+      }
+      state_ = State::kReplay;
+      status_ = "正在恢复对局";
+      return;
+    }
+    if (seat_ == 0) {
+      if (byte != '!') return Fail("请双方使用相同版本");
+    } else {
+      if (!received_) {
+        if (byte != 'J') return Fail("请使用相同版本，续玩请留在原房间");
+        ++received_;
+        return;
+      }
+      seed_ = (seed_ << 8) | static_cast<unsigned char>(byte);
+      if (++received_ < 5) return;
+      match_.SetSeed(seed_);
+      pending_ += '!';
+    }
+    Connected();
+  }
+
   void Close() {
     if (socket_ != INVALID_SOCKET) closesocket(socket_);
     socket_ = INVALID_SOCKET;
@@ -172,7 +282,7 @@ class Room {
     int n = send(socket_, pending_.data(), static_cast<int>(pending_.size()), 0);
     if (n < 0 && WSAGetLastError() == WSAEWOULDBLOCK) return true;
     if (n <= 0) {
-      Fail("发送失败，请重新进入房间");
+      Fail("发送失败，请房主先恢复房间");
       return false;
     }
     pending_.erase(0, n);
@@ -184,9 +294,17 @@ class Room {
   int seat_ = 0;
   int received_ = 0;
   unsigned int seed_ = 0;
+  float silence_ = 0;
+  float pulse_ = 0;
   float elapsed_ = 0;
   std::string pending_;
   std::string status_ = "房主创建房间，队友输入房主 IPv4 后加入";
+  bool established_ = false;
+  unsigned int peer_seed_ = 0;
+  int replay_seat_ = -1;
+  std::string address_;
+  std::string journal_;
+  std::unique_ptr<Match> replay_;
   Match match_;
 };
 
