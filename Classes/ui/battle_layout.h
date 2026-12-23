@@ -12,6 +12,8 @@
 #include "combat/battle.h"
 #include "combat/card.h"
 #include "combat/combatant.h"
+#include "ui/menu_button.h"
+#include "ui/menu_button.h"
 #include "ui/target_zone.h"
 
 namespace sts::ui {
@@ -68,6 +70,20 @@ void BuildEnemyRow(cocos2d::Node* layer, const combat::Battle& battle,
 // `first_card_x` 是手牌第一张牌的中心横坐标。
 void AddHandNote(cocos2d::Node* layer, const combat::Card* picked,
                  float first_card_x);
+
+// 战斗界面的固定部件（左上日志、中央提示、牌堆、右下结束按钮、右上地图按钮），
+// 单机 GameScene 与联机 MultiplayerScene 共用同一套位置、字号和颜色。
+cocos2d::Label* AddBattleLogLabel(cocos2d::Node* parent);
+cocos2d::Label* AddBattleMessageLabel(cocos2d::Node* parent);
+cocos2d::Label* AddBattlePileLabel(cocos2d::Node* parent);
+MenuButton* AddEndTurnButton(cocos2d::Node* parent,
+                             std::function<void()> on_click);
+MenuButton* AddMapButton(cocos2d::Node* parent, std::function<void()> on_click);
+// "抽牌堆 3    弃牌堆 2    消耗堆 0"。
+std::string PileText(const combat::Deck& deck);
+// 按 warning 切换提示文字的颜色。
+void SetBattleMessage(cocos2d::Label* label, const std::string& text,
+                      bool warning);
 
 }  // namespace sts::ui
 
