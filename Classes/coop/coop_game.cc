@@ -90,7 +90,8 @@ int Game::turn_seat() const {
 
 std::string Game::Refusal(int seat) const {
   if (phase_ == GamePhase::kLobby) {
-    return member(seat).ready ? "角色已锁定" : "请选择英雄或点击准备";
+    if (member(seat).ready) return "角色已锁定";
+    return member(seat).chosen() ? "请点击准备" : "请先选择英雄";
   }
   if (phase_ == GamePhase::kBattle && battle_) {
     if (battle_->awaiting_redraw(seat)) return "请先选择一张手牌重抽";

@@ -175,6 +175,34 @@ void TestChestAndDefeatAndRematch() {
   std::cout << "PASS chest, defeat and rematch" << std::endl;
 }
 
+void TestLobbySelectionAndReady() {
+  Game game;
+  game.SetSeed(5);
+  // 未选英雄时点准备被拒，提示选择英雄。
+  assert(!game.Apply(0, 'R'));
+  assert(game.Refusal(0) == "请先选择英雄");
+  // 选择英雄后（不同英雄），提示改为点击准备，准备成功。
+  assert(game.Apply(0, '4'));
+  assert(game.Refusal(0) == "请点击准备");
+  assert(game.Apply(1, '2'));
+  assert(game.Refusal(1) == "请点击准备");
+  assert(game.Apply(0, 'R'));
+  assert(game.member(0).ready);
+  assert(game.phase() == GamePhase::kLobby);
+  assert(game.Apply(1, 'R'));
+  assert(game.member(1).ready);
+  assert(game.phase() != GamePhase::kLobby);
+  // 同英雄也能准备成功。
+  Game same;
+  same.SetSeed(6);
+  assert(same.Apply(0, '3') && same.Apply(1, '3'));
+  assert(same.Apply(0, 'R') && same.Apply(1, 'R'));
+  assert(same.phase() != GamePhase::kLobby);
+  // 准备后不能再换英雄或重复准备。
+  assert(!same.Apply(0, '1'));
+  std::cout << "PASS lobby selection and ready" << std::endl;
+}
+
 void TestRoomSync() {
   Room host;
   host.Open(true, "");
@@ -257,6 +285,7 @@ void TestRoomSync() {
 int main() {
   TestGameUsesSinglePlayerRules();
   TestChestAndDefeatAndRematch();
+  TestLobbySelectionAndReady();
   TestRoomSync();
   return 0;
 }

@@ -19,6 +19,8 @@
 #include "scenes/scene_manager.h"
 #include "ui/battle_layout.h"
 #include "ui/card_view.h"
+#include "ui/hero_card.h"
+#include "ui/horizontal_scroll_area.h"
 #include "ui/hp_bar.h"
 #include "ui/scene_widgets.h"
 #include "ui/text_input.h"
@@ -69,6 +71,8 @@ bool MultiplayerScene::Init() {
     std::string hero_sig;
     int map_sig = -1;
     int reward_sig = -1;
+    bool join_open = false;      // 点击「加入房间」后才显示房间号输入
+    std::string lobby_sig;
     std::string local_warning;  // 本机点击未生效时的提示
     bool play_failed = false;   // 本机出牌被拒（用警示色显示）
     float delay = 0;
@@ -86,41 +90,39 @@ bool MultiplayerScene::Init() {
   auto retry = ui::AddSizedButton(this, "重新连接", {160, 42}, {750, 678},
       [room]() { room->Retry(); }, 19);
 
-  // ---- 大厅：连接、选英雄、准备 ----
-  auto lobby = cocos2d::Node::create();
-  addChild(lobby);
-  auto input = ui::TextInput::Create({300, 54}, "127.0.0.1", "房主 IPv4", 15,
-                                     false, {});
+  // ---- 入口：居中只显示「创建房间」「加入房间」，点击加入后才显示房间号输入 ----
+  auto entry = cocos2d::Node::create();
+  addChild(entry);
+  auto create_room = ui::AddSizedButton(entry, "创建房间", {300, 64},
+      {640, 410}, [room]() { room->Open(true, ""); }, 28);
+  auto join_room = ui::AddSizedButton(entry, "加入房间", {300, 64},
+      {640, 320}, [ui]() { ui->join_open = true; }, 28);
+  auto input = ui::TextInput::Create({300, 54}, "127.0.0.1",
+                                     "房主 IPv4（房间号）", 15, false, {});
   if (!input) return false;
-  input->setPosition(640, 470);
-  lobby->addChild(input);
-  auto host = ui::AddSizedButton(lobby, "创建房间", {190, 54}, {355, 470},
-      [room]() { room->Open(true, ""); }, 24);
-  auto join = ui::AddSizedButton(lobby, "加入房间", {190, 54}, {925, 470},
-      [room, input]() { room->Open(false, input->text()); }, 24);
-  std::array<ui::MenuButton*, 5> heroes{};
-  for (int i = 0; i < 5; ++i) {
-    const auto hero = run::HeroForSlot(i);
-    const std::string label = hero.name + " · " + std::to_string(hero.max_hp) +
-                              "血";
-    heroes[i] = ui::AddSizedButton(lobby, label, {200, 58},
-        {250.0f + 195.0f * i, 360},
-        [room, i]() { room->Act(static_cast<char>('1' + i)); }, 22);
-    if (!heroes[i]) return false;
-    heroes[i]->setVisible(false);
-    heroes[i]->SetEnabled(false);
-  }
-  auto role_hint = ui::AddLabel(lobby, "", 19, ui::MutedTextColor(), {640, 312});
-  auto ready = ui::AddSizedButton(lobby, "准备", {220, 58}, {640, 240},
-      [room]() { room->Act('R'); }, 25);
-  auto seats = ui::AddLabel(lobby, "", 23, ui::TextColor(), {640, 178});
-  if (!status || !relics_tab || !journal_tab || !retry || !host || !join || !ready ||
-      !role_hint || !seats) return false;
-  ui::AddLabel(lobby, "连接后任选单机的五名英雄之一（可同职业），准备后锁定。"
-                      "规则与单机第一章完全相同，双方轮流行动。",
-               19, ui::MutedTextColor(), {640, 120});
-  ui::AddLabel(lobby, "同机测试用 127.0.0.1  ·  两台电脑请填房主局域网 IPv4",
-               18, ui::MutedTextColor(), {640, 80});
+  input->setPosition(640, 250);
+  entry->addChild(input);
+  auto join_confirm = ui::AddSizedButton(entry, "加入", {200, 54},
+      {640, 170}, [room, input]() { room->Open(false, input->text()); }, 24);
+  auto entry_hint = ui::AddLabel(entry,
+      "同机测试用 127.0.0.1  ·  两台电脑填房主局域网 IPv4",
+      19, ui::MutedTextColor(), {640, 100});
+  if (!status || !relics_tab || !journal_tab || !retry || !create_room ||
+      !join_room || !join_confirm || !entry_hint) return false;
+
+  // ---- 大厅：与单机 CharacterSelectScene 相同的英雄选择界面 ----
+  auto hero_area = ui::HorizontalScrollArea::Create(
+      cocos2d::Size(ui::kHeroWindowWidth, ui::kHeroWindowHeight));
+  if (hero_area == nullptr) return false;
+  hero_area->setPosition(ui::kHeroWindowX, ui::kHeroWindowY);
+  addChild(hero_area);
+  hero_area->SetContentWidth(ui::HeroContentWidth(run::kHeroSlotCount));
+  cocos2d::Node* hero_content = hero_area->content();
+  auto lobby_prompt = ui::AddLabel(this, "", ui::kBodyFontSize,
+                                   ui::TitleColor(), {640, 598});
+  auto ready = ui::AddSizedButton(this, "准备", {240, 54}, {640, 58},
+      [room]() { room->Act('R'); }, 26);
+  if (!hero_content || !lobby_prompt || !ready) return false;
   retry->setVisible(false);
   retry->SetEnabled(false);
 
@@ -287,11 +289,6 @@ bool MultiplayerScene::Init() {
     retry->setVisible(room->can_retry());
     retry->SetEnabled(room->can_retry());
     retry->SetText(me ? "重新连接" : "恢复房间");
-    input->setVisible(room->idle());
-    host->setVisible(room->idle());
-    join->setVisible(room->idle());
-    host->SetEnabled(room->idle());
-    join->SetEnabled(room->idle());
 
     // 记录面板
     journal->setVisible(reading);
@@ -336,7 +333,6 @@ bool MultiplayerScene::Init() {
 
     const Phase phase = game.phase();
     const bool show_lobby = !reading && phase == Phase::kLobby;
-    lobby->setVisible(show_lobby);
     map->setVisible(!reading && phase == Phase::kMap);
     const bool show_battle = !reading && phase == Phase::kBattle;
     field->setVisible(show_battle);
@@ -344,31 +340,58 @@ bool MultiplayerScene::Init() {
     result->setVisible(!reading && (phase == Phase::kVictory ||
                                     phase == Phase::kDefeat));
 
-    // 大厅
-    for (int i = 0; i < 5; ++i) {
-      heroes[i]->setVisible(show_lobby && online);
-      heroes[i]->SetEnabled(show_lobby && online && !mine.ready);
-    }
-    ready->setVisible(show_lobby && online);
-    ready->SetEnabled(show_lobby && online && mine.chosen() && !mine.ready);
+    // 入口与大厅
+    const bool show_entry = show_lobby && room->idle();
+    const bool show_select = show_lobby && online;
+    entry->setVisible(show_entry);
+    create_room->setVisible(show_entry && !ui->join_open);
+    join_room->setVisible(show_entry && !ui->join_open);
+    input->setVisible(show_entry && ui->join_open);
+    join_confirm->setVisible(show_entry && ui->join_open);
+    entry_hint->setVisible(show_entry);
+    if (!room->idle()) ui->join_open = false;
+    hero_area->setVisible(show_select);
+    lobby_prompt->setVisible(show_select);
+    ready->setVisible(show_select);
+    ready->SetEnabled(show_select && !mine.ready);
     ready->SetText(mine.ready ? "已准备" : "准备");
-    const auto& first = game.member(0);
-    const auto& second = game.member(1);
-    auto seat_text = [](const Game::Member& m) {
-      return m.chosen() ? m.hero_template.name + " · " +
-                              std::to_string(m.hero->hp()) + "/" +
-                              std::to_string(m.hero->max_hp()) +
-                              (m.ready ? " 已准备" : " 未准备")
-                        : std::string("未选英雄");
-    };
-    seats->setString(online ? "房主：" + seat_text(first) + "        队友：" +
-                                  seat_text(second)
-                            : "");
-    role_hint->setString(show_lobby && mine.chosen()
-        ? std::string("定位：") + mine.hero_template.role +
-              "    当前手牌 " + std::to_string(mine.deck->total_cards()) +
-              " 张"
-        : "");
+    if (show_select) {
+      const std::string sig =
+          std::to_string(mine.hero_slot) + (mine.ready ? "r" : "n") +
+          (mine.chosen() ? mine.hero_template.name : "-");
+      if (sig != ui->lobby_sig) {
+        ui->lobby_sig = sig;
+        hero_content->removeAllChildren();
+        for (int slot = 0; slot < run::kHeroSlotCount; ++slot) {
+          ui::AddHeroModule(
+              hero_content, run::HeroForSlot(slot), slot, slot,
+              mine.chosen() && mine.hero_slot == slot, [room, ui, slot]() {
+                if (!room->online() ||
+                    room->match().phase() != Phase::kLobby) {
+                  return;
+                }
+                const int seat = room->seat();
+                if (room->match().member(seat).ready) return;
+                if (room->Act(static_cast<char>('1' + slot))) {
+                  ui->lobby_sig.clear();
+                }
+              });
+        }
+      }
+      const auto& other = game.member(1 - me);
+      if (!mine.chosen()) {
+        lobby_prompt->setString("请选择英雄");
+      } else if (!mine.ready) {
+        lobby_prompt->setString("已选择「" + mine.hero_template.name +
+                                "」，请点击准备");
+      } else if (other.ready) {
+        lobby_prompt->setString("双方已准备，开始远征");
+      } else {
+        lobby_prompt->setString("已准备，等待队友准备");
+      }
+    } else {
+      ui->lobby_sig.clear();
+    }
     if (online && phase == Phase::kLobby) ui->selected = -1;
 
     // 地图
