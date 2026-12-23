@@ -20,8 +20,9 @@
 namespace sts::coop {
 
 enum class GamePhase {
-  kLobby,    // 双方各选一名单机预设英雄并准备
-  kMap,      // 在单机主线地图上选下一关
+  kLobby,      // 双方各选一名单机预设英雄并准备
+  kMapSelect,  // 双方准备完毕，房主到沙盒地图里选择本次远征的地图
+  kMap,        // 在选定的地图上选下一关
   kBattle,   // 双英雄的 combat::Battle
   kRewards,  // 战后每人从 3 张单机奖励牌里选 1 张（或跳过）
   kVictory,  // 通关
@@ -55,8 +56,10 @@ class Game {
   Game& operator=(Game&&) = default;
 
   void SetSeed(unsigned int seed);
-  // 新的一局（再战）：保留地图，清空进度和角色。
+  // 新的一局（再战）：清空进度和角色，准备后重新选择地图。
   void Reset();
+  // 在 kMapSelect 阶段选定沙盒地图（由房主选择后同步给双方）。
+  bool SelectMap(const sandbox::MapDef& map);
 
   // 处理座位 `seat` 发出的一条指令。返回 false 表示指令不合法。
   bool Apply(int seat, char cmd);
@@ -98,6 +101,11 @@ class Game {
   }
   static char RedrawCommand(int hand_index) {
     return static_cast<char>(kRedrawBase + hand_index);
+  }
+  // 地图阶段选择 available_levels() 的第 index 项（0..25）。
+  static constexpr int kMaxLevelChoices = 26;
+  static char LevelCommand(int index) {
+    return static_cast<char>('a' + index);
   }
 
  private:

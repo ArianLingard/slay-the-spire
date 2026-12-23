@@ -17,16 +17,20 @@ bool IsBattleNode(const sandbox::NodeDef& node) {
   return sandbox::IsBattleType(node.type);
 }
 
+// 未选地图前的占位：沙盒默认地图（房主选定后会被替换）。
+sandbox::MapDef DefaultMap() {
+  return sandbox::MapLibrary::CreateDefault().maps().front();
+}
+
 }  // namespace
 
-Game::Game() : map_(sandbox::MapLibrary::CreateChapter()) { Reset(); }
+Game::Game() : map_(DefaultMap()) { Reset(); }
 
 void Game::Reset() {
   phase_ = GamePhase::kLobby;
   for (auto& member : members_) {
     member = std::make_unique<Member>();
   }
-  map_ = sandbox::MapLibrary::CreateChapter();
   battle_.reset();
   history_ = combat::BattleLog();
   event_ = "双方各选一名英雄，准备后房主先行动";
@@ -93,6 +97,9 @@ std::string Game::Refusal(int seat) const {
     if (member(seat).ready) return "角色已锁定";
     return member(seat).chosen() ? "请点击准备" : "请先选择英雄";
   }
+  if (phase_ == GamePhase::kMapSelect) {
+    return seat == 0 ? "请到沙盒选择地图" : "请等待房主选择地图";
+  }
   if (phase_ == GamePhase::kBattle && battle_) {
     if (battle_->awaiting_redraw(seat)) return "请先选择一张手牌重抽";
     if (battle_->active_seat() != seat) return "请等待对方结束行动";
@@ -123,12 +130,16 @@ bool Game::Apply(int seat, char cmd) {
       if (member(0).ready && member(1).ready) BeginRun();
       return true;
     }
+    case GamePhase::kMapSelect:
+      return false;
     case GamePhase::kMap: {
-      std::size_t index = 99;
-      if (cmd == 'L') index = 0;
-      if (cmd == 'U') index = 1;
-      if (index >= available_.size()) return false;
-      PickLevel(index);
+      // 'a'..'z' 表示 available_levels() 的第 0..25 项。
+      const int index = cmd - 'a';
+      if (index < 0 || index >= kMaxLevelChoices ||
+          static_cast<std::size_t>(index) >= available_.size()) {
+        return false;
+      }
+      PickLevel(static_cast<std::size_t>(index));
       return true;
     }
     case GamePhase::kBattle: {
@@ -227,17 +238,32 @@ bool Game::Apply(int seat, char cmd) {
 }
 
 void Game::BeginRun() {
-  available_ = map_.FirstLayer();
+  available_.clear();
   cleared_.clear();
   current_level_ = -1;
   gold_ = 0;
   active_ = -1;
-  Log("双方准备完毕，开始探索「" + map_.name() + "」");
+  Log("双方准备完毕，请房主到沙盒选择地图");
+  phase_ = GamePhase::kMapSelect;
+}
+
+bool Game::SelectMap(const sandbox::MapDef& map) {
+  if (phase_ != GamePhase::kMapSelect) return false;
+  if (!map.PlayProblem().empty()) return false;
+  map_ = map;
+  cleared_.clear();
+  current_level_ = -1;
+  active_ = -1;
+  battle_.reset();
+  available_ = map_.FirstLayer();
+  Log("选择地图：" + map_.name());
   if (available_.empty()) {
     phase_ = GamePhase::kVictory;
+    Log("通关！");
   } else {
     phase_ = GamePhase::kMap;
   }
+  return true;
 }
 
 void Game::PickLevel(std::size_t index) {
