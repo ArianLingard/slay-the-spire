@@ -8,7 +8,8 @@
 > - 2.8 闯关精进：选中卡牌在卡组页显示注释，恢复牌与装备牌两种新类别（2.9 已并入技能、消耗）；敌人分杂鱼怪、普通怪、精英怪、Boss怪四种标签并调整数值；战斗胜利后按标签发金币、给 3 张新卡可选，商店（原休息点）可用金币买补给；新增 3 张卡牌、猎人英雄，狂袭降为 1 费。
 > - 2.9 遗物与存档（现状）：卡牌改为主动（红）、被动（蓝）、技能（绿）、消耗（灰）四类；中毒、冰冻、固守不再跳过英雄回合；遗物系统（5 件初始遗物、15 件掉落遗物）、宝箱、商店上架设置；单机自动存档与「继续之前游戏」；战斗中可查看地图与遗物图鉴。
 > - 2.10 双人联机（Windows 与 Linux，可跨平台）：局域网 TCP 双人合作章节「烬河远征」，房主建房、队友加入，各选战士/护卫/刺客并同步出牌；五战路线与分支、各自开箱选遗物、营地奖励、双方再战与断线重放恢复（`Classes/scenes/coop_match.h`、`lan_room.h`、`multiplayer_scene.cc`）。单机新增主线「第一章 · 烬河渡口」（`MapLibrary::CreateChapter`）；甲壳虫半血反扑；战后推荐同时受职业偏好和已装备遗物影响；遗物图鉴显示本场触发记录。联机两端可用 Windows 或 Linux 任意组合，单机之外的功能不读取单机存档和沙盒地图。文中凡标注「（2.2）」「（2.3）」「（2.7）」等的是该阶段新增或改动的部分。
-> - 2.11 规则修订（现状）：联机岔路自由选路；洞穴蝙蝠、孢子花改为普通怪；毒刃改名「巫毒」（2伤×n 中毒）；中毒改为每回合攻击 -2、持续 2 回合，灼烧改为每回合扣 2 血、持续 2 回合；飞行怪改为每回合获得飞行层数，每次受攻击伤害减半并消耗 1 层，归零即失去飞行、眩晕并打断意图（蝙蝠 1 层，火龙 3 层）；猎网改为 1 费灰色消耗牌，可在商店购买，效果为清空飞行怪的飞行状态；猎人卡组中的猎网换成巫毒；刺客改为武者（70 血，5 打击 3 防御 七伤拳 自在极意），专属遗物改为「气沉丹田」（剩余能量下回合转为 2 倍力量）。
+> - 2.12 联机复用单机（现状）：联机不再使用专用章节与规则，改为两名英雄共玩单机主线第一章：地图、26 张卡牌、敌人、战斗结算、奖励牌、遗物掉落、初始卡组与遗物全部调用单机代码，`combat::Battle` 扩展为双座位（各自手牌、能量、遗物、回合），`Enemy::TakeTurn` 接受全体英雄。旧联机代码留存在不提交的 archive/coop-legacy/。
+> - 2.11 规则修订：联机岔路自由选路；洞穴蝙蝠、孢子花改为普通怪；毒刃改名「巫毒」（2伤×n 中毒）；中毒改为每回合攻击 -2、持续 2 回合，灼烧改为每回合扣 2 血、持续 2 回合；飞行怪改为每回合获得飞行层数，每次受攻击伤害减半并消耗 1 层，归零即失去飞行、眩晕并打断意图（蝙蝠 1 层，火龙 3 层）；猎网改为 1 费灰色消耗牌，可在商店购买，效果为清空飞行怪的飞行状态；猎人卡组中的猎网换成巫毒；刺客改为武者（70 血，5 打击 3 防御 七伤拳 自在极意），专属遗物改为「气沉丹田」（剩余能量下回合转为 2 倍力量）。
 > 代码标准与命名遵循 `AGENTS.md` 指向的 Google C++ Style Guide（C++17）。所有新代码放在 `sts` 命名空间下，文件后缀 `.cc`/`.h`。
 
 ---
@@ -843,27 +844,31 @@ class RelicManager {                              // 玩家已装备的遗物，
 
 主菜单「开始单机游戏」进入单机页（`SceneId::kSinglePlayer`）：「新游戏」走选英雄、选地图；「继续之前游戏」恢复存档。存档文件为 `getWritablePath() + "single_player.sav"`，格式 `SPIRE-RUN-2`：英雄配置、当前生命、金币、力量药水、待进入的关卡、自带卡牌 id、剩余牌组 id、已通过关卡顺序、掉落遗物顺序，以及这局地图的文本（`MapLibrary::SerializeMap`），最后一行 `END`。存档点只在地图位置上：`SaveProgress` 在进入关卡、购买、领奖、开宝箱、回地图或主菜单时调用，战斗进行中不写（保留战前存档），通关或失败写 `FINISHED`；写入先写 `.tmp` 再改名，失败时页面提示。`Restore` 不重放奖励和战斗，只沿路线逐个 `CompleteLevel`，任何一项校验失败（版本、数值范围、卡牌 id、地图可玩性、路线可达）都返回空指针。读取兼容旧的 `SPIRE-RUN-1`（没有遗物行）。
 
-### 2.17 双人联机（`scenes/coop_match.h`、`scenes/lan_room.h`、`scenes/multiplayer_scene.cc`，2.10，Windows 与 Linux）
+### 2.17 双人联机（`coop/coop_game.h`、`scenes/lan_room.h`、`scenes/multiplayer_scene.cc`，2.10，2.12 改为复用单机）
 
-联机把规则和网络分开：`sts::coop::Match` 是纯逻辑（不依赖 cocos2d 和 socket，可在 Linux 编译 `tests/coop_test.cc`），`Room` 只做非阻塞 TCP 收发（`#ifdef _WIN32` 用 Winsock，其他平台用 POSIX 套接字，接口由 `SocketHandle`、`SetNonBlocking`、`CheckConnect`、`ParseIpv4` 等小工具统一），`MultiplayerScene` 只显示，不区分平台。玩家说明见 `docs/lan-coop.md`。
+联机把规则和网络分开：`sts::coop::Game` 是纯逻辑（不依赖 cocos2d 和 socket，可在 Linux 编译 `tests/coop_test.cc`），`Room` 只做非阻塞 TCP 收发（`#ifdef _WIN32` 用 Winsock，其他平台用 POSIX 套接字，接口由 `SocketHandle`、`SetNonBlocking`、`CheckConnect`、`ParseIpv4` 等小工具统一），`MultiplayerScene` 只显示，不区分平台。玩家说明见 `docs/lan-coop.md`。
 
-**`Match`**（`coop_match.h`）——五战章节「烬河远征」的状态机：
+**`Game`**（`coop/coop_game.h`）——双英雄共用单机规则的状态机，阶段 `kLobby → kMap → kBattle → kRewards（或直接 kMap）→ … → kVictory / kDefeat`：
 
-- `Player`：`role`（`'W'` 战士 40 血、`'G'` 护卫 45 血、`'A'` 武者 35 血，牌组为巫毒×4、打击×2、防御×3）、`RelicManager relics`（构造时按角色装 `MoltenBadge` / `EmberCharm` / `QiDanTian`）、`hero`、`deck`（9 张 `std::vector<int>` 牌号）、`draw`/`discard`、`std::array<int, 3> hand`（0 = 空槽）、`power`（磨砺加成）、`offers`/`picked` 宝箱、`choices`/`reward` 营地、`rematch`。
-- `Opponent` 是 `Combatant` 子类，`OnTurnStart` 只结算中毒，敌人也是一方；`kRoute` 固定五战（守门人 86/7、渡口狼群 90/6、熔岩甲兽 96/7、精英·灰烬骑士 106/8、首领·烬河龙王 124/9），第 2、4 战各有岔路 `kFord` / `kTower`，由 `detour_` 决定；`intent()` 按回合数、半血、中毒实时算本次攻击值（中毒 -2）。
-- `kCards` 是 1 起编号的卡表（0 为「已使用」占位）：打击、防御、重击、守望、巫毒（2伤+中毒），以及营地才给的破浪、毒雾、援护、合击、生息、疾刺；`CardSpec::kind()` 有伤害为 `kActive`，否则 `kSkill`；`team` 为真时护盾、治疗同时给两人。
-- `Apply(seat, cmd)` 一字节指令：选角 `W/G/A`、准备 `R`（两人都准备后 `std::shuffle` 抽牌堆除末尾三张以外的牌，末尾三张固定起手）、手牌槽 `0/1/2`（校验出牌方 `turn_ == seat`、槽非空、能量够，扣能量、算伤害/毒/盾/血，牌进弃牌堆，触发 `OnCardPlayed`）、结束行动 `E`（触发 `OnTurnEnd` 与再生、弃掉余手；房主结束只是换手，队友结束才 `ResolveEnemy` 并开新回合）、营地 `H/P/B/C/D`、宝箱 `X/Y/Z`、选路 `L/U`（仅领路人，`leader() = stage_/2`）、再战 `N`（两人都同意后重置 `Match`，保留同一随机数引擎抽出的新种子）。
-- 阶段判定：`camp()` 为胜后未到最后一战时，`looting()` 等双方各选一个宝箱，`routing()` 等任一玩家选路（岔路自由选路，`leader()` 只决定写哪条岔路；任一方点击 L/U 即推进，另一方再点被拒）；`Win()` 按座位顺序为每人从十件双人遗物池抽 3 件（排除已有；首箱把暮色城墙换到首位），并准备营地三组候选（首战后固定破浪、援护、毒雾，之后每组随机二选一）；`Advance()` 结算休整（+20 血）、磨砺（`power += 2`）或新牌（加入 `deck` 末尾），重建牌堆进入下一战。`StartRound()` 首回合清状态、`OnTurnStart`、首回合再 `OnBattleStart`、抽满三个槽（抽牌堆空则洗弃牌堆）。
-- 所有日志进 `BattleLog history_`，`event()` 给出最近一条或本批两条，界面只读它。
+- `Member`：单机英雄模板（`run::HeroForSlot` 五选一，可选相同）、`combat::Hero`、`combat::Deck`（`run::MakeStarterCards`）、`combat::RelicManager`（`run::MakeStarterRelic`）、本次掉落的遗物 `drops`、奖励牌 `rewards`、`reward_pick`、`ready`、`rematch`。
+- 地图直接是 `sandbox::MapLibrary::CreateChapter()`（浅滩哨卡 → 旧船仓宝箱 / 孢子林精英 → 龙火渡口 Boss），可选节点 `available_levels()`，已过节点 `cleared_levels()`。战斗进入时 `run::BuildEnemies(*node, rng_)` 生成敌人，构造 `combat::Battle(std::vector<BattleHero>, enemies)` 并 `Start()`。宝箱用 `run::RollChestGold`、`ChestYieldsRelic` 和 `run::AwardRelic`。
+- 战斗结算沿用单机：胜利按 `run::GoldForNode` 发金币（每名持有聚宝袋的英雄 +2），岔路持有罗盘者回 3 血；精英/Boss 每人用 `run::AwardRelic` 掉一件遗物；每人用 `run::RollRewardCards` 生成 3 张奖励牌（带单机推荐理由），两人都选（`X/Y/Z`）或跳过（`K`）后完成本关。任一人倒下（`Battle` 的多座位失败判定）即 `kDefeat`。
+- 选角时洗牌用由「房间种子 + 座位 + 英雄槽」派生的局部 `std::mt19937`，不共用全局 `rng_`，消除了双方同时选人时指令到达顺序不同导致的牌堆不一致。其余随机（建敌人、奖励、遗物）都由房主指令触发并按固定顺序推进。
+- 指令编码：大厅 `'1'..'5'` 选英雄、`R` 准备；地图 `L`/`U` 选 `available_levels()` 的第 0/1 项（任一玩家可点）；战斗 `E` 结束行动，出牌 `128 + 手牌槽 × 4 + 目标序号`，待重抽时 `168 + 手牌槽`（字节超过 127，统一按 `unsigned char` 比较）；奖励 `X/Y/Z` 选 0..2、`K` 跳过；结算 `N` 同意再战（双方都点后从 `rng_` 取新种子并 `Reset`）。`Refusal(seat)` 给本机玩家未生效指令的原因。
+- 历史 `history_` 是本地视角（各端各自先记录自己的操作），只用于显示；`AppendBattleLog` 把 `Battle` 的日志增量抄入 `history_`。
+
+**多英雄 `combat::Battle`**（2.12）：新增 `struct BattleHero { Hero* hero; Deck* deck; RelicManager* relics; }` 与 `Battle(std::vector<BattleHero>, enemies)`，单英雄构造仍保留并委托给它；`kMaxSeats = 2`。座位接口 `TryPlayCard(seat, index, target)`、`EndPlayerTurn(seat)`、`awaiting_redraw(seat)`、`ChooseRedraw(seat, index)`、`attack_locked(seat)`、`deck(seat)`、`hero(seat)`、`summary(seat)`；不传座位的旧接口等价于座位 0，单机行为不变。一轮流程：座位 0 回合 → 座位 1 回合 → `RunEnemyPhase`（敌人通过 `Enemy::TakeTurn(const std::vector<Hero*>&)` 攻击所有存活英雄）→ 下一轮。任一英雄死亡即失败；胜利时对每个座位的遗物触发 `OnBattleWon`。
+**`run` 导出函数**（2.12）：`MakeStarterRelic`、`MakeStarterCards`、`BuildEnemies`、`GoldForNode`、`RewardReason`、`RelicReason`、`RollRewardCards`、`AwardRelic`、`RollChestGold`、`ChestYieldsRelic`，`Run` 自身也改为调用它们，保证单机与联机完全同一条代码路径。
 
 **`Room`**（`lan_room.h`）——局域网单队友连接：
 
 - 状态机 `kIdle → kListening（房主）/ kConnecting（客端）→ kHello → kOnline`，断线进 `kClosed`（`can_retry()`）；恢复时多一个 `kReplay`。TCP 端口固定 37641，非阻塞 `socket`/`bind`/`listen`/`connect`/`select`/`recv`/`send`，在主线程由 `Poll(dt)` 每约 50 ms 驱动，`Flush()` 写 `pending_` 缓冲。监听前设 `SO_REUSEADDR`，Linux 上 TIME_WAIT 也能立即重绑端口。两端的字节协议一致，Windows 与 Linux 可互通。
-- 握手与恢复：新房主发 `J` + 4 字节大端种子，队友回 `!` 即 `kOnline`；`established_` 后断线，房主发 `?`，原队友回 `K` + 自己保存的种子，房主发回 `journal_`（每步两字节「座位 + 指令」）并以 `|` 结束；客端在临时 `Match`（`replay_`）里逐条 `Apply` 重放，全部通过才用 `move` 替换原对局并回 `!`。种子不一致即拒绝（「房间不匹配」）。
+- 握手与恢复：新房主发 `J` + 4 字节大端种子，队友回 `!` 即 `kOnline`；`established_` 后断线，房主发 `?`，原队友回 `K` + 自己保存的种子，房主发回 `journal_`（每步两字节「座位 + 指令」）并以 `|` 结束；客端在临时 `Game`（`replay_`）里逐条 `Apply` 重放，全部通过才用 `move` 替换原对局并回 `!`。种子不一致即拒绝（「房间不匹配」）。
 - 心跳：在线时每 3 秒发一个 `.`，收/发时跳过；超过 20 秒未收到任何数据判为断线；连接、握手、重放超过 10 秒超时。`Act(cmd)` 只在本机执行并记录 `journal_`（仅房主写），对方指令只通过 `Poll` 到达；收到无法 `Apply` 的对方指令立即断开并提示「收到无效操作」。
 - 房主保留 `journal_` 跨再战持续记录，所以同房再战后仍能断线恢复。
+- 旧版 `scenes/coop_match.h` 与旧 `multiplayer_scene.cc`、`coop_test.cc` 已移出仓库（留存在不提交的 `archive/coop-legacy/`）。
 
-**`MultiplayerScene`**（`multiplayer_scene.cc`）：Windows 与 Linux 都接 `Room`。联机大厅里输入房主 IPv4（默认 127.0.0.1），「创建房间」「加入房间」「恢复房间」「重新连接」调用 `Room::Open`/`Retry`；每秒多次轮询 `Poll` 并把 `match()` 画出来：`PaintRoute` 画五战路线和分支、`PaintHero` 按角色画人物、`PaintMonster` 画当前敌人、`PaintValley` 画背景；手牌用 `CardView`，座位只允许操作自己的牌，按钮「结束行动」「双方遗物」「战斗记录」（翻页看 `history()`）「返回对局」「准备」「再战」等把点击翻译成 `Room::Act(cmd)`。离开场景时释放套接字。
+**`MultiplayerScene`**（`multiplayer_scene.cc`）：Windows 与 Linux 都接 `Room`。联机大厅里输入房主 IPv4（默认 127.0.0.1），「创建房间」「加入房间」「恢复房间」「重新连接」调用 `Room::Open`/`Retry`；每 50 ms 轮询 `Poll` 并按 `match()` 重建界面：大厅五名英雄按钮与准备；地图按 `available_levels()` 画关卡按钮；战斗区画两个英雄面板（`HpBar`、名字、状态、当前行动方）、敌人面板（名字、`HpBar`、意图与状态）与目标按钮，手牌用 `CardView`（点选，再点目标出牌，大于 127 的指令字节由 `Room` 原样传输）、底部显示牌堆、最近日志与「结束行动」；奖励页把 3 张奖励牌以 `CardView` 展示并附说明、推荐理由与配合提示，确认/跳过发送 `'X'+index` 或 `'K'`；结算页显示通关或失败与「再来一局」；「遗物」「记录」为本地翻页查看。离开场景时释放套接字。
 
 ---
 
@@ -944,7 +949,7 @@ class RelicManager {                              // 玩家已装备的遗物，
 
 | 基类 | 派生类 | 虚函数 | 为什么这样设计 |
 | --- | --- | --- | --- |
-| `Combatant`（抽象） | `Hero`、`Enemy` 及其子类、`coop::Match::Opponent` | `OnTurnStart`（纯虚） | 生命、护盾、状态、伤害结算只实现一次，规则不可能在英雄和敌人之间漂移 |
+| `Combatant`（抽象） | `Hero`、`Enemy` 及其子类 | `OnTurnStart`（纯虚） | 生命、护盾、状态、伤害结算只实现一次，规则不可能在英雄和敌人之间漂移 |
 | `Enemy`（抽象） | `Slime`、`Shellback`、`Orc`、`SpecialAttacker` | `ChooseIntent`、`ExecuteIntent`（均纯虚） | `Battle` 通过 `Enemy&` 驱动一组敌人；`TakeTurn` 固定「中毒、灼烧、清护盾、跳过判断、执行、再生」的顺序，新增敌人只写子类 |
 | `Card`（抽象） | `AttackCard`、`DefendCard`、`EffectCard` | `Play`、`Description`（纯虚）、`target`（构造时固定的数据） | 牌堆只保管 `unique_ptr<Card>`，出牌时不写 `if (kind == attack)` 分支；新效果只在 `EffectCard` 里加一段，不动 `Deck` 与 `Battle` |
 

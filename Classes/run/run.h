@@ -17,6 +17,7 @@
 #include "combat/deck.h"
 #include "combat/hero.h"
 #include "combat/relic_manager.h"
+#include "gallery/card_catalog.h"
 #include "run/hero_roster.h"
 #include "sandbox/map_def.h"
 
@@ -199,6 +200,48 @@ class Run {
   int shop_level_ = -1;
   bool strength_potion_pending_ = false;
 };
+
+// ---- Single-player building blocks reused by the co-op mode (same rules) ----
+
+// The relic a preset hero slot starts with; nullptr for an unknown slot (a
+// custom hero starts with none).
+std::unique_ptr<combat::Relic> MakeStarterRelic(int hero_slot);
+
+// Starting cards of `hero` as ready-to-play battle cards.
+std::vector<std::unique_ptr<combat::Card>> MakeStarterCards(
+    const HeroTemplate& hero);
+
+// Enemies of a map node, with duplicate names suffixed. Shared by Run and
+// the co-op mode.
+std::vector<std::unique_ptr<combat::Enemy>> BuildEnemies(
+    const sandbox::NodeDef& node, std::mt19937& rng);
+
+// Gold paid by clearing a battle node (sum of its enemies' tag weights).
+int GoldForNode(const sandbox::NodeDef& node);
+
+// Hero-preference explanation of a reward card (empty when none), and the
+// relic-synergy explanation (empty when none).
+std::string RewardReason(int hero_slot, const gallery::CardEntry& card);
+std::string RelicReason(const combat::RelicManager& relics,
+                        const gallery::CardEntry& card);
+
+// Rolls the up-to-3 reward cards of one battle for a hero, using the same
+// weights and exclusions as single-player.
+std::vector<RewardCard> RollRewardCards(
+    int hero_slot, const combat::RelicManager& relics,
+    const std::vector<std::string>& owned_names, std::mt19937& rng);
+
+// Picks a random drop relic for a chest, elite or boss win (best tier) and
+// equips it. `drops` records it when not null. Returns nullopt when the pool
+// has no new relic.
+std::optional<combat::RelicInfo> AwardRelic(combat::RelicManager& relics,
+                                            std::vector<combat::RelicId>* drops,
+                                            int hero_slot, bool high_tier,
+                                            std::mt19937& rng);
+
+// Gold and relic chance of a chest template.
+int RollChestGold(sandbox::ChestTemplate type, std::mt19937& rng);
+bool ChestYieldsRelic(sandbox::ChestTemplate type, std::mt19937& rng);
 
 // The starting cards of `hero`: its own `card_ids` when set, otherwise the
 // cards of its preset deck. Falls back to a plain warrior deck when neither

@@ -25,7 +25,7 @@
 #endif
 #include <chrono>
 #include <string>
-#include "coop_match.h"
+#include "coop/coop_game.h"
 
 namespace sts::coop {
 
@@ -108,7 +108,7 @@ class Room {
   bool idle() const { return state_ == State::kIdle; }
   bool online() const { return state_ == State::kOnline; }
   int seat() const { return seat_; }
-  const Match& match() const { return match_; }
+  const Game& match() const { return match_; }
   const std::string& status() const { return status_; }
 
   bool can_retry() const { return state_ == State::kClosed; }
@@ -166,8 +166,7 @@ class Room {
   void Act(char cmd) {
     if (!online() || (match_.finished() && cmd != 'N')) return;
     if (!match_.Apply(seat_, cmd)) {
-      status_ = match_.camp() ? "选择已锁定或尚未轮到你" :
-          match_.turn() != seat_ ? "请等待对方结束行动" : "请检查剩余能量和手牌";
+      status_ = match_.Refusal(seat_);
       return;
     }
     Record(seat_, cmd);
@@ -300,7 +299,7 @@ class Room {
         if (byte != '?') return Fail("请连接原房间");
         pending_ += 'K';
         SendSeed();
-        replay_ = std::make_unique<Match>();
+        replay_ = std::make_unique<Game>();
         replay_->SetSeed(seed_);
         replay_seat_ = -1;
       } else {
@@ -372,8 +371,8 @@ class Room {
   int replay_seat_ = -1;
   std::string address_;
   std::string journal_;
-  std::unique_ptr<Match> replay_;
-  Match match_;
+  std::unique_ptr<Game> replay_;
+  Game match_;
 };
 
 }  // namespace sts::coop

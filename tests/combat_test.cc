@@ -525,6 +525,79 @@ void TestSpecialHitNeedsHpLoss() {
   }
 }
 
+void TestTwoHeroBattle() {
+  using sts::combat::Battle;
+  using sts::combat::BattleHero;
+  Hero a("战士", 80, 3);
+  Hero b("猎人", 70, 3);
+  Deck deck_a({}, 11);
+  Deck deck_b({}, 22);
+  const auto* strike = sts::gallery::CardCatalog::Default().Find("strike");
+  const auto* defend = sts::gallery::CardCatalog::Default().Find("defend");
+  CHECK(strike && defend);
+  if (!strike || !defend) return;
+  for (int i = 0; i < 12; ++i) {
+    deck_a.AddCard(MakeCard(sts::gallery::ToCardSpec(*strike)));
+    deck_b.AddCard(MakeCard(sts::gallery::ToCardSpec(*defend)));
+  }
+  sts::combat::RelicManager relics_a;
+  sts::combat::RelicManager relics_b;
+  relics_a.AddRelic(std::make_unique<sts::combat::MoltenBadge>());
+  relics_b.AddRelic(std::make_unique<sts::combat::EmberCharm>());
+  Enemies enemies = Slimes(1, 80, 6);
+  Battle battle(std::vector<BattleHero>{{&a, &deck_a, &relics_a},
+                                        {&b, &deck_b, &relics_b}},
+                std::move(enemies));
+  CHECK(battle.seats() == 2);
+  battle.Start();
+  // 两名英雄各自抽 5 张，首位行动的是座位 0。
+  CHECK(deck_a.hand_size() == 5);
+  CHECK(deck_b.hand_size() == 5);
+  CHECK(battle.active_seat() == 0);
+  CHECK(b.block() == 5);  // EmberCharm 开战护盾。
+  CHECK(battle.TryPlayCard(1, 0, Target::OnEnemy(0)) ==
+        PlayResult::kNotPlayerTurn);
+  CHECK(battle.TryPlayCard(0, 0, Target::OnEnemy(0)) == PlayResult::kOk);
+  CHECK(battle.enemies()[0]->hp() == 74);
+  battle.EndPlayerTurn(0);
+  CHECK(battle.phase() == BattlePhase::kPlayerTurn);
+  CHECK(battle.active_seat() == 1);
+  CHECK(battle.enemies()[0]->hp() == 74);  // 敌人还没行动。
+  CHECK(battle.TryPlayCard(0, 0, Target::OnEnemy(0)) ==
+        PlayResult::kNotPlayerTurn);
+  CHECK(battle.TryPlayCard(1, 0, Target::OnHero()) == PlayResult::kOk);
+  CHECK(b.block() == 10);
+  battle.EndPlayerTurn(1);
+  // 敌人的群攻打两名英雄：战士 6 伤，猎人护盾先吸收。
+  CHECK(battle.turn() == 2);
+  CHECK(battle.active_seat() == 0);
+  // 战士的熔火徽章给了 2 点护盾，6 点伤害只掉 4 血；猎人的 10 点护盾全挡下。
+  CHECK(a.hp() == 76);
+  CHECK(b.hp() == 70);
+  // 下一回合开始清盾并重新抽满 5 张。
+  CHECK(deck_a.hand_size() == 5 && deck_b.hand_size() == 5);
+  // 任一英雄倒下即失败。
+  Hero fragile("脆皮", 2, 3);
+  Deck deck_c({}, 33);
+  for (int i = 0; i < 5; ++i) {
+    deck_c.AddCard(MakeCard(sts::gallery::ToCardSpec(*strike)));
+  }
+  Hero strong("战士", 50, 3);
+  Deck deck_d({}, 44);
+  for (int i = 0; i < 5; ++i) {
+    deck_d.AddCard(MakeCard(sts::gallery::ToCardSpec(*strike)));
+  }
+  Battle second(std::vector<BattleHero>{{&strong, &deck_d, nullptr},
+                                        {&fragile, &deck_c, nullptr}},
+                Slimes(1, 80, 6));
+  second.Start();
+  second.EndPlayerTurn(0);
+  second.EndPlayerTurn(1);
+  CHECK(second.phase() == BattlePhase::kDefeat);
+  CHECK(fragile.hp() == 0);
+  CHECK(strong.hp() == 44);
+}
+
 void TestFlyingLayersHalveAndBreak() {
   const auto& catalog = sts::sandbox::EnemyCatalog::Default();
   // 洞穴蝙蝠、孢子花都是普通怪；蝙蝠 1 层飞行，火龙 3 层。
@@ -4080,6 +4153,7 @@ int main() {
       {"dragon fire attack burns rattan armor",
        TestDragonFireAttackBurnsRattanArmor},
       {"special effects require HP loss", TestSpecialHitNeedsHpLoss},
+      {"two-hero battle", TestTwoHeroBattle},
       {"flying layers halve and break", TestFlyingLayersHalveAndBreak},
       {"flying refills each round", TestFlyingRefillsEachRoundInBattle},
       {"slime king splits into two slimes", TestSlimeKingSplitsIntoTwoSlimes},
