@@ -184,4 +184,55 @@ void AddHandNote(cocos2d::Node* layer, const combat::Card* picked,
   }
 }
 
+cocos2d::Label* AddBattleLogLabel(cocos2d::Node* parent) {
+  if (parent == nullptr) return nullptr;
+  cocos2d::Label* label = AddLabel(parent, "", kSmallFontSize,
+                                   MutedTextColor(), cocos2d::Vec2(30.0f, 700.0f));
+  if (label != nullptr) {
+    label->setAnchorPoint(cocos2d::Vec2(0.0f, 1.0f));
+    label->setLineBreakWithoutSpace(true);
+    label->setMaxLineWidth(620.0f);
+  }
+  return label;
+}
+
+cocos2d::Label* AddBattleMessageLabel(cocos2d::Node* parent) {
+  return AddLabel(parent, "", kBodyFontSize, TextColor(),
+                  cocos2d::Vec2(kDesignWidth / 2.0f, 300.0f));
+}
+
+cocos2d::Label* AddBattlePileLabel(cocos2d::Node* parent) {
+  return AddLabel(parent, "", kBodyFontSize, MutedTextColor(),
+                  cocos2d::Vec2(kDesignWidth / 2.0f, 260.0f));
+}
+
+MenuButton* AddEndTurnButton(cocos2d::Node* parent,
+                             std::function<void()> on_click) {
+  auto* button = MenuButton::Create("结束回合", cocos2d::Size(200.0f, 56.0f),
+                                    std::move(on_click));
+  if (button == nullptr) return nullptr;
+  button->setPosition(1150.0f, 50.0f);
+  if (parent != nullptr) parent->addChild(button);
+  return button;
+}
+
+MenuButton* AddMapButton(cocos2d::Node* parent, std::function<void()> on_click) {
+  return AddSizedButton(parent, "地图 MAP", cocos2d::Size(180.0f, 44.0f),
+                        cocos2d::Vec2(1170.0f, 625.0f), std::move(on_click),
+                        22.0f);
+}
+
+std::string PileText(const combat::Deck& deck) {
+  return "抽牌堆 " + std::to_string(deck.draw_pile_size()) +
+         "    弃牌堆 " + std::to_string(deck.discard_pile_size()) +
+         "    消耗堆 " + std::to_string(deck.exhaust_pile_size());
+}
+
+void SetBattleMessage(cocos2d::Label* label, const std::string& text,
+                      bool warning) {
+  if (label == nullptr) return;
+  label->setTextColor(warning ? WarningColor() : TextColor());
+  label->setString(text);
+}
+
 }  // namespace sts::ui

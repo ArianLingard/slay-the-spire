@@ -25,6 +25,9 @@
 #include "ui/hero_card.h"
 #include "ui/horizontal_scroll_area.h"
 #include "ui/hp_bar.h"
+#include "ui/relic_view.h"
+#include "ui/result_view.h"
+#include "ui/reward_view.h"
 #include "ui/scene_widgets.h"
 #include "ui/text_input.h"
 #include "ui/ui_theme.h"
@@ -45,6 +48,36 @@ constexpr std::size_t kVisibleLogLines = 4;
 
 // 两个英雄在左侧上下排布，整体以单机英雄面板的纵坐标为中心。
 constexpr float kHeroBarY[2] = {488.0f, 328.0f};
+
+// 把双方的遗物整理成与单机相同的图鉴条目：单机遗物池顺序，未获得的也列出。
+std::vector<ui::RelicEntry> CoopRelicEntries(const coop::Game& game) {
+  std::vector<combat::RelicInfo> pool = combat::StarterPool();
+  for (const auto& info : combat::DropPool()) pool.push_back(info);
+  std::vector<ui::RelicEntry> entries;
+  entries.reserve(pool.size());
+  for (const auto& info : pool) {
+    bool owners[2] = {false, false};
+    for (int i = 0; i < 2; ++i) {
+      for (const auto& owned : game.member(i).relics.EquippedInfo()) {
+        if (owned.id == info.id) owners[i] = true;
+      }
+    }
+    ui::RelicEntry entry;
+    entry.info = info;
+    entry.equipped = owners[0] || owners[1];
+    std::string who;
+    if (owners[0]) who = "房主";
+    if (owners[1]) who += who.empty() ? "队友" : "、队友";
+    entry.status = std::string(ui::RelicRank(info)) + " · " +
+                   (who.empty() ? std::string("未获得") : who + "已装备");
+    if (entry.equipped && game.battle() != nullptr) {
+      entry.summary =
+          ui::RelicBattleSummary(game.battle()->log(), info.name);
+    }
+    entries.push_back(entry);
+  }
+  return entries;
+}
 
 }  // namespace
 
@@ -73,7 +106,7 @@ bool MultiplayerScene::Init() {
   SetActiveCoopRoom(room_);
   auto room = room_;
   struct UiState {
-    int tab = 0;          // 0 无，1 遗物，2 记录
+    int tab = 0;          // 0 无，2 记录（遗物直接打开单机图鉴页）
     int page = 0;
     int selected = -1;    // 当前选中的手牌
     int pending_reward = -1;
@@ -88,6 +121,7 @@ bool MultiplayerScene::Init() {
     std::string local_warning;  // 本机点击未生效时的提示
     bool play_failed = false;   // 本机出牌被拒（用警示色显示）
     float delay = 0;
+    ui::ResultView result;  // 结算页（唯一一份，进入结算时构建）
   };
   auto ui = std::make_shared<UiState>();
   auto title =
@@ -96,7 +130,9 @@ bool MultiplayerScene::Init() {
   ui::AddSizedButton(this, "返回主菜单", {150, 42}, {1190, 678},
                      []() { GoTo(SceneId::kMainMenu); }, 20);
   auto relics_tab = ui::AddSizedButton(this, "遗物", {90, 42}, {930, 678},
-      [ui]() { ui->tab = ui->tab == 1 ? 0 : 1; ui->page = 0; }, 20);
+      [room]() {
+        ui::ShowRelicScreen(CoopRelicEntries(room->match()), std::nullopt);
+      }, 20);
   auto journal_tab = ui::AddSizedButton(this, "记录", {90, 42}, {1030, 678},
       [ui]() { ui->tab = ui->tab == 2 ? 0 : 2; ui->page = 0; }, 20);
   auto retry = ui::AddSizedButton(this, "重新连接", {160, 42}, {750, 678},
@@ -232,72 +268,38 @@ bool MultiplayerScene::Init() {
   field->addChild(enemy_layer);
   auto hand_layer = cocos2d::Node::create();
   field->addChild(hand_layer);
-  auto message = ui::AddLabel(field, "", ui::kBodyFontSize, ui::TextColor(),
-                              {640, 300});
-  auto log_label = ui::AddLabel(field, "", ui::kSmallFontSize,
-                                ui::MutedTextColor(), {30, 700});
-  if (!log_label) return false;
-  log_label->setAnchorPoint({0, 1});
-  log_label->setLineBreakWithoutSpace(true);
-  log_label->setMaxLineWidth(620);
-  auto piles = ui::AddLabel(field, "", ui::kBodyFontSize,
-                            ui::MutedTextColor(), {640, 260});
-  auto end = ui::AddSizedButton(field, "结束行动", {200, 56}, {1150, 50},
-      [room, ui]() {
-        ui->selected = -1;
-        ui->local_warning.clear();
-        ui->play_failed = false;
-        room->Act('E');
-      }, 24);
-  auto map_open = ui::AddSizedButton(field, "地图 MAP", {150, 42},
-      {1174, 616}, [ui]() {
-        ui->opening_scene = true;
-        cocos2d::Scene* scene = LevelMapScene::CreateCoopPreview();
-        if (scene != nullptr) {
-          cocos2d::Director::getInstance()->pushScene(scene);
-        }
-        ui->opening_scene = false;
-      }, 20);
-  if (!message || !piles || !end || !map_open) return false;
+  // 日志、中央提示、牌堆、结束回合与地图按钮都和单机 GameScene 共用
+  // ui/battle_layout 的同一套部件与位置。
+  auto message = ui::AddBattleMessageLabel(field);
+  auto log_label = ui::AddBattleLogLabel(field);
+  auto piles = ui::AddBattlePileLabel(field);
+  auto end = ui::AddEndTurnButton(field, [room, ui]() {
+    ui->selected = -1;
+    ui->local_warning.clear();
+    ui->play_failed = false;
+    room->Act('E');
+  });
+  auto map_open = ui::AddMapButton(field, [ui]() {
+    ui->opening_scene = true;
+    cocos2d::Scene* scene = LevelMapScene::CreateCoopPreview();
+    if (scene != nullptr) {
+      cocos2d::Director::getInstance()->pushScene(scene);
+    }
+    ui->opening_scene = false;
+  });
+  if (!message || !log_label || !piles || !end || !map_open) return false;
   field->setVisible(false);
 
-  // ---- 战后奖励：每人从 3 张单机奖励牌中选 1 张 ----
+  // ---- 战后奖励：复用单机 GameScene 的奖励选牌组件 ----
   auto reward = cocos2d::Node::create();
   addChild(reward);
-  auto reward_title = ui::AddLabel(reward, "", 28, ui::TitleColor(), {640, 590});
   auto reward_gold = ui::AddLabel(reward, "", 21, ui::EnergyColor(), {640, 545});
   auto reward_layer = cocos2d::Node::create();
   reward->addChild(reward_layer);
-  auto reward_note = ui::AddLeftLabel(reward, "", 19, ui::TextColor(), {30, 300});
-  if (!reward_note) return false;
-  reward_note->setAnchorPoint({0, 1});
-  reward_note->setLineBreakWithoutSpace(true);
-  reward_note->setMaxLineWidth(360);
-  auto reward_message = ui::AddLabel(reward, "", 20, ui::TextColor(), {640, 330});
-  auto confirm = ui::AddSizedButton(reward, "确认选择", {200, 54}, {760, 120},
-      [room, ui]() {
-        if (ui->pending_reward >= 0) {
-          room->Act(static_cast<char>('X' + ui->pending_reward));
-        }
-      }, 23);
-  auto skip = ui::AddSizedButton(reward, "跳过", {160, 54}, {520, 120},
-      [room]() { room->Act('K'); }, 23);
-  if (!reward_title || !reward_gold || !reward_message || !confirm || !skip) {
-    return false;
-  }
+  if (!reward_gold) return false;
   reward->setVisible(false);
 
-  // ---- 结算：通关 / 失败、再战 ----
-  auto result = cocos2d::Node::create();
-  addChild(result);
-  auto result_title = ui::AddLabel(result, "", 44, ui::TitleColor(), {640, 420});
-  auto result_text = ui::AddLabel(result, "", 23, ui::TextColor(), {640, 330});
-  auto again = ui::AddSizedButton(result, "再来一局", {260, 64}, {640, 230},
-      [room]() { room->Act('N'); }, 25);
-  if (!result_title || !result_text || !again) return false;
-  result->setVisible(false);
-
-  // ---- 记录面板：双方遗物与战斗日志 ----
+  // ---- 记录面板：联机特有的双方操作记录翻页 ----
   auto journal = cocos2d::Node::create();
   addChild(journal);
   auto panel = cocos2d::DrawNode::create();
@@ -343,19 +345,7 @@ bool MultiplayerScene::Init() {
     journal->setVisible(reading);
     if (reading) {
       for (auto* line : lines) line->setString("");
-      if (ui->tab == 1) {
-        journal_title->setString("双方遗物   /   与单机相同的遗物规则");
-        for (int i = 0; i < 2; ++i) {
-          int row = 5 * i;
-          const auto& info_list = game.member(i).relics.EquippedInfo();
-          for (const auto& info : info_list) {
-            if (row >= 5 * (i + 1)) break;
-            lines[row++]->setString((i ? "队友 " : "房主 ") +
-                info.name + "  (" + std::to_string(info.priority) +
-                ")    " + info.description);
-          }
-        }
-      } else {
+      {
         const auto& entries = game.history();
         const int count = static_cast<int>(entries.size());
         const int pages = std::max(1, (count + 9) / 10);
@@ -385,8 +375,6 @@ bool MultiplayerScene::Init() {
     const bool show_battle = !reading && phase == Phase::kBattle;
     field->setVisible(show_battle);
     reward->setVisible(!reading && phase == Phase::kRewards);
-    result->setVisible(!reading && (phase == Phase::kVictory ||
-                                    phase == Phase::kDefeat));
 
     // 入口与大厅
     const bool show_entry = show_lobby && room->idle();
@@ -688,12 +676,8 @@ bool MultiplayerScene::Init() {
       } else {
         message_text = battle.last_message();
       }
-      message->setTextColor(warning ? ui::WarningColor() : ui::TextColor());
-      message->setString(message_text);
-      piles->setString(
-          "抽牌堆 " + std::to_string(my_deck.draw_pile_size()) +
-          "    弃牌堆 " + std::to_string(my_deck.discard_pile_size()) +
-          "    消耗堆 " + std::to_string(my_deck.exhaust_pile_size()));
+      ui::SetBattleMessage(message, message_text, warning);
+      piles->setString(ui::PileText(my_deck));
       end->setVisible(my_turn && online);
       end->SetEnabled(my_turn && online && !redraw);
       map_open->setVisible(online && !battle.IsOver());
@@ -705,94 +689,94 @@ bool MultiplayerScene::Init() {
       ui->selected = -1;
     }
 
-    // 奖励选择
+    // 奖励选择：使用单机 GameScene 同一套奖励组件（三张牌、推荐理由、确认加入）。
     if (!reading && phase == Phase::kRewards) {
       const int chosen = mine.reward_pick;
+      const bool locked = chosen != -1;
       int reward_sig = chosen * 100000 + ui->pending_reward * 1000 +
                        static_cast<int>(mine.rewards.size());
       for (const auto& card : mine.rewards) {
         reward_sig = reward_sig * 7 + static_cast<int>(card.card_id.size());
       }
-      const auto& rewards = game.relic_rewards();
+      const auto& relic_rewards = game.relic_rewards();
       std::string relic_text;
       for (int i = 0; i < 2; ++i) {
-        if (rewards[i]) {
+        if (relic_rewards[i]) {
           relic_text += std::string(i ? "  队友" : "  房主") + "新遗物：" +
-                        rewards[i]->name;
+                        relic_rewards[i]->name;
         }
       }
-      reward_title->setString(chosen != -1 ? "已选择，等待对方"
-                                           : "选择一张奖励牌加入牌组");
       reward_gold->setString("本场金币 +" + std::to_string(game.gold_earned()) +
                              "    " + relic_text);
       if (reward_sig != ui->reward_sig) {
         ui->reward_sig = reward_sig;
-        reward_layer->removeAllChildren();
-        const auto& catalog = gallery::CardCatalog::Default();
-        for (std::size_t i = 0; i < mine.rewards.size(); ++i) {
-          const auto* entry = catalog.Find(mine.rewards[i].card_id);
-          if (entry == nullptr) continue;
-          const bool picked = ui->pending_reward == static_cast<int>(i);
-          auto* view = ui::CardView::Create(entry->name, entry->cost,
-              entry->kind, entry->description, chosen == -1, picked,
-              [ui, i, chosen]() {
-                if (chosen != -1) return;
-                ui->pending_reward = ui->pending_reward == static_cast<int>(i)
-                                         ? -1 : static_cast<int>(i);
-              });
-          if (view == nullptr) continue;
-          view->setScale(1.35f);
-          view->setPosition(640.0f + (static_cast<float>(i) - 1.0f) * 230.0f,
-                            400.0f);
-          reward_layer->addChild(view);
+        std::vector<run::RewardCard> shown = mine.rewards;
+        if (chosen >= 0 && chosen < static_cast<int>(shown.size())) {
+          shown[chosen].taken = true;
         }
-      }
-      confirm->setVisible(chosen == -1);
-      skip->setVisible(chosen == -1);
-      confirm->SetEnabled(chosen == -1 && ui->pending_reward >= 0 &&
-                          ui->pending_reward <
-                              static_cast<int>(mine.rewards.size()));
-      skip->SetEnabled(chosen == -1);
-      std::string note;
-      std::string msg;
-      if (chosen != -1) {
-        msg = "已锁定本场奖励，等待对方选择后一起进入下一关";
-      } else if (ui->pending_reward >= 0 &&
-                 ui->pending_reward < static_cast<int>(mine.rewards.size())) {
-        const auto& card = mine.rewards[ui->pending_reward];
-        const auto* entry =
-            gallery::CardCatalog::Default().Find(card.card_id);
-        if (entry != nullptr) {
-          note = entry->name + "\n" + entry->detail;
-          if (!card.reason.empty()) note += "\n职业推荐：" + card.reason;
-          if (!card.synergy.empty()) note += "\n遗物配合：" + card.synergy;
+        std::string hint;
+        if (chosen > -1) {
+          hint = "已选择，等待对方选择后一起进入下一关";
+        } else if (chosen == -2) {
+          hint = "已跳过本场奖励，等待对方选择";
+        } else {
+          hint = "点击预选，再确认加入牌组";
         }
-        msg = "点击「确认选择」加入牌组，或点另一张牌改选";
-      } else {
-        msg = "点击一张奖励牌查看说明（来自单机卡牌图鉴），再确认加入";
+        ui::BuildRewardCards(
+            reward_layer, shown, ui->pending_reward, locked, hint,
+            [ui](int index) {
+              ui->pending_reward =
+                  ui->pending_reward == index ? -1 : index;
+            },
+            [room, ui](int index) {
+              if (ui->pending_reward == index) {
+                room->Act(static_cast<char>('X' + index));
+              }
+            },
+            [room]() { room->Act('K'); });
       }
-      reward_note->setString(note);
-      reward_message->setString(msg);
     } else {
       ui->reward_sig = -1;
       ui->pending_reward = -1;
     }
 
-    // 结算
-    if (!reading && (phase == Phase::kVictory || phase == Phase::kDefeat)) {
-      result_title->setString(phase == Phase::kVictory ? "通关！" : "远征失败");
+    // 结算：复用单机 GameScene 的结算页组件。
+    const bool show_result = !reading &&
+                             (phase == Phase::kVictory ||
+                              phase == Phase::kDefeat);
+    if (show_result && ui->result.overlay == nullptr) {
+      const bool won = phase == Phase::kVictory;
       std::string text = "共享金币 " + std::to_string(game.gold()) + "\n";
       for (int i = 0; i < 2; ++i) {
         const auto& m = game.member(i);
         text += std::string(i ? "队友 " : "房主 ") + m.hero_template.name +
                 "  生命 " + std::to_string(m.hero ? m.hero->hp() : 0) + "/" +
-                std::to_string(m.hero ? m.hero->max_hp() : 0) +
-                (m.rematch ? "  已同意再战" : "") + "\n";
+                std::to_string(m.hero ? m.hero->max_hp() : 0) + "\n";
       }
-      result_text->setString(text);
-      again->setVisible(true);
-      again->SetEnabled(online && !mine.rematch);
-      again->SetText(mine.rematch ? "等待对方" : "再来一局");
+      ui->result = ui::CreateResultView(
+          this, won ? "胜利" : "失败", won, text, std::string(), std::nullopt,
+          false, nullptr,
+          {{"再来一局", [room]() { room->Act('N'); }}});
+      if (ui->result.overlay != nullptr) {
+        // 结算页只在阶段切换时构建一次，其余阶段隐藏。
+        ui->result.overlay->setVisible(show_result);
+      }
+    }
+    if (ui->result.overlay != nullptr) {
+      ui->result.overlay->setVisible(show_result);
+      if (show_result && ui->result.overlay->isVisible()) {
+        ui::MenuButton* again = ui->result.buttons.empty()
+                                ? nullptr
+                                : ui->result.buttons.front();
+        if (again != nullptr) {
+          again->SetEnabled(online && !mine.rematch);
+          again->SetText(mine.rematch ? "等待对方" : "再来一局");
+        }
+      } else if (!show_result &&
+                 ui->result.overlay->getParent() != nullptr) {
+        ui->result.overlay->removeFromParent();
+        ui->result = ui::ResultView();
+      }
     }
   }, 0.05f, "coop_poll");
   return true;

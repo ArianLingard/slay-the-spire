@@ -47,6 +47,9 @@ set(GAME_SOURCE
     Classes/ui/hp_bar.cc
     Classes/ui/map_viewport.cc
     Classes/ui/menu_button.cc
+    Classes/ui/relic_view.cc
+    Classes/ui/result_view.cc
+    Classes/ui/reward_view.cc
     Classes/ui/target_zone.cc
     Classes/ui/text_input.cc
     Classes/ui/scene_widgets.cc
