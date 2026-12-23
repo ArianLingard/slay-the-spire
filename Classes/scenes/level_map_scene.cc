@@ -10,9 +10,12 @@
 #include <vector>
 
 #include "cocos2d.h"
+#include "coop/coop_game.h"
 #include "run/run.h"
+#include "scenes/lan_room.h"
 #include "scenes/map_layout.h"
 #include "scenes/scene_manager.h"
+#include "scenes/session.h"
 #include "ui/map_viewport.h"
 #include "ui/menu_button.h"
 #include "ui/scene_widgets.h"
@@ -84,25 +87,127 @@ LevelMapScene* LevelMapScene::Create() {
   return nullptr;
 }
 
+LevelMapScene* LevelMapScene::CreateCoop() {
+  auto* scene = new (std::nothrow) LevelMapScene();
+  if (scene != nullptr && scene->InitCoop(false)) {
+    scene->autorelease();
+    return scene;
+  }
+  delete scene;
+  return nullptr;
+}
+
+LevelMapScene* LevelMapScene::CreateCoopPreview() {
+  auto* scene = new (std::nothrow) LevelMapScene();
+  if (scene != nullptr && scene->InitCoop(true)) {
+    scene->autorelease();
+    return scene;
+  }
+  delete scene;
+  return nullptr;
+}
+
 bool LevelMapScene::Init() {
   if (!cocos2d::Scene::init()) {
     return false;
   }
-  const std::shared_ptr<run::Run> run = CurrentRun();
-  const combat::Hero& hero = run->hero();
-  const sandbox::MapDef& map = run->map();
+  coop_ = false;
+  Build();
+  return true;
+}
+
+bool LevelMapScene::InitCoop(bool preview) {
+  if (!cocos2d::Scene::init()) {
+    return false;
+  }
+  coop_ = true;
+  preview_ = preview;
+  room_ = ActiveCoopRoom();
+  if (room_ == nullptr) {
+    return false;
+  }
+  Build();
+  schedule([this](float dt) { update(dt); }, 0.05f, "coop_map_poll");
+  return true;
+}
+
+void LevelMapScene::RequestCoopRebuild() {
+  if (rebuild_pending_ || closing_) {
+    return;
+  }
+  rebuild_pending_ = true;
+  scheduleOnce(
+      [this](float) {
+        rebuild_pending_ = false;
+        if (!closing_) Build();
+      },
+      0.0f, "coop_map_rebuild");
+}
+
+void LevelMapScene::update(float dt) {
+  if (!coop_ || room_ == nullptr || closing_) {
+    return;
+  }
+  room_->Poll(dt);
+  const coop::Game& game = room_->match();
+  const coop::GamePhase phase = game.phase();
+  // 选下一关时离开 kMap（进入战斗/奖励/结算），或查看地图时战斗结束，
+  // 都回到联机场景；其余时间继续显示（并重建）同一张地图。
+  const coop::GamePhase expected =
+      preview_ ? coop::GamePhase::kBattle : coop::GamePhase::kMap;
+  if (phase == expected) {
+    std::string sig = std::to_string(static_cast<int>(phase)) + "|" +
+                      std::to_string(game.current_level()) + "|" +
+                      std::to_string(game.gold());
+    for (int id : game.cleared_levels()) sig += "c" + std::to_string(id);
+    for (int id : game.available_levels()) sig += "a" + std::to_string(id);
+    for (int i = 0; i < 2; ++i) {
+      if (game.member(i).hero != nullptr) {
+        sig += "h" + std::to_string(game.member(i).hero->hp());
+      }
+    }
+    if (sig != coop_sig_) {
+      coop_sig_ = sig;
+      RequestCoopRebuild();
+    }
+    return;
+  }
+  closing_ = true;
+  cocos2d::Director::getInstance()->popScene();
+}
+
+void LevelMapScene::Build() {
+  removeAllChildren();
+  const std::shared_ptr<run::Run> run = coop_ ? nullptr : CurrentRun();
+  const sandbox::MapDef& map =
+      coop_ ? room_->match().map() : run->map();
 
   ui::AddBackground(this);
   const float center_x = ui::kDesignWidth / 2.0f;
   ui::AddLabel(this, "关卡地图：" + ui::Shorten(map.name(), 12),
                ui::kHeadingFontSize - 6.0f, ui::TitleColor(),
                cocos2d::Vec2(center_x, 660.0f));
-  ui::AddLabel(this,
-               hero.name() + "  生命 " + std::to_string(hero.hp()) + "/" +
-                   std::to_string(hero.max_hp()) + "    金币 " +
-                   std::to_string(run->gold()) + "    牌组 " +
-                   std::to_string(run->deck().total_cards()) + " 张",
-               ui::kBodyFontSize, ui::MutedTextColor(),
+  std::string info;
+  if (coop_) {
+    const coop::Game& game = room_->match();
+    for (int i = 0; i < 2; ++i) {
+      const auto& member = game.member(i);
+      if (!member.chosen()) continue;
+      if (!info.empty()) info += "    ";
+      info += std::string(i ? "队友 " : "房主 ") +
+              member.hero_template.name + " 生命 " +
+              std::to_string(member.hero->hp()) + "/" +
+              std::to_string(member.hero->max_hp());
+    }
+    info += "    金币 " + std::to_string(game.gold());
+  } else {
+    const combat::Hero& hero = run->hero();
+    info = hero.name() + "  生命 " + std::to_string(hero.hp()) + "/" +
+           std::to_string(hero.max_hp()) + "    金币 " +
+           std::to_string(run->gold()) + "    牌组 " +
+           std::to_string(run->deck().total_cards()) + " 张";
+  }
+  ui::AddLabel(this, info, ui::kBodyFontSize, ui::MutedTextColor(),
                cocos2d::Vec2(center_x, 605.0f));
 
   // The map is laid out at its natural size inside a viewport that the
@@ -113,7 +218,7 @@ bool LevelMapScene::Init() {
       cocos2d::Rect(40.0f, 170.0f, 1200.0f, 420.0f), layout.size,
       &view_state_);
   if (viewport == nullptr) {
-    return false;
+    return;
   }
   addChild(viewport);
   cocos2d::Node* canvas = viewport->content();
@@ -152,23 +257,46 @@ bool LevelMapScene::Init() {
     start->SetEnabled(false);
   }
 
-  const bool choosing = run->state() == run::RunState::kChoosingLevel;
-  const bool preview = run->state() == run::RunState::kInBattle;
+  const coop::Game* game = coop_ ? &room_->match() : nullptr;
+  const bool choosing = coop_ ? !preview_ : run->state() == run::RunState::kChoosingLevel;
+  const bool preview = coop_ ? preview_ : run->state() == run::RunState::kInBattle;
+  const int current_level =
+      coop_ ? game->current_level() : run->current_level();
+  const std::vector<int>& cleared_ref =
+      coop_ ? game->cleared_levels() : run->cleared_levels();
+  const std::vector<int>& available_ref =
+      coop_ ? game->available_levels() : run->available_levels();
   for (const NodePlacement& placement : layout.placements) {
     const sandbox::NodeDef* node = map.Find(placement.id);
     if (node == nullptr) {
       continue;
     }
     const int id = node->id;
-    const bool here = preview && id == run->current_level();
-    const bool cleared = Contains(run->cleared_levels(), id);
+    const bool here = preview && id == current_level;
+    const bool cleared = Contains(cleared_ref, id);
     const bool available =
-        choosing && Contains(run->available_levels(), id);
-    const bool marked = available && (id == run->resume_level() ||
-        (run->resume_level() < 0 && run->available_levels().size() == 1));
+        choosing && Contains(available_ref, id);
+    const int resume_level = coop_ ? -1 : run->resume_level();
+    const bool marked = available && (id == resume_level ||
+        (resume_level < 0 && available_ref.size() == 1));
     auto* button = ui::AddSizedButton(
         canvas, ui::Shorten(node->title, 8), node_size, placement.center,
-        [id]() {
+        [this, id, available]() {
+          if (coop_) {
+            if (!available || room_ == nullptr) {
+              return;
+            }
+            const coop::Game& current = room_->match();
+            const std::vector<int>& levels = current.available_levels();
+            for (std::size_t index = 0; index < levels.size(); ++index) {
+              if (levels[index] == id) {
+                room_->Act(
+                    coop::Game::LevelCommand(static_cast<int>(index)));
+                return;
+              }
+            }
+            return;
+          }
           const std::shared_ptr<run::Run> current = CurrentRun();
           if (current == nullptr) {
             return;
@@ -199,7 +327,7 @@ bool LevelMapScene::Init() {
     ui::AddLabel(canvas,
                  std::string(sandbox::LevelTypeName(node->type)) +
                      (here ? "（当前战斗）" : marked ? "（当前关卡）" :
-                      cleared ? "（已通过）" : available && run->resume_level() < 0
+                      cleared ? "（已通过）" : available && resume_level < 0
                           ? "（可进入）" : ""),
                  18.0f, (here || marked) ? ui::TitleColor() :
                      (available ? ui::TextColor() : ui::MutedTextColor()),
@@ -207,17 +335,33 @@ bool LevelMapScene::Init() {
   }
 
   if (preview) {
-    const auto* level = map.Find(run->current_level());
+    const auto* level = map.Find(current_level);
     if (level != nullptr) {
       ui::AddLabel(this, "当前战斗：" + ui::Shorten(level->title, 16),
                    ui::kBodyFontSize, ui::TitleColor(),
                    cocos2d::Vec2(center_x, 125.0f));
     }
     ui::AddSizedButton(this, "返回对局", cocos2d::Size(240, 52),
-                       cocos2d::Vec2(center_x, 60), []() {
+                       cocos2d::Vec2(center_x, 60), [this]() {
+                         if (coop_) {
+                           closing_ = true;
+                         }
                          cocos2d::Director::getInstance()->popScene();
                        }, 24);
-    return true;
+    return;
+  }
+  if (choosing && coop_) {
+    const int layer = available_ref.empty()
+                          ? 0
+                          : map.Find(available_ref.front()) != nullptr
+                                ? map.Find(available_ref.front())->layer
+                                : 0;
+    ui::AddLabel(this,
+                 "第 " + std::to_string(layer) +
+                     " 层 · 请选择可进入的关卡（任一玩家点击即可）",
+                 ui::kBodyFontSize, ui::TitleColor(),
+                 cocos2d::Vec2(center_x, 125.0f));
+    return;
   }
   if (choosing && run->AtShopStop()) {
     ui::AddLabel(this, "点击商店可再次进入，点击「下一关」结束购物", 24,
@@ -234,7 +378,7 @@ bool LevelMapScene::Init() {
         : "第 " + std::to_string(next->layer) + " 层 · 请选择可进入的关卡";
     ui::AddLabel(this, hint, ui::kBodyFontSize,
                  ui::TitleColor(), cocos2d::Vec2(center_x, 125.0f));
-  } else if (run->state() == run::RunState::kWon) {
+  } else if (!coop_ && run->state() == run::RunState::kWon) {
     ui::AddLabel(this, "通关！", ui::kHeadingFontSize, ui::TitleColor(),
                  cocos2d::Vec2(center_x, 125.0f));
     ui::AddSizedButton(this, "重新开始", cocos2d::Size(220.0f, 52.0f),
@@ -245,11 +389,12 @@ bool LevelMapScene::Init() {
                        },
                        24.0f);
   }
-  ui::AddSizedButton(this, "返回主菜单",
-                     cocos2d::Size(240.0f, 52.0f),
-                     cocos2d::Vec2(center_x, 60.0f),
-                     []() { GoTo(SceneId::kMainMenu); }, 24.0f);
-  return true;
+  if (!coop_) {
+    ui::AddSizedButton(this, "返回主菜单",
+                       cocos2d::Size(240.0f, 52.0f),
+                       cocos2d::Vec2(center_x, 60.0f),
+                       []() { GoTo(SceneId::kMainMenu); }, 24.0f);
+  }
 }
 
 }  // namespace sts::scenes

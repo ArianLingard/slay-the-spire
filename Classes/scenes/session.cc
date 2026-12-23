@@ -6,6 +6,7 @@
 #include <string>
 
 #include "cocos2d.h"
+#include "scenes/lan_room.h"
 
 namespace sts::scenes {
 
@@ -45,6 +46,11 @@ sandbox::MapLibrary LoadMaps() {
   return sandbox::MapLibrary::CreateDefault();
 }
 
+std::shared_ptr<coop::Room>& ActiveRoomHolder() {
+  static auto* room = new std::shared_ptr<coop::Room>();
+  return *room;
+}
+
 gallery::DeckLibrary LoadDecks() {
   cocos2d::FileUtils* files = cocos2d::FileUtils::getInstance();
   const std::string path = DecksPath();
@@ -72,6 +78,14 @@ int SelectedHeroSlot() { return g_selected_hero_slot; }
 void SetSelectedHeroSlot(int slot) {
   g_selected_hero_slot = slot;
   SelectedHeroHolder() = run::HeroForSlot(slot);
+}
+
+std::shared_ptr<coop::Room> ActiveCoopRoom() {
+  return ActiveRoomHolder();
+}
+
+void SetActiveCoopRoom(std::shared_ptr<coop::Room> room) {
+  ActiveRoomHolder() = std::move(room);
 }
 
 sandbox::MapLibrary& Maps() {

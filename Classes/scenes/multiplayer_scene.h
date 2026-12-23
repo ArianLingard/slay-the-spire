@@ -4,7 +4,13 @@
 #ifndef STS_SCENES_MULTIPLAYER_SCENE_H_
 #define STS_SCENES_MULTIPLAYER_SCENE_H_
 
+#include <memory>
+
 #include "cocos2d.h"
+
+namespace sts::coop {
+class Room;
+}
 
 namespace sts::scenes {
 
@@ -16,11 +22,14 @@ class MultiplayerScene : public cocos2d::Scene {
 
   MultiplayerScene(const MultiplayerScene&) = delete;
   MultiplayerScene& operator=(const MultiplayerScene&) = delete;
+  ~MultiplayerScene() override;
 
  private:
   MultiplayerScene() = default;
 
   bool Init();
+
+  std::shared_ptr<coop::Room> room_;
 };
 
 }  // namespace sts::scenes

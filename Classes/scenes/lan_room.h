@@ -26,6 +26,7 @@
 #include <chrono>
 #include <string>
 #include "coop/coop_game.h"
+#include "sandbox/map_library.h"
 
 namespace sts::coop {
 
@@ -177,6 +178,26 @@ class Room {
     return true;
   }
 
+  // 房主选好沙盒地图后同步给客端（同时写入操作记录，断线重放会再执行一次）。
+  bool SelectMap(const sandbox::MapDef& map) {
+    if (seat_ != 0 || !online() ||
+        match_.phase() != GamePhase::kMapSelect) {
+      return false;
+    }
+    if (!match_.SelectMap(map)) return false;
+    const std::string text = sandbox::MapLibrary::SerializeMap(map);
+    if (text.empty() || text.size() > 65535) return false;
+    std::string frame = "M";
+    frame += static_cast<char>((text.size() >> 8) & 255);
+    frame += static_cast<char>(text.size() & 255);
+    frame += text;
+    journal_ += frame;
+    pending_ += frame;
+    status_ = "已连接";
+    Flush();
+    return true;
+  }
+
   void Poll(float dt) {
     if (idle() || state_ == State::kClosed) return;
     if (state_ == State::kListening) {
@@ -222,12 +243,17 @@ class Room {
     if (n <= 0) return Fail("连接中断，请房主先恢复房间");
     silence_ = 0;
     for (int i = 0; i < n; ++i) {
-      if (online() && buf[i] == '.') continue;
       if (!online()) {
         ReadHandshake(buf[i]);
         if (can_retry()) return;
         continue;
       }
+      // 地图消息（M + 长度 + 文本）里的字节不按指令解释。
+      if (map_rx_ || buf[i] == 'M') {
+        if (!FeedMapByte(buf[i], false)) return;
+        continue;
+      }
+      if (buf[i] == '.') continue;
       if (!match_.Apply(1 - seat_, buf[i])) {
         return Fail("收到无效操作，已停止本局");
       }
@@ -240,9 +266,47 @@ class Room {
   enum class State { kIdle, kListening, kConnecting, kHello, kReplay, kOnline, kClosed };
   void Record(int seat, char cmd) {
     if (seat_ != 0) return;
-    // 每条记录固定两字节，座位在前。完整对局结束后仍可在同一房间再战。
+    // 指令记录为两字节（座位在前）；地图消息以 'M' 开头的整段文本记录。
     journal_ += static_cast<char>('0' + seat);
     journal_ += cmd;
+  }
+
+  // 读取地图消息：'M' + 2 字节大端长度 + MapLibrary::SerializeMap 文本。
+  bool FeedMapByte(char byte, bool to_replay) {
+    if (!map_rx_) {
+      map_rx_ = true;
+      map_len_ = 0;
+      map_len_bytes_ = 0;
+      map_text_.clear();
+      map_to_replay_ = to_replay;
+      return true;
+    }
+    if (map_len_bytes_ < 2) {
+      map_len_ = (map_len_ << 8) | static_cast<unsigned char>(byte);
+      if (++map_len_bytes_ == 2 && map_len_ == 0) {
+        Fail("地图数据无效");
+        return false;
+      }
+      return true;
+    }
+    map_text_ += byte;
+    if (map_text_.size() < map_len_) return true;
+    map_rx_ = false;
+    sandbox::MapLibrary library;
+    if (!sandbox::MapLibrary::Parse(map_text_, &library) ||
+        library.maps().empty()) {
+      Fail("地图数据无效");
+      return false;
+    }
+    const bool ok = map_to_replay_
+                        ? (replay_ != nullptr &&
+                           replay_->SelectMap(library.maps().front()))
+                        : match_.SelectMap(library.maps().front());
+    if (!ok) {
+      Fail(map_to_replay_ ? "恢复记录不一致" : "地图选择失败");
+      return false;
+    }
+    return true;
   }
 
   void SendSeed() {
@@ -279,6 +343,10 @@ class Room {
         if (byte != '!') return Fail("恢复确认失败");
       } else {
         // 客端在临时对局中重放，全部通过才替换原画面。
+        if (map_rx_ || (replay_seat_ < 0 && byte == 'M')) {
+          if (!FeedMapByte(byte, true)) return;
+          return;
+        }
         if (replay_seat_ < 0) {
           if (byte == '0' || byte == '1') {
             replay_seat_ = byte - '0';
@@ -371,6 +439,11 @@ class Room {
   bool established_ = false;
   unsigned int peer_seed_ = 0;
   int replay_seat_ = -1;
+  bool map_rx_ = false;
+  int map_len_bytes_ = 0;
+  std::size_t map_len_ = 0;
+  std::string map_text_;
+  bool map_to_replay_ = false;
   std::string address_;
   std::string journal_;
   std::unique_ptr<Game> replay_;

@@ -1,4 +1,5 @@
 // 联机逻辑回环测试：新 Game（复用单机规则的双英雄模式）与真实 TCP 房间。
+#include "sandbox/map_library.h"
 // 运行前关闭占用 TCP 37641 的游戏。
 #include "scenes/lan_room.h"
 #ifdef NDEBUG
@@ -14,6 +15,9 @@ using sts::coop::GamePhase;
 using sts::coop::Room;
 
 namespace {
+
+// 测试用的可游玩地图（单机主线第一章），协同开局时由房主选定。
+sts::sandbox::MapDef TestMap() { return sts::sandbox::MapLibrary::CreateChapter(); }
 
 // 用当前行动方把能打的手牌都打出去，然后结束行动。
 void TakeTurn(Game* game) {
@@ -89,10 +93,14 @@ void TestGameUsesSinglePlayerRules() {
   assert(game.Apply(0, 'R'));
   assert(!game.Apply(0, '3'));
   assert(!game.Apply(1, 'R') == false);
+  // 双方准备后先选地图（沙盒地图由房主选定）。
+  assert(game.phase() == GamePhase::kMapSelect);
+  assert(!game.Apply(0, Game::LevelCommand(0)));
+  assert(game.SelectMap(TestMap()));
   assert(game.phase() == GamePhase::kMap);
-  // 主线第一章第 1 层只有浅滩哨卡。
+  // 第一章第 1 层只有浅滩哨卡。
   assert(game.available_levels() == std::vector<int>({0}));
-  assert(game.Apply(0, 'L'));
+  assert(game.Apply(0, Game::LevelCommand(0)));
   assert(game.phase() == GamePhase::kBattle);
   sts::combat::Battle* battle = game.battle();
   assert(battle->seats() == 2);
@@ -120,9 +128,9 @@ void TestGameUsesSinglePlayerRules() {
   const int deck_before = game.member(0).deck->total_cards();
   assert(deck_before == 11);  // 选了一张奖励牌。
   // 任一方都能选路：队友选第二条支路「孢子林」。
-  assert(game.Apply(1, 'U'));
+  assert(game.Apply(1, Game::LevelCommand(1)));
   assert(game.phase() == GamePhase::kBattle);
-  assert(!game.Apply(0, 'L'));
+  assert(!game.Apply(0, Game::LevelCommand(0)));
   WinBattle(&game);
   assert(game.phase() == GamePhase::kRewards);
   // 精英胜利发遗物（与单机同一掉落池）。
@@ -142,14 +150,15 @@ void TestChestAndDefeatAndRematch() {
   assert(game.Apply(0, '3'));  // 法师
   assert(game.Apply(1, '4'));  // 猎人
   assert(game.Apply(0, 'R') && game.Apply(1, 'R'));
-  assert(game.Apply(0, 'L'));
+  assert(game.SelectMap(TestMap()));
+  assert(game.Apply(0, Game::LevelCommand(0)));
   WinBattle(&game);
   ClearRewards(&game, 'X');
   // 走宝箱：旧船仓。
   assert(game.phase() == GamePhase::kMap);
   const int gold_before = game.gold();
   const int drops_before = static_cast<int>(game.member(0).drops.size());
-  assert(game.Apply(1, 'L'));
+  assert(game.Apply(1, Game::LevelCommand(0)));
   assert(game.phase() == GamePhase::kMap);
   assert(game.gold() > gold_before);
   assert(game.available_levels() == std::vector<int>({3}));
@@ -161,7 +170,8 @@ void TestChestAndDefeatAndRematch() {
   loss.SetSeed(9);
   assert(loss.Apply(0, '1') && loss.Apply(1, '1'));
   assert(loss.Apply(0, 'R') && loss.Apply(1, 'R'));
-  assert(loss.Apply(0, 'L'));
+  assert(loss.SelectMap(TestMap()));
+  assert(loss.Apply(0, Game::LevelCommand(0)));
   for (int i = 0; i < 200 && loss.phase() == GamePhase::kBattle; ++i) {
     const int seat = loss.battle()->active_seat();
     assert(loss.Apply(seat, 'E'));
@@ -191,13 +201,17 @@ void TestLobbySelectionAndReady() {
   assert(game.phase() == GamePhase::kLobby);
   assert(game.Apply(1, 'R'));
   assert(game.member(1).ready);
-  assert(game.phase() != GamePhase::kLobby);
+  assert(game.phase() == GamePhase::kMapSelect);
   // 同英雄也能准备成功。
   Game same;
   same.SetSeed(6);
   assert(same.Apply(0, '3') && same.Apply(1, '3'));
   assert(same.Apply(0, 'R') && same.Apply(1, 'R'));
-  assert(same.phase() != GamePhase::kLobby);
+  assert(same.phase() == GamePhase::kMapSelect);
+  // 选图后重复选图被拒。
+  assert(same.SelectMap(TestMap()));
+  assert(same.phase() == GamePhase::kMap);
+  assert(!same.SelectMap(TestMap()));
   // 准备后不能再换英雄或重复准备。
   assert(!same.Apply(0, '1'));
   std::cout << "PASS lobby selection and ready" << std::endl;
@@ -215,6 +229,9 @@ void TestRoomSync() {
       guest.Poll(.002f);
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
+    if (!ok()) std::cerr << "until failed status " << host.status() << " / " << guest.status()
+                         << " phase " << static_cast<int>(host.match().phase()) << "/" << static_cast<int>(guest.match().phase())
+                         << " map " << host.match().map().name() << " / " << guest.match().map().name() << std::endl;
     assert(ok());
   };
   until([&] { return host.online() && guest.online(); });
@@ -227,8 +244,8 @@ void TestRoomSync() {
   guest.Act('2');
   guest.Act('R');
   host.Act('R');
-  until([&] { return host.match().phase() == GamePhase::kMap &&
-                     guest.match().phase() == GamePhase::kMap; });
+  until([&] { return host.match().phase() == GamePhase::kMapSelect &&
+                     guest.match().phase() == GamePhase::kMapSelect; });
   auto same = [&] {
     const auto& a = host.match();
     const auto& b = guest.match();
@@ -262,7 +279,13 @@ void TestRoomSync() {
     }
     return true;
   };
-  host.Act('L');
+  // 双方准备后由房主选图，地图同步到客端；之后进入关卡地图选第一关。
+  assert(host.match().phase() == GamePhase::kMapSelect);
+  assert(host.SelectMap(TestMap()));
+  until([&] { return host.match().phase() == GamePhase::kMap &&
+                     guest.match().phase() == GamePhase::kMap; });
+  assert(same());
+  host.Act(Game::LevelCommand(0));
   until(same);
   assert(host.match().phase() == GamePhase::kBattle);
   // 房主出一张牌后双方状态一致。

@@ -8,7 +8,9 @@
 #include <string>
 
 #include "cocos2d.h"
+#include "coop/coop_game.h"
 #include "sandbox/map_library.h"
+#include "scenes/lan_room.h"
 #include "scenes/scene_manager.h"
 #include "scenes/session.h"
 #include "ui/scene_widgets.h"
@@ -34,6 +36,16 @@ MapSelectScene* MapSelectScene::Create() {
   return nullptr;
 }
 
+MapSelectScene* MapSelectScene::CreateCoop() {
+  auto* scene = new (std::nothrow) MapSelectScene();
+  if (scene != nullptr && scene->InitCoop()) {
+    scene->autorelease();
+    return scene;
+  }
+  delete scene;
+  return nullptr;
+}
+
 bool MapSelectScene::Init() {
   if (!cocos2d::Scene::init()) {
     return false;
@@ -52,6 +64,41 @@ bool MapSelectScene::Init() {
                      []() { GoTo(SceneId::kCharacterSelect); }, 26.0f);
   Rebuild();
   return true;
+}
+
+bool MapSelectScene::InitCoop() {
+  if (!cocos2d::Scene::init()) {
+    return false;
+  }
+  coop_ = true;
+  room_ = ActiveCoopRoom();
+  if (room_ == nullptr) {
+    return false;
+  }
+  ui::AddBackground(this);
+  ui::AddHeading(this, "选择地图");
+  ui::AddLeftLabel(this, "从沙盒地图中选择本次远征的地图（房主选择）",
+                   ui::kSmallFontSize, ui::MutedTextColor(),
+                   cocos2d::Vec2(120.0f, 610.0f));
+  Rebuild();
+  schedule([this](float dt) { update(dt); }, 0.05f, "coop_map_select_poll");
+  return true;
+}
+
+void MapSelectScene::update(float dt) {
+  if (!coop_ || room_ == nullptr || closing_) {
+    return;
+  }
+  room_->Poll(dt);
+  if (room_->can_retry() || room_->idle()) {
+    closing_ = true;
+    cocos2d::Director::getInstance()->popScene();
+    return;
+  }
+  if (room_->match().phase() != coop::GamePhase::kMapSelect) {
+    closing_ = true;
+    cocos2d::Director::getInstance()->popScene();
+  }
 }
 
 void MapSelectScene::Rebuild() {
@@ -85,12 +132,20 @@ void MapSelectScene::Rebuild() {
         ui::Shorten(map.name(), 12) + "（" +
             std::to_string(map.nodes().size()) + " 个关卡）",
         cocos2d::Size(520.0f, 60.0f), cocos2d::Vec2(400.0f, y),
-        [id]() {
+        [this, id]() {
           const sandbox::MapDef* chosen = Maps().Find(id);
-          if (chosen != nullptr && chosen->PlayProblem().empty()) {
-            StartNewRun(SelectedHero(), *chosen);
-            GoTo(SceneId::kLevelMap);
+          if (chosen == nullptr || !chosen->PlayProblem().empty()) {
+            return;
           }
+          if (coop_) {
+            if (room_ != nullptr && room_->SelectMap(*chosen)) {
+              closing_ = true;
+              cocos2d::Director::getInstance()->popScene();
+            }
+            return;
+          }
+          StartNewRun(SelectedHero(), *chosen);
+          GoTo(SceneId::kLevelMap);
         },
         26.0f);
     if (button != nullptr) {

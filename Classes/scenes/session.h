@@ -4,9 +4,15 @@
 #ifndef STS_SCENES_SESSION_H_
 #define STS_SCENES_SESSION_H_
 
+#include <memory>
+
 #include "gallery/deck_library.h"
 #include "run/hero_roster.h"
 #include "sandbox/map_library.h"
+
+namespace sts::coop {
+class Room;
+}
 
 namespace sts::scenes {
 
@@ -53,6 +59,12 @@ struct EditorTarget {
 // What the map editor and the level editor show. Plain data; the scenes
 // check that the ids still exist.
 EditorTarget& Editing();
+
+// 正在进行的联机房间。MultiplayerScene 设置它；联机的地图选择与关卡地图
+// 场景（单机 MapSelectScene / LevelMapScene 的联机入口）通过它读写对局并
+// 继续轮询网络。
+std::shared_ptr<coop::Room> ActiveCoopRoom();
+void SetActiveCoopRoom(std::shared_ptr<coop::Room> room);
 
 }  // namespace sts::scenes
 

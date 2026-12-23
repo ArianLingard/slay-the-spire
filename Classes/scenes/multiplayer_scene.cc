@@ -15,6 +15,9 @@
 #include "coop/coop_game.h"
 #include "gallery/card_catalog.h"
 #include "lan_room.h"
+#include "scenes/level_map_scene.h"
+#include "scenes/map_select_scene.h"
+#include "scenes/session.h"
 #include "run/hero_roster.h"
 #include "scenes/scene_manager.h"
 #include "ui/battle_layout.h"
@@ -45,6 +48,12 @@ constexpr float kHeroBarY[2] = {488.0f, 328.0f};
 
 }  // namespace
 
+MultiplayerScene::~MultiplayerScene() {
+  if (ActiveCoopRoom() == room_) {
+    SetActiveCoopRoom(nullptr);
+  }
+}
+
 MultiplayerScene* MultiplayerScene::Create() {
   auto* scene = new (std::nothrow) MultiplayerScene();
   if (scene != nullptr && scene->Init()) {
@@ -60,7 +69,9 @@ bool MultiplayerScene::Init() {
     return false;
   }
   ui::AddBackground(this);
-  auto room = std::make_shared<coop::Room>();
+  room_ = std::make_shared<coop::Room>();
+  SetActiveCoopRoom(room_);
+  auto room = room_;
   struct UiState {
     int tab = 0;          // 0 无，1 遗物，2 记录
     int page = 0;
@@ -69,10 +80,11 @@ bool MultiplayerScene::Init() {
     std::string hand_sig;
     std::string enemy_sig;
     std::string hero_sig;
-    int map_sig = -1;
     int reward_sig = -1;
     bool join_open = false;      // 点击「加入房间」后才显示房间号输入
     std::string lobby_sig;
+    int last_phase = 0;          // 上一次见到的阶段，用于自动打开地图场景
+    bool opening_scene = false;
     std::string local_warning;  // 本机点击未生效时的提示
     bool play_failed = false;   // 本机出牌被拒（用警示色显示）
     float delay = 0;
@@ -126,14 +138,37 @@ bool MultiplayerScene::Init() {
   retry->setVisible(false);
   retry->SetEnabled(false);
 
-  // ---- 地图：选择下一关 ----
-  auto map = cocos2d::Node::create();
-  addChild(map);
-  auto map_caption = ui::AddLabel(map, "", 28, ui::TitleColor(), {640, 560});
-  auto map_summary = ui::AddLabel(map, "", 20, ui::MutedTextColor(), {640, 480});
-  auto map_layer = cocos2d::Node::create();
-  map->addChild(map_layer);
-  map->setVisible(false);
+  // ---- 地图：复用单机的 MapSelectScene（沙盒选图）与 LevelMapScene（关卡地图） ----
+  auto map_select = cocos2d::Node::create();
+  addChild(map_select);
+  auto map_select_prompt = ui::AddLabel(map_select, "", ui::kBodyFontSize,
+                                        ui::TitleColor(), {640, 380});
+  auto map_select_button = ui::AddSizedButton(map_select, "进入沙盒选择地图",
+      {320, 60}, {640, 290}, [this, ui]() {
+        ui->opening_scene = true;
+        cocos2d::Scene* scene = MapSelectScene::CreateCoop();
+        if (scene != nullptr) {
+          cocos2d::Director::getInstance()->pushScene(scene);
+        }
+        ui->opening_scene = false;
+      }, 26);
+  auto map_prompt = ui::AddLabel(this, "", ui::kBodyFontSize, ui::TitleColor(),
+                                 {640, 380});
+  auto map_button = ui::AddSizedButton(this, "打开地图", {240, 56}, {640, 300},
+      [this, ui]() {
+        ui->opening_scene = true;
+        cocos2d::Scene* scene = LevelMapScene::CreateCoop();
+        if (scene != nullptr) {
+          cocos2d::Director::getInstance()->pushScene(scene);
+        }
+        ui->opening_scene = false;
+      }, 24);
+  if (!map_select_prompt || !map_select_button || !map_prompt || !map_button) {
+    return false;
+  }
+  map_select->setVisible(false);
+  map_prompt->setVisible(false);
+  map_button->setVisible(false);
 
   // ---- 战斗：双英雄共用单机的 Battle，布局同单机 GameScene ----
   auto field = cocos2d::Node::create();
@@ -214,7 +249,16 @@ bool MultiplayerScene::Init() {
         ui->play_failed = false;
         room->Act('E');
       }, 24);
-  if (!message || !piles || !end) return false;
+  auto map_open = ui::AddSizedButton(field, "地图 MAP", {150, 42},
+      {1174, 616}, [ui]() {
+        ui->opening_scene = true;
+        cocos2d::Scene* scene = LevelMapScene::CreateCoopPreview();
+        if (scene != nullptr) {
+          cocos2d::Director::getInstance()->pushScene(scene);
+        }
+        ui->opening_scene = false;
+      }, 20);
+  if (!message || !piles || !end || !map_open) return false;
   field->setVisible(false);
 
   // ---- 战后奖励：每人从 3 张单机奖励牌中选 1 张 ----
@@ -338,7 +382,6 @@ bool MultiplayerScene::Init() {
 
     const Phase phase = game.phase();
     const bool show_lobby = !reading && phase == Phase::kLobby;
-    map->setVisible(!reading && phase == Phase::kMap);
     const bool show_battle = !reading && phase == Phase::kBattle;
     field->setVisible(show_battle);
     reward->setVisible(!reading && phase == Phase::kRewards);
@@ -399,42 +442,41 @@ bool MultiplayerScene::Init() {
     }
     if (online && phase == Phase::kLobby) ui->selected = -1;
 
-    // 地图
-    if (!reading && phase == Phase::kMap) {
-      int sig = static_cast<int>(game.available_levels().size()) * 100 +
-                game.current_level() + 7;
-      for (int id : game.available_levels()) sig = sig * 31 + id;
-      if (sig != ui->map_sig) {
-        ui->map_sig = sig;
-        map_layer->removeAllChildren();
-        for (std::size_t i = 0; i < game.available_levels().size(); ++i) {
-          const int id = game.available_levels()[i];
-          const auto* node = game.map().Find(id);
-          if (node == nullptr) continue;
-          const char cmd = i == 0 ? 'L' : 'U';
-          std::string type = "普通战斗";
-          if (node->type == sandbox::LevelType::kEliteBattle) type = "精英战斗";
-          if (node->type == sandbox::LevelType::kBossBattle) type = "Boss 战";
-          if (node->type == sandbox::LevelType::kChest) type = "宝箱";
-          if (node->type == sandbox::LevelType::kShop) type = "商店";
-          if (node->type == sandbox::LevelType::kEvent) type = "事件";
-          ui::AddSizedButton(map_layer,
-              node->title + "  ·  " + type, {360, 70},
-              {640.0f + (static_cast<float>(i) - 0.5f) *
-                            (game.available_levels().size() > 1 ? 400.0f : 0.0f),
-               380},
-              [room, cmd]() { room->Act(cmd); }, 24);
-        }
+    // 地图：沙盒选图与关卡地图都复用单机场景（MapSelectScene / LevelMapScene）。
+    const bool show_map_select = !reading && phase == Phase::kMapSelect;
+    const bool show_map_wait = !reading && phase == Phase::kMap;
+    map_select->setVisible(show_map_select);
+    map_select_prompt->setString(
+        me == 0 ? "双方已准备：正在进入沙盒选择地图"
+                : "等待房主到沙盒选择地图");
+    map_select_button->setVisible(show_map_select && me == 0 && online);
+    map_prompt->setVisible(show_map_wait);
+    map_button->setVisible(show_map_wait);
+    if (show_map_wait) {
+      map_prompt->setString("请在地图上选择下一关");
+    }
+    if (online && !reading && !ui->opening_scene &&
+        static_cast<int>(phase) != ui->last_phase) {
+      ui->last_phase = static_cast<int>(phase);
+      if ((phase == Phase::kMapSelect && me == 0) ||
+          phase == Phase::kMap) {
+        ui->opening_scene = true;
+        const bool select_map = phase == Phase::kMapSelect;
+        scheduleOnce(
+            [this, ui, select_map](float) {
+              cocos2d::Scene* scene =
+                  select_map
+                      ? static_cast<cocos2d::Scene*>(
+                            MapSelectScene::CreateCoop())
+                      : static_cast<cocos2d::Scene*>(
+                            LevelMapScene::CreateCoop());
+              if (scene != nullptr) {
+                cocos2d::Director::getInstance()->pushScene(scene);
+              }
+              ui->opening_scene = false;
+            },
+            0.0f, "coop_open_scene");
       }
-      map_caption->setString("共同选择下一关（任一方点击即可）");
-      std::string cleared_text = "已通过：";
-      for (int id : game.cleared_levels()) {
-        const auto* node = game.map().Find(id);
-        if (node != nullptr) cleared_text += node->title + "  ";
-      }
-      if (game.cleared_levels().empty()) cleared_text = "尚未通过任何关卡";
-      map_summary->setString(cleared_text + "    金币 " +
-                             std::to_string(game.gold()));
     }
 
     // 战斗
@@ -654,6 +696,8 @@ bool MultiplayerScene::Init() {
           "    消耗堆 " + std::to_string(my_deck.exhaust_pile_size()));
       end->setVisible(my_turn && online);
       end->SetEnabled(my_turn && online && !redraw);
+      map_open->setVisible(online && !battle.IsOver());
+      map_open->SetEnabled(online && !battle.IsOver());
     } else {
       ui->hand_sig.clear();
       ui->enemy_sig.clear();
