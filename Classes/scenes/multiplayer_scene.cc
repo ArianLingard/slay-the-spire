@@ -170,7 +170,7 @@ bool MultiplayerScene::Init() {
   auto join = ui::AddSizedButton(lobby, "加入房间", {204, 56}, {950, 454},
                                  [room, input]() { room->Open(false, input->text()); }, 25);
   std::array<ui::MenuButton*, 3> roles{};
-  const char* names[] = {"战士 · 首攻加2盾", "护卫 · 开战加5盾", "刺客 · 首次毒刃多1毒"};
+  const char* names[] = {"战士 · 首攻加2盾", "护卫 · 开战加5盾", "武者 · 留存能量化力量"};
   for (int i = 0; i < 3; ++i) {
     roles[i] = ui::AddSizedButton(lobby, names[i], {325, 60}, {285.0f + 355 * i, 454},
         [room, i]() { room->Act("WGA"[i]); }, 23);
@@ -412,11 +412,10 @@ bool MultiplayerScene::Init() {
       } else {
         menu->delay -= dt;
       }
-      const bool can_pick = loot ? mine.picked < 0 :
-                            route ? me == game.leader() : !mine.reward;
+      const bool can_pick = loot ? mine.picked < 0 : !mine.reward;
       chest->setVisible(loot);
       caption->setString(loot ? "战利品宝箱   /   每人选择一件遗物" :
-          route ? "岔路   /   " + std::string(game.leader() ? "队友" : "房主") + "领路" :
+          route ? "岔路选路   /   任一玩家点击路线即可出发" :
                   "渡口营地   /   休整、磨砺或将一张牌加入牌组");
       auto info = [&](int seat) {
         const auto& p = game.player(seat);
@@ -456,10 +455,10 @@ bool MultiplayerScene::Init() {
         }
       }
       next->setString(!room->online() ? "请保留本窗口，房主先恢复房间，队友再重新连接" :
-          route && !can_pick ? "等待领队选择下一战" :
+          route && mine.reward ? "等待对方选择下一战" :
           !can_pick ? "已确认，等待对方选择" :
           loot ? "点击领取，双方确定后自动装备。已拥有的遗物不会再出现。" :
-          route ? "点击路线带领双方出发，敌人每回合增加 1 点攻击。" :
+          route ? "任选一条路线出发，敌人每回合增加 1 点攻击。" :
           "选牌会加入本章牌组，下一战起手可用。点击即确认。");
       return;
     }

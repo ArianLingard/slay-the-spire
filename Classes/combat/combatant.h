@@ -21,6 +21,17 @@ struct DamageResult {
   bool dodged = false;      // The attack was fully avoided by flow.
   bool armor_burned = false;  // A fire attack removed the target's rattan armor.
   bool invincible = false;    // The target ignored the damage.
+  // Flying layers: the attack was halved by flying and the layers left.
+  bool flight_halved = false;
+  bool flight_broken = false;  // This hit used the last flying layer.
+  int flight_layers = 0;
+};
+
+// What a flying target did to one incoming attack.
+struct FlightHit {
+  bool halved = false;
+  bool broken = false;
+  int layers_left = 0;
 };
 
 // Abstract base of everything that fights: it owns hit points, block and the
@@ -44,8 +55,9 @@ struct DamageResult {
 //    weak applied by a retaliation during the owner's own attack) are skipped
 //    so they get to affect the next turn.
 //  - Regeneration heals at the end of the owner's turn, then loses one stack.
-//  - Poison makes its owner lose 2 hp and deal 2 less damage per hit, then loses one
-//    stack. Burn loses 1 hp per stack turn at the start of the owner's turn.
+//  - Poison makes its owner deal 2 less damage per hit for each remaining
+//    turn, then loses one turn at the start of the owner's turn. Burn loses 2
+//    hp per stack turn at the start of the owner's turn.
 //  - Freeze and fortify each skip the owner's next action and then expire.
 //  - Stun lasts through the opponent's next turn and adds 2 damage per hit.
 //  - Focus adds 3 damage per attack and lasts two of the owner's turns.
@@ -115,7 +127,7 @@ class Combatant {
   void AddVulnerable(int turns);
   void AddWeak(int turns);
   void AddFrail(int turns);
-  // Poison turns: each turn loses 2 hp. Both sides deal 2 less damage per hit.
+  // Poison turns: deal 2 less damage per hit for this many turns.
   void AddPoison(int turns);
   void AddRegeneration(int stacks);
   // Permanent thorns, kept for the whole battle.
@@ -133,7 +145,7 @@ class Combatant {
   void EnableInvincible() { invincible_ = true; }
   // Applies `stacks` weak to every attacker until the owner's next turn.
   void AddWeakRetaliation(int stacks);
-  // Burn turns: 1 hp loss at the start of each of the owner's turns.
+  // Burn turns: 2 hp loss at the start of each of the owner's turns.
   void AddBurn(int turns);
   // Freeze: an enemy skips its next action; the hero cannot play attack cards
   // on its next turn.
@@ -150,11 +162,12 @@ class Combatant {
   bool ResolveFlow(int cards_played_this_turn);
   void EnableDodgeNextAttack() { dodge_next_attack_ = true; }
 
-  // Loses 2 hp and removes one poison turn.
+  // Turns on the attack penalty while any poison turn remains, then removes
+  // one poison turn. Poison no longer costs hp.
   int TickPoison();
   bool poison_penalty() const { return poison_penalty_; }
   void EndPoisonPenalty() { poison_penalty_ = false; }
-  // Loses 1 hp and removes one burn turn.
+  // Loses 2 hp and removes one burn turn.
   int TickBurn();
   // Freeze/fortify skip the next action. Returns true when one was consumed.
   bool ConsumeSkipTurn();
@@ -212,6 +225,9 @@ class Combatant {
  private:
   void ResolveDamage(int amount, Combatant* attacker, bool fire,
                      DamageResult* result);
+  // Called for every attack that reaches this combatant, after the usual
+  // modifiers. Subclasses may change the damage; flying enemies use it.
+  virtual FlightHit OnIncomingAttack(int* damage) { return FlightHit{}; }
 
   std::string name_;
   int max_hp_;

@@ -160,7 +160,7 @@ MapDef MapLibrary::CreateChapter() {
 
   const int grove = map.AddNode("孢子林", 2);
   map.FindMutable(grove)->type = LevelType::kEliteBattle;
-  map.FindMutable(grove)->enemy_ids = {"sporeling"};
+  map.FindMutable(grove)->enemy_ids = {"stone_guard", "sporeling"};
 
   const int peak = map.AddNode("龙火渡口", 3);
   map.FindMutable(peak)->type = LevelType::kBossBattle;
@@ -335,11 +335,13 @@ bool MapLibrary::Parse(const std::string& text, MapLibrary* out) {
           return false;
         }
       } else if (key == "shop_stock") {
-        if (value.size() != node->shop_stock.size() ||
+        // 旧文件只有 6 位，缺少的新商品按已上架补齐。
+        if (value.empty() || value.size() > node->shop_stock.size() ||
             value.find_first_not_of("01") != std::string::npos) {
           return false;
         }
-        node->shop_stock = ShopStock(value);
+        node->shop_stock = ShopStock(value + std::string(
+            node->shop_stock.size() - value.size(), '1'));
       } else if (key == "chest") {
         if (!ParseChestTemplate(value, &node->chest)) {
           return false;

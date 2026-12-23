@@ -140,7 +140,7 @@ void NodeEditorScene::BuildShopPanel(const sandbox::NodeDef& level) {
     const std::string label = std::string(level.shop_stock[i] ? "已上架  " : "未上架  ") +
         run::ShopItemName(item) + "  " + std::to_string(run::ShopPrice(item)) + " 金币";
     ui::AddSizedButton(content_, label, cocos2d::Size(470, 64),
-                       cocos2d::Vec2(365 + 550 * (i % 2), 362 - 90 * (i / 2)),
+                       cocos2d::Vec2(365 + 550 * (i % 2), 362 - 80 * (i / 2)),
                        [this, i]() {
                          auto* edited = node();
                          if (!edited || edited->type != sandbox::LevelType::kShop) return;
@@ -150,7 +150,7 @@ void NodeEditorScene::BuildShopPanel(const sandbox::NodeDef& level) {
                        }, 24);
   }
   ui::AddLabel(content_, "已上架 " + std::to_string(level.shop_stock.count()) +
-                   " 件商品", 22, ui::MutedTextColor(), cocos2d::Vec2(640, 90));
+                   " 件商品", 22, ui::MutedTextColor(), cocos2d::Vec2(640, 60));
 }
 
 void NodeEditorScene::BuildBattlePanel(sandbox::NodeDef* level) {

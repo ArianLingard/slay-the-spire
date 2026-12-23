@@ -78,6 +78,7 @@ void Battle::Start() {
              "，持续 " + std::to_string(bonus_strength_turns_) + " 回合");
   }
   for (auto& enemy : enemies_) {
+    enemy->RefillFlying();
     enemy->ChooseNextIntent(hero_);
   }
   BeginPlayerTurn();
@@ -87,6 +88,10 @@ void Battle::BeginPlayerTurn() {
   phase_ = BattlePhase::kPlayerTurn;
   ++turn_;
   play_context_ = CardPlayContext();
+  // Every round living flyers regain their flying layers.
+  for (auto& enemy : enemies_) {
+    enemy->RefillFlying();
+  }
   // Snapshot before start-of-turn effects.
   if (turn_ > 1) {
     play_context_.previous_hp_loss =
@@ -99,26 +104,18 @@ void Battle::BeginPlayerTurn() {
     log_.Add(hero_.name() + " 的伤害加成消失了");
   }
 
-  // Poison and burn tick at the start of their owner's turn and ignore
-  // block. Poison also reduces outgoing attack damage.
-  const int poison_damage = hero_.TickPoison();
-  if (poison_damage > 0) {
-    log_.Add(hero_.name() + " 受到 " + std::to_string(poison_damage) +
-             " 点中毒伤害，本回合每段攻击伤害 -2（剩余 " + std::to_string(hero_.poison()) +
-             " 层）");
-  }
-  if (!hero_.IsAlive()) {
-    phase_ = BattlePhase::kDefeat;
-    log_.Add(hero_.name() + " 被毒倒了，战斗失败");
-    last_message_ = "战斗失败……";
-    Notify();
-    return;
+  // Poison turns on the -2 attack penalty for this turn; burn costs 2 hp.
+  const bool was_poisoned = hero_.poison() > 0;
+  hero_.TickPoison();
+  if (was_poisoned) {
+    log_.Add(hero_.name() + " 中毒发作，本回合每段攻击伤害 -2（剩余 " +
+             std::to_string(hero_.poison()) + " 回合）");
   }
   const int burn_damage = hero_.TickBurn();
   if (burn_damage > 0) {
     log_.Add(hero_.name() + " 受到 " + std::to_string(burn_damage) +
              " 点灼烧伤害（剩余 " + std::to_string(hero_.burn()) +
-             " 层）");
+             " 回合）");
   }
   if (!hero_.IsAlive()) {
     phase_ = BattlePhase::kDefeat;
@@ -171,6 +168,7 @@ std::vector<std::unique_ptr<Enemy>> Battle::SpawnReplacements(
       continue;
     }
     log_.Add(enemy->name() + " 从 " + dead.name() + " 的残骸中分裂出来");
+    enemy->RefillFlying();
     enemy->ChooseNextIntent(hero_);
     spawned.push_back(std::move(enemy));
   }
@@ -285,7 +283,6 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
   }
   // 对比实际状态，闪避或已被击败的目标不会误触发遗物
   struct BeforePlay {
-    int dodges;
     int poison;
     int freeze;
     int burn;
@@ -293,19 +290,13 @@ PlayResult Battle::TryPlayCard(std::size_t hand_index, Target target) {
   std::vector<BeforePlay> before;
   before.reserve(enemies_.size());
   for (const auto& enemy : enemies_) {
-    before.push_back({enemy->dodges(), enemy->poison(), enemy->freeze(),
-                      enemy->burn()});
+    before.push_back({enemy->poison(), enemy->freeze(), enemy->burn()});
   }
   deck_.PlayCard(hand_index, hero_, victims, log_, play_context_);
   RelicCardEvent event{card_kind};
   last_message_ = "使用了「" + card_name + "」";
-  bool reported_dodge = false;
   for (std::size_t i = 0; i < enemies_.size(); ++i) {
     auto& enemy = *enemies_[i];
-    if (!reported_dodge && enemy.dodges() > before[i].dodges) {
-      last_message_ = enemy.name() + " 闪避了「" + card_name + "」！";
-      reported_dodge = true;
-    }
     if (!enemy.IsAlive()) continue;
     if (!event.poisoned && enemy.poison() > before[i].poison) {
       event.poisoned = &enemy;

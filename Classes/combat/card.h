@@ -80,7 +80,7 @@ struct CardSpec {
   TargetScope scope = TargetScope::kSingle;
   int block = 0;
   int vulnerable = 0;
-  int poison = 0;   // Poison turns (2 hp and a skipped action each turn).
+  int poison = 0;   // Poison turns (-2 attack damage per hit each turn).
   int draw = 0;
   int discard = 0;
   // When `condition` holds, the matching bonus is added to the base effect.
@@ -109,8 +109,8 @@ struct CardSpec {
   bool refresh_hand = false;
   bool redraw_choice = false;
   bool fire = false;
-  // The attack cannot be dodged by flying enemies.
-  bool ignores_flying_dodge = false;
+  // Clears the flying layers of every target (the hunting net); no damage.
+  bool break_flying = false;
   // Energy gained when played, and invincibility until the next turn.
   int energy_gain = 0;
   bool invincible = false;

@@ -29,7 +29,7 @@ class Match {
         : role(role), hero(name, hp, 3), deck(std::move(cards)), draw(deck) {
       if (role == 'W') relics.AddRelic(std::make_unique<combat::MoltenBadge>());
       if (role == 'G') relics.AddRelic(std::make_unique<combat::EmberCharm>());
-      if (role == 'A') relics.AddRelic(std::make_unique<combat::VenomFang>());
+      if (role == 'A') relics.AddRelic(std::make_unique<combat::QiDanTian>());
     }
 
     char role;
@@ -98,7 +98,7 @@ class Match {
       {"防御", 1, "6盾", 0, 6, 0, false, 0},
       {"重击", 2, "14伤", 14, 0, 0, false, 0},
       {"守望", 2, "双方8盾", 0, 8, 0, true, 0},
-      {"毒刃", 1, "4伤+1毒", 4, 0, 1, false, 0},
+      {"巫毒", 1, "2伤+中毒", 2, 0, 2, false, 0},
       {"破浪", 1, "12伤+4盾", 12, 4, 0, false, 0},
       {"毒雾", 1, "7伤+3毒", 7, 0, 3, false, 0},
       {"援护", 1, "双方6盾", 0, 6, 0, true, 0},
@@ -233,7 +233,8 @@ class Match {
   static std::unique_ptr<Player> MakePlayer(char role) {
     using Deck = std::vector<int>;
     if (role == 'A') {
-      return std::make_unique<Player>('A', "刺客", 36, Deck{5, 1, 2, 5, 1, 2, 2, 5, 5});
+      return std::make_unique<Player>('A', "武者", 35,
+                                     Deck{5, 1, 2, 5, 1, 2, 2, 5, 5});
     }
     if (role == 'G') {
       return std::make_unique<Player>('G', "护卫", 45, Deck{1, 1, 1, 1, 2, 4, 2, 1, 4});
@@ -295,7 +296,8 @@ class Match {
       return true;
     }
     if (routing()) {
-      if (seat != leader() || (cmd != 'L' && cmd != 'U')) return false;
+      // 岔路自由选路：任一玩家都能决定下一张地图。
+      if (cmd != 'L' && cmd != 'U') return false;
       detour_[leader()] = cmd == 'U';
       Advance();
       return true;
@@ -346,11 +348,9 @@ class Match {
   void ResolveEnemy() {
     const int damage = intent();
     if (poison()) {
-      const int before = hp();
       target_->OnTurnStart();
-      Log(std::string(enemy().name) + "中毒 -" + std::to_string(before - hp()) +
-          "生命，本次攻击 -2，余 " + std::to_string(poison()) + " 层");
-      if (!hp()) return;
+      Log(std::string(enemy().name) + "中毒发作，本次攻击 -2，余 " +
+          std::to_string(poison()) + " 回合");
     }
     std::string result = std::string(enemy().name) + "攻击";
     for (int i : {0, 1}) {

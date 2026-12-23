@@ -13,9 +13,9 @@ namespace sts::sandbox {
 // Stable bit positions in the shop_stock field. Never reorder existing items.
 enum class ShopItem {
   kHealPotion = 0, kStrengthPotion = 1, kMagicPotion = 2,
-  kRattanArmor = 3, kAdrenaline = 4, kGoldenBell = 5,
+  kRattanArmor = 3, kAdrenaline = 4, kGoldenBell = 5, kHuntingNet = 6,
 };
-using ShopStock = std::bitset<6>;
+using ShopStock = std::bitset<7>;
 
 enum class LevelType {
   kNormalBattle,

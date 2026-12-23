@@ -22,6 +22,7 @@ enum class RelicId
     kVenomFang,
     kStarCrystal,
     kForestHeart,
+    kQiDanTian = 6,
     // 存档使用这些编号，新增时不要重排
     kDawnCell = 101,
     kTideClock = 102,
@@ -155,6 +156,16 @@ class ForestHeart final : public Relic {
  public:
   const RelicInfo& info() const override;
   void OnBattleWon(Hero& hero, BattleLog& log) override;
+
+ private:
+  static const RelicInfo kInfo;
+};
+
+// 气沉丹田：回合结束时剩余 x 点能量，下回合开始获得 2x 点力量
+class QiDanTian final : public Relic {
+ public:
+  const RelicInfo& info() const override;
+  void OnTurnEnd(Hero& hero, BattleLog& log) override;
 
  private:
   static const RelicInfo kInfo;
