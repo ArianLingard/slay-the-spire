@@ -1,336 +1,262 @@
-// Windows LAN smoke test. Run without the game listening on TCP 37641.
+// 联机逻辑回环测试：新 Game（复用单机规则的双英雄模式）与真实 TCP 房间。
+// 运行前关闭占用 TCP 37641 的游戏。
 #include "scenes/lan_room.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
 #include <cassert>
+#include <chrono>
 #include <iostream>
 #include <thread>
-#include <chrono>
+
+using sts::coop::Game;
+using sts::coop::GamePhase;
 using sts::coop::Room;
-using sts::coop::Match;
 
-// 每张牌始终只出现在一个区域，包括营地新获得的牌
-void CheckCards(const Match& game) {
-  for (int seat = 0; seat < 2; ++seat) {
-    const auto& p = game.player(seat);
-    std::array<int, Match::kCards.size()> counts{};
-    for (int id : p.hand) if (id) ++counts.at(id);
-    for (int id : p.draw) ++counts.at(id);
-    for (int id : p.discard) ++counts.at(id);
-    std::array<int, Match::kCards.size()> expected{};
-    for (int id : p.deck) ++expected.at(id);
-    assert(counts == expected);
-    assert(p.deck.size() >= 9 && p.deck.size() <= 13);
+namespace {
+
+// 用当前行动方把能打的手牌都打出去，然后结束行动。
+void TakeTurn(Game* game) {
+  for (int step = 0; step < 200; ++step) {
+    const GamePhase phase = game->phase();
+    if (phase != GamePhase::kBattle) return;
+    const sts::combat::Battle& battle = *game->battle();
+    if (battle.IsOver()) return;
+    if (battle.phase() != sts::combat::BattlePhase::kPlayerTurn) return;
+    const int seat = battle.active_seat();
+    if (battle.awaiting_redraw(seat)) {
+      assert(game->Apply(seat, Game::RedrawCommand(0)));
+      continue;
+    }
+    bool played = false;
+    const auto& hand = battle.deck(seat).hand();
+    for (std::size_t i = 0; i < hand.size() && !played; ++i) {
+      const sts::combat::Card& card = *hand[i];
+      if (!battle.hero(seat).CanAfford(card.cost())) continue;
+      if (battle.attack_locked(seat) &&
+          card.kind() == sts::combat::CardKind::kActive) {
+        continue;
+      }
+      const int target = card.target() == sts::combat::TargetSide::kHero
+                             ? 0
+                             : 0;
+      if (game->Apply(seat, Game::PlayCommand(static_cast<int>(i), target))) {
+        played = true;
+      }
+    }
+    if (!played) {
+      assert(game->Apply(seat, 'E'));
+    }
   }
 }
 
-void TestShuffle() {
-  for (unsigned seed = 0; seed < 128; ++seed) {
-    Match a, b;
-    a.SetSeed(seed);
-    b.SetSeed(seed);
-    for (int seat : {0, 1}) {
-      const char roles[] = {"WGA"[seed % 3], "WGA"[(seed / 3) % 3]};
-      assert(a.Apply(seat, roles[seat]));
-      assert(b.Apply(1 - seat, roles[1 - seat]));
-      assert(a.Apply(seat, 'R'));
-      assert(b.Apply(1 - seat, 'R'));
-    }
-    for (int step = 0; step < 6; ++step) {
-      int seat = a.turn();
-      assert(a.Apply(seat, 'E') && b.Apply(seat, 'E'));
-      CheckCards(a);
-      for (int i : {0, 1}) {
-        assert(a.player(i).hand == b.player(i).hand);
-        assert(a.player(i).draw == b.player(i).draw);
-        assert(a.player(i).discard == b.player(i).discard);
-      }
-    }
-    assert(a.round() == 4);
-    assert(a.player(0).draw.size() == 6 && a.player(1).discard.empty());
+void WinBattle(Game* game) {
+  for (int guard = 0; guard < 200 && game->phase() == GamePhase::kBattle;
+       ++guard) {
+    if (game->battle()->IsOver()) break;
+    TakeTurn(game);
   }
-  std::cout << "PASS 128 seeds, reshuffle, card conservation" << std::endl;
 }
 
-// 队友先选，房主后选。换路线以后遗物与卡牌仍然属于各自座位。
-void TestRewards() {
-  std::array<bool, Match::kCards.size()> seen{};
-  for (unsigned seed = 0; seed < 48; ++seed) {
-    Match game;
-    game.SetSeed(seed);
-    assert(game.Apply(0, 'R') && game.Apply(1, 'R'));
-    for (int stage = 0; stage < 3; ++stage) {
-      for (int step = 0; step < 30 && !game.over(); ++step) {
-        const int seat = game.turn();
-        for (int wanted : {11, 9, 6, 7, 3, 1, 10, 8, 4, 2}) {
-          for (int j = 0; j < 3; ++j) {
-            if (game.player(seat).hand[j] == wanted) {
-              game.Apply(seat, static_cast<char>('0' + j));
-            }
-          }
-        }
-        if (!game.over()) assert(game.Apply(seat, 'E'));
-      }
-      assert(game.looting());
-      assert(!game.Apply(1, 'B') && !game.Apply(0, 'N'));
-      assert(game.Apply(1, 'X') && !game.Apply(1, 'Y'));
-      assert(game.Apply(0, 'X'));
-      assert(!game.Apply(0, 'Z'));
-      const int slot = (seed + stage) % 3;
-      const int card = game.player(0).choices[slot];
-      const auto& spec = Match::kCards[card];
-      assert(game.Apply(0, static_cast<char>('B' + slot)));
-      assert(!game.Apply(0, 'P'));
-      assert(game.Apply(1, 'H'));
-      if (stage != 1) {
-        assert(game.routing());
-        // 岔路自由选路：不是领路人的一方也可以决定下一张地图。
-        const char pick = seed & (stage + 1) ? 'U' : 'L';
-        assert(game.Apply(1 - stage / 2, pick));
-        assert(!game.Apply(stage / 2, 'L'));
-      }
-      CheckCards(game);
-      const auto& owner = game.player(0);
-      assert(owner.hand[0] == card && owner.deck.size() == 10u + stage);
-      assert(game.player(1).deck.size() == 9);
-      const int energy = owner.hero.energy();
-      const int strength = owner.hero.strength();
-      const int hp = game.hp();
-      const int ally = game.player(1).hero.hp();
-      const int shield = game.player(1).hero.block();
-      assert(game.Apply(0, '0') && !game.Apply(0, '0'));
-      assert(owner.hero.energy() == energy - spec.cost);
-      assert(game.hp() == hp - (spec.damage ? spec.damage + strength : 0));
-      assert(game.poison() == spec.poison);
-      assert(game.player(1).hero.hp() == std::min(45, ally + spec.heal));
-      if (spec.team && spec.shield) assert(game.player(1).hero.block() >= shield + spec.shield);
-      seen[card] = true;
-      CheckCards(game);
+void ClearRewards(Game* game, char pick) {
+  if (game->phase() != GamePhase::kRewards) return;
+  for (int i = 0; i < 2; ++i) {
+    if (game->member(i).reward_pick != -1) continue;
+    char cmd = pick;
+    if (cmd == 'X' &&
+        game->member(i).rewards.empty()) {
+      cmd = 'K';
     }
+    assert(game->Apply(i, cmd));
   }
-  for (int i = 6; i <= 11; ++i) assert(seen[i]);
-  std::cout << "PASS 48 reward seeds, all six cards, route ownership" << std::endl;
 }
 
-int main() {
-  TestRewards();
-  TestShuffle();
-  Match loss;
-  assert(!loss.Apply(0, '0'));
-  assert(loss.Apply(0, 'R') && !loss.Apply(0, 'R'));
-  assert(loss.Apply(1, 'R') && !loss.Apply(1, '0'));
-  assert(!loss.Apply(0, '9'));
-  for (int i = 0; i < 20 && !loss.over(); ++i) {
-    assert(loss.Apply(loss.turn(), 'E'));
+void TestGameUsesSinglePlayerRules() {
+  Game game;
+  game.SetSeed(12345);
+  assert(game.phase() == GamePhase::kLobby);
+  // 五名单机预设英雄都可以选。
+  assert(game.Apply(0, '1'));
+  assert(game.Apply(1, '2'));
+  assert(game.member(0).hero_template.name == "战士");
+  assert(game.member(1).hero_template.name == "护卫");
+  assert(game.member(0).deck->total_cards() == 10);
+  assert(game.member(1).deck->total_cards() == 10);
+  // 战士带熔火徽章，护卫带余烬护符（与单机一致）。
+  assert(game.member(0).relics.HasRelic(sts::combat::RelicId::kMoltenBadge));
+  assert(game.member(1).relics.HasRelic(sts::combat::RelicId::kEmberCharm));
+  // 准备后锁定英雄。
+  assert(game.Apply(0, 'R'));
+  assert(!game.Apply(0, '3'));
+  assert(!game.Apply(1, 'R') == false);
+  assert(game.phase() == GamePhase::kMap);
+  // 主线第一章第 1 层只有浅滩哨卡。
+  assert(game.available_levels() == std::vector<int>({0}));
+  assert(game.Apply(0, 'L'));
+  assert(game.phase() == GamePhase::kBattle);
+  sts::combat::Battle* battle = game.battle();
+  assert(battle->seats() == 2);
+  assert(battle->deck(0).hand_size() == 5);
+  assert(battle->deck(1).hand_size() == 5);
+  assert(battle->active_seat() == 0);
+  // 非行动方不能出牌。
+  assert(!game.Apply(1, Game::PlayCommand(0, 0)));
+  WinBattle(&game);
+  assert(game.phase() == GamePhase::kRewards);
+  for (int i = 0; i < 2; ++i) {
+    const auto& m = game.member(i);
+    assert(!m.rewards.empty() && m.rewards.size() <= 3);
+    // 奖励牌来自单机图鉴，且带推荐理由字段。
+    for (const auto& card : m.rewards) {
+      assert(sts::gallery::CardCatalog::Default().Find(card.card_id) != nullptr);
+    }
   }
-  assert(loss.over());
-  assert(loss.hp() == 86 && !loss.Apply(0, 'E'));
+  const int gold = game.gold();
+  assert(gold >= 1);
+  // 选奖励牌后进入下一层：旧船仓（宝箱）或孢子林（精英）。
+  ClearRewards(&game, 'X');
+  assert(game.phase() == GamePhase::kMap);
+  assert(game.available_levels().size() == 2);
+  const int deck_before = game.member(0).deck->total_cards();
+  assert(deck_before == 11);  // 选了一张奖励牌。
+  // 任一方都能选路：队友选第二条支路「孢子林」。
+  assert(game.Apply(1, 'U'));
+  assert(game.phase() == GamePhase::kBattle);
+  assert(!game.Apply(0, 'L'));
+  WinBattle(&game);
+  assert(game.phase() == GamePhase::kRewards);
+  // 精英胜利发遗物（与单机同一掉落池）。
+  for (int i = 0; i < 2; ++i) {
+    assert(game.relic_rewards()[i].has_value());
+    assert(game.relic_rewards()[i]->starter == false);
+  }
+  ClearRewards(&game, 'K');  // 跳过奖励牌。
+  assert(game.phase() == GamePhase::kMap);
+  assert(game.available_levels() == std::vector<int>({3}));
+  std::cout << "PASS co-op uses single-player rules" << std::endl;
+}
+
+void TestChestAndDefeatAndRematch() {
+  Game game;
+  game.SetSeed(7);
+  assert(game.Apply(0, '3'));  // 法师
+  assert(game.Apply(1, '4'));  // 猎人
+  assert(game.Apply(0, 'R') && game.Apply(1, 'R'));
+  assert(game.Apply(0, 'L'));
+  WinBattle(&game);
+  ClearRewards(&game, 'X');
+  // 走宝箱：旧船仓。
+  assert(game.phase() == GamePhase::kMap);
+  const int gold_before = game.gold();
+  const int drops_before = static_cast<int>(game.member(0).drops.size());
+  assert(game.Apply(1, 'L'));
+  assert(game.phase() == GamePhase::kMap);
+  assert(game.gold() > gold_before);
+  assert(game.available_levels() == std::vector<int>({3}));
+  assert(game.cleared_levels().back() == 1);
+  assert(static_cast<int>(game.member(0).drops.size()) >= drops_before);
+
+  // 失败：两队都不出牌，直接结束行动直到倒下。
+  Game loss;
+  loss.SetSeed(9);
+  assert(loss.Apply(0, '1') && loss.Apply(1, '1'));
+  assert(loss.Apply(0, 'R') && loss.Apply(1, 'R'));
+  assert(loss.Apply(0, 'L'));
+  for (int i = 0; i < 200 && loss.phase() == GamePhase::kBattle; ++i) {
+    const int seat = loss.battle()->active_seat();
+    assert(loss.Apply(seat, 'E'));
+  }
+  assert(loss.phase() == GamePhase::kDefeat);
+  assert(loss.finished() && !loss.won());
   assert(loss.Apply(0, 'N') && !loss.Apply(0, 'N'));
-  assert(loss.Apply(1, 'N') && !loss.over() && !loss.round());
-  assert(!loss.Apply(1, 'N'));
+  assert(loss.phase() == GamePhase::kDefeat);
+  assert(loss.Apply(1, 'N'));
+  assert(loss.phase() == GamePhase::kLobby);
+  std::cout << "PASS chest, defeat and rematch" << std::endl;
+}
+
+void TestRoomSync() {
   Room host;
   host.Open(true, "");
   assert(!host.idle());
-  {
-    Room guest;
-    guest.Open(false, "127.0.0.1");
-    auto until = [&](auto ok) {
-      for (int i = 0; i < 2500 && !ok(); ++i) {
-        host.Poll(.002f);
-        guest.Poll(.002f);
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-      }
-      if (!ok()) std::cerr << host.status() << " / " << guest.status() << std::endl;
-      assert(ok());
-    };
-    until([&]{ return host.online() && guest.online(); });
-    // 客端先发心跳，房主延迟轮询时仍能读到缓冲区内的心跳。
-    guest.Poll(3.1f);
-    std::this_thread::sleep_for(std::chrono::milliseconds(80));
-    host.Poll(21.f);
-    assert(host.online() && !host.match().round());
-    guest.Act('R');
-    host.Act('R');
+  Room guest;
+  guest.Open(false, "127.0.0.1");
+  auto until = [&](auto ok) {
+    for (int i = 0; i < 2500 && !ok(); ++i) {
+      host.Poll(.002f);
+      guest.Poll(.002f);
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    assert(ok());
+  };
+  until([&] { return host.online() && guest.online(); });
+  // 客端先发心跳，房主延迟轮询时仍能读到缓冲区内的心跳。
+  guest.Poll(3.1f);
+  std::this_thread::sleep_for(std::chrono::milliseconds(80));
+  host.Poll(21.f);
+  assert(host.online());
+  host.Act('1');
+  guest.Act('2');
+  guest.Act('R');
+  host.Act('R');
+  until([&] { return host.match().phase() == GamePhase::kMap &&
+                     guest.match().phase() == GamePhase::kMap; });
+  auto same = [&] {
     const auto& a = host.match();
     const auto& b = guest.match();
-    until([&]{return a.round() && b.round();});
-    auto same = [&]{
-      if (a.history() != b.history() || a.stage() != b.stage() || a.enemy().life != b.enemy().life) return false;
-      if (a.poison() != b.poison() || a.event() != b.event()) return false;
-      if (a.hp()!=b.hp() || a.turn()!=b.turn() || a.round()!=b.round()) return false;
-      for (int i=0; i<2; ++i) {
-        const auto& x=a.player(i);
-        const auto& y=b.player(i);
-        if (x.choices != y.choices || x.relics.size() != y.relics.size()) return false;
-        for (const auto& info : x.relics.EquippedInfo()) {
-          if (!y.relics.HasRelic(info.id)) return false;
-        }
-        if (x.reward != y.reward || x.deck != y.deck || x.power != y.power) return false;
-        if (x.role != y.role || x.ready != y.ready || x.rematch != y.rematch ||
-            x.picked != y.picked || x.offers.size() != y.offers.size() ||
-            x.hero.strength() != y.hero.strength() || x.hero.dexterity() != y.hero.dexterity() ||
-            x.hero.regeneration() != y.hero.regeneration()) return false;
-        for (size_t j = 0; j < x.offers.size(); ++j) {
-          if (x.offers[j].id != y.offers[j].id) return false;
-        }
-        if (x.hand!=y.hand || x.draw!=y.draw || x.discard!=y.discard ||
-            x.hero.hp()!=y.hero.hp() ||
-            x.hero.block()!=y.hero.block() || x.hero.energy()!=y.hero.energy()) return false;
-      }
-      return true;
-    };
-    guest.Act('0');
-    assert(same());
-    host.Act('0');
-    host.Act('0');
-    host.Act('1');
-    host.Act('2');
-    assert(a.hp()==66 && a.player(0).hero.energy()==0 && a.player(0).hand[2]==2);
-    assert(a.player(0).discard.size() == 2);
-    CheckCards(a);
-    host.Act('E');
-    until(same);
-    guest.Act('0');
-    assert(b.player(0).hero.block()==10 && b.player(1).hero.block()==13);
-    guest.Act('1');
-    guest.Act('E');
-    until(same);
-    assert(a.player(0).hero.hp()==40 && a.player(0).hero.block()==0);
-    for (int i = 0; i < 20 && !a.over(); ++i) {
-      auto& who=a.turn()==0 ? host : guest;
-      const auto& hand = who.match().player(who.seat()).hand;
-      for (int id : {3, 1, 4, 2}) {
-        for (int i = 0; i < 3; ++i) {
-          if (hand[i] == id) who.Act(static_cast<char>('0' + i));
-        }
-      }
-      who.Act('E');
-      until(same);
-      CheckCards(a);
+    // 记录是本地视角（各自先看到自己的操作），只比较游戏状态。
+    if (a.phase() != b.phase()) return false;
+    for (int i = 0; i < 2; ++i) {
+      const auto& x = a.member(i);
+      const auto& y = b.member(i);
+      if (x.hero_template.name != y.hero_template.name) return false;
+      if (!x.hero || !y.hero) return false;
+      if (x.hero->hp() != y.hero->hp() || x.hero->block() != y.hero->block() ||
+          x.hero->energy() != y.hero->energy()) return false;
     }
-    assert(a.hp()==0 && b.hp()==0);
-    std::cout<<"TCP win round "<<a.round()<<", synchronized"<<std::endl;
-    for (int stage = 1; stage <= 4; ++stage) {
-      assert(a.camp() && !a.finished());
-      host.Act('N');
-      assert(!a.player(0).rematch);
-      assert(a.looting() && a.player(0).offers.size() == 3);
-      if (stage == 2) {
-        guest.Act('Y');
-        until(same);
-        for (int i = 0; i < 4 && guest.online(); ++i) guest.Poll(21.f);
-        until([&]{ return host.can_retry() && guest.can_retry(); });
-        host.Retry();
-        guest.Retry();
-        until([&]{ return host.online() && guest.online(); });
-        assert(same() && a.looting() && b.player(1).picked == 1);
-        std::cout << "PASS resume during independent chest selection" << std::endl;
+    if (a.phase() == GamePhase::kBattle) {
+      if (!a.battle() || !b.battle()) return false;
+      if (a.battle()->turn() != b.battle()->turn()) return false;
+      if (a.battle()->active_seat() != b.battle()->active_seat()) return false;
+      if (a.battle()->enemies().size() != b.battle()->enemies().size()) {
+        return false;
       }
-      host.Act('H');
-      assert(!a.player(0).reward);
-      for (int i : {0, 1}) {
-        const auto& p = a.player(i);
-        for (const auto& relic : p.offers) assert(!p.relics.HasRelic(relic.id));
-      }
-      host.Act('X');
-      host.Act('Y');
-      guest.Act('X');
-      until(same);
-      assert(!a.looting() && a.player(0).picked == 0);
-      assert(a.player(1).relics.EquippedInfo().size() == stage + 1u);
-      assert(a.player(0).relics.HasRelic(Match::Id::kNightWall));
-      const int life = a.player(0).hero.hp();
-      guest.Act(stage == 1 ? 'B' : 'H');
-      guest.Act('P');
-      until(same);
-      assert(a.camp() && a.player(1).reward == (stage == 1 ? 'B' : 'H'));
-      host.Act(stage == 1 ? 'P' : 'H');
-      until(same);
-      if (stage == 1 || stage == 3) {
-        assert(a.routing());
-        // 自由选路：由非领路人一方选另一条支路，对方再选会被拒绝。
-        (stage == 1 ? guest : host).Act('U');
-        until(same);
-        assert(!a.routing());
-        (stage == 1 ? host : guest).Act('L');
-        until(same);
-        assert(a.enemy().life == (stage == 1 ? 78 : 122));
-      }
-      assert(a.stage() == stage && a.round() == 1 && !a.poison());
-      assert(a.player(0).hero.hp() >= (stage == 1 ? life : std::min(40, life + 20)));
-      assert(a.player(0).power == 2 && a.player(1).deck.size() == 10);
-      assert(a.player(1).hand[0] == 6 && a.player(1).hero.block() >= 5);
-      assert(a.player(0).discard.empty() && a.player(1).discard.empty());
-      for (int i = 0; i < 30 && !a.over(); ++i) {
-        auto& who = a.turn() == 0 ? host : guest;
-        const auto& hand = who.match().player(who.seat()).hand;
-        for (int id : {6, 3, 1, 4, 2}) {
-          for (int j = 0; j < 3; ++j) {
-            if (hand[j] == id) who.Act(static_cast<char>('0' + j));
-          }
+      for (std::size_t i = 0; i < a.battle()->enemies().size(); ++i) {
+        if (a.battle()->enemies()[i]->hp() != b.battle()->enemies()[i]->hp()) {
+          return false;
         }
-        who.Act('E');
-        until(same);
-        CheckCards(a);
       }
-      assert(a.hp() == 0 && b.hp() == 0);
+      for (int s = 0; s < 2; ++s) {
+        if (a.battle()->deck(s).hand_size() != b.battle()->deck(s).hand_size()) {
+          return false;
+        }
+      }
     }
-    assert(a.finished() && !a.camp());
-    assert(a.player(0).relics.size() == 5 && a.player(1).relics.size() == 5);
-    std::cout << "PASS TCP five battles, reward lock, persistent deck and health" << std::endl;
-    guest.Act('N');
-    until(same);
-    assert(a.over() && a.player(1).rematch);
-    host.Act('N');
-    until(same);
-    assert(!a.stage() && !a.player(0).power && a.player(1).deck.size() == 9);
-    assert(!a.round() && a.hp() == 86 && !a.player(1).ready);
-    host.Act('A');
-    guest.Act('A');
-    guest.Act('R');
-    guest.Act('W');
-    host.Act('R');
-    until(same);
-    assert(a.player(1).role == 'A' && a.player(0).hero.hp() == 35);
-    host.Act('0');
-    assert(a.poison() == 2);
-    host.Act('1');
-    assert(a.poison() == 4 && a.intent() == 6);
-    host.Act('E');
-    until(same);
-    guest.Act('E');
-    until(same);
-    assert(a.hp() == 82 && a.poison() == 3 && a.player(1).hero.hp() == 29);
-    assert(a.round() == 2 && a.player(0).relics.size() == 1);
-    const auto history = a.history();
-    // 此处队友保持连接但不再发包，模拟静默超时。
-    for (int i = 0; i < 4 && host.online(); ++i) host.Poll(21.f);
-    assert(!host.online() && host.status().find("20 ") != std::string::npos);
-    assert(a.history() == history && a.hp() == 82);
-    auto reconnect = [&]() {
-      until([&]{ return host.can_retry() && guest.can_retry(); });
-      host.Retry();
-      guest.Retry();
-      until([&]{ return host.online() && guest.online(); });
-      assert(same());
-    };
-    reconnect();
-    assert(b.history() == history && b.hp() == 82 && b.poison() == 3);
-    host.Act('E');
-    until(same);
-    assert(b.turn() == 1);
-    guest.Act('E');
-    until(same);
-    assert(a.round() == 3);
-    std::cout << "PASS resume after replay, poison and next round" << std::endl;
-    CheckCards(a);
-    std::cout << "PASS TCP rematch, role lock, poison, round reset" << std::endl;
-  }
-  for(int i=0;i<500 && host.online();++i) {
-    host.Poll(.002f);
-    std::this_thread::sleep_for(std::chrono::milliseconds(2));
-  }
-  assert(!host.online());
-  std::cout<<"PASS loss, invalid commands, ready, block, energy, disconnect"<<std::endl;
+    return true;
+  };
+  host.Act('L');
+  until(same);
+  assert(host.match().phase() == GamePhase::kBattle);
+  // 房主出一张牌后双方状态一致。
+  host.Act(Game::PlayCommand(0, 0));
+  until(same);
+  // 断线恢复：房主保留指令记录，客端重放后状态仍一致。
+  const auto history = host.match().history();
+  for (int i = 0; i < 4 && host.online(); ++i) host.Poll(21.f);
+  until([&] { return host.can_retry() && guest.can_retry(); });
+  host.Retry();
+  guest.Retry();
+  until([&] { return host.online() && guest.online(); });
+  assert(same());
+  assert(host.match().history() == history);
+  std::cout << "PASS room sync and reconnect replay" << std::endl;
+}
+
+}  // namespace
+
+int main() {
+  TestGameUsesSinglePlayerRules();
+  TestChestAndDefeatAndRematch();
+  TestRoomSync();
+  return 0;
 }

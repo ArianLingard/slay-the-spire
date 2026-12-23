@@ -35,6 +35,7 @@ set(GAME_SOURCE
     Classes/gallery/card_catalog.cc
     Classes/gallery/deck_library.cc
     Classes/run/hero_roster.cc
+    Classes/coop/coop_game.cc
     Classes/run/run.cc
     Classes/sandbox/enemy_catalog.cc
     Classes/sandbox/map_def.cc

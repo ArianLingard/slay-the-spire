@@ -129,6 +129,8 @@ class Enemy : public Combatant {
 
   // Performs the planned intent against `hero` and logs it.
   void TakeTurn(Hero& hero, BattleLog& log);
+  // Same, against every hero of a party: attacks hit each of them.
+  void TakeTurn(const std::vector<Hero*>& heroes, BattleLog& log);
 
   // Enemies clear their block and turn-only effects when their own turn
   // begins.
@@ -145,8 +147,10 @@ class Enemy : public Combatant {
   // roll dice with Chance().
   virtual Intent ChooseIntent(const Hero& hero) = 0;
 
-  // Carries out intent() against `hero`, writing the outcome to `log`.
-  virtual void ExecuteIntent(Hero& hero, BattleLog& log) = 0;
+  // Carries out intent() against every hero in `heroes`, writing the
+  // outcome to `log`.
+  virtual void ExecuteIntent(const std::vector<Hero*>& heroes,
+                             BattleLog& log) = 0;
 
   // Lets a subclass rewrite the planned intent mid-turn; callers of intent()
   // always see the latest value.
@@ -177,7 +181,8 @@ class Slime final : public Enemy {
 
  protected:
   Intent ChooseIntent(const Hero& hero) override;
-  void ExecuteIntent(Hero& hero, BattleLog& log) override;
+  void ExecuteIntent(const std::vector<Hero*>& heroes,
+                     BattleLog& log) override;
 
  private:
   int attack_damage_;
@@ -191,7 +196,8 @@ class Shellback final : public Enemy {
 
  protected:
   Intent ChooseIntent(const Hero& hero) override;
-  void ExecuteIntent(Hero& hero, BattleLog& log) override;
+  void ExecuteIntent(const std::vector<Hero*>& heroes,
+                     BattleLog& log) override;
 
  private:
   int block_;
@@ -208,7 +214,8 @@ class Orc final : public Enemy {
 
  protected:
   Intent ChooseIntent(const Hero& hero) override;
-  void ExecuteIntent(Hero& hero, BattleLog& log) override;
+  void ExecuteIntent(const std::vector<Hero*>& heroes,
+                     BattleLog& log) override;
 
  private:
   int attack_damage_;
@@ -238,7 +245,8 @@ class SpecialAttacker final : public Enemy {
 
  protected:
   Intent ChooseIntent(const Hero& hero) override;
-  void ExecuteIntent(Hero& hero, BattleLog& log) override;
+  void ExecuteIntent(const std::vector<Hero*>& heroes,
+                     BattleLog& log) override;
 
  private:
   int attack_damage_;

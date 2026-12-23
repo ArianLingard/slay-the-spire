@@ -7,8 +7,8 @@ OUT="$ROOT/build-tests"
 mkdir -p "$OUT"
 
 g++ -std=c++17 -Wall -Wextra -I"$ROOT/Classes" \
-    "$ROOT/tests/coop_test.cc" "$ROOT"/Classes/combat/hero.cc \
-    "$ROOT"/Classes/combat/combatant.cc "$ROOT"/Classes/combat/relic.cc \
-    "$ROOT"/Classes/combat/relic_manager.cc "$ROOT"/Classes/combat/battle_log.cc \
+    "$ROOT/tests/coop_test.cc" "$ROOT"/Classes/coop/*.cc \
+    "$ROOT"/Classes/combat/*.cc "$ROOT"/Classes/run/*.cc \
+    "$ROOT"/Classes/sandbox/*.cc "$ROOT"/Classes/gallery/*.cc \
     -o "$OUT/coop_test" -lpthread
 "$OUT/coop_test"

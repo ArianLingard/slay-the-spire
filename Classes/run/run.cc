@@ -27,7 +27,7 @@ using combat::CardKind;
 using combat::CardSpec;
 using combat::TargetScope;
 
-std::vector<std::unique_ptr<combat::Card>> BuildStarterCards(
+std::vector<std::unique_ptr<combat::Card>> MakeStarterCardsImpl(
     const HeroTemplate& hero) {
   std::vector<std::unique_ptr<combat::Card>> cards;
   for (const CardSpec& spec : DeckRecipeForHero(hero)) {
@@ -42,7 +42,7 @@ std::vector<std::unique_ptr<combat::Card>> BuildStarterCards(
 // Builds the enemies of `node` from the catalog, skipping unknown ids. When
 // the same enemy appears more than once, the copies get a suffix so the log
 // and the screen can tell them apart.
-std::vector<std::unique_ptr<combat::Enemy>> BuildEnemies(
+std::vector<std::unique_ptr<combat::Enemy>> BuildEnemiesImpl(
     const sandbox::NodeDef& node, std::mt19937& rng) {
   const sandbox::EnemyCatalog& catalog = sandbox::EnemyCatalog::Default();
   std::vector<combat::EnemySpec> specs;
@@ -75,10 +75,9 @@ std::vector<std::unique_ptr<combat::Enemy>> BuildEnemies(
   return enemies;
 }
 
-constexpr std::size_t kRewardCardCount = 3;
 
 // 根据实际效果判断，避免卡牌改名后失效。自定义英雄保持等权
-std::string RewardReason(int slot, const gallery::CardEntry& card) {
+std::string RewardReasonImpl(int slot, const gallery::CardEntry& card) {
   switch (slot) {
     case 0:
       if (card.kind == CardKind::kActive && card.cost >= 2) return "高费主动牌";
@@ -104,8 +103,8 @@ std::string RewardReason(int slot, const gallery::CardEntry& card) {
   return {};
 }
 // 每张卡最多获得一次遗物加权，优先展示较具体的配合
-std::string RelicReason(const combat::RelicManager& relics,
-                        const gallery::CardEntry& card) {
+std::string RelicReasonImpl(const combat::RelicManager& relics,
+                            const gallery::CardEntry& card) {
   using combat::RelicId;
   if (card.scaling == combat::CardScaling::kHandSize) {
     if (relics.HasRelic(RelicId::kNotebook)) return "旧手札增加首回合手牌";
@@ -141,7 +140,7 @@ constexpr int kStrengthPotionBonus = 1;
 constexpr int kStrengthPotionTurns = 5;
 
 // The gold a cleared level pays: the weight of every enemy it held.
-int GoldForNode(const sandbox::NodeDef& node) {
+int GoldForNodeImpl(const sandbox::NodeDef& node) {
   const sandbox::EnemyCatalog& catalog = sandbox::EnemyCatalog::Default();
   int gold = 0;
   for (const std::string& id : node.enemy_ids) {
@@ -154,6 +153,122 @@ int GoldForNode(const sandbox::NodeDef& node) {
 }
 
 }  // namespace
+
+std::unique_ptr<combat::Relic> MakeStarterRelic(int hero_slot) {
+  switch (hero_slot) {
+    case 0:
+      return std::make_unique<combat::MoltenBadge>();
+    case 1:
+      return std::make_unique<combat::EmberCharm>();
+    case 2:
+      return std::make_unique<combat::QiDanTian>();
+    case 3:
+      return std::make_unique<combat::StarCrystal>();
+    case 4:
+      return std::make_unique<combat::ForestHeart>();
+    default:
+      return nullptr;
+  }
+}
+
+std::vector<std::unique_ptr<combat::Card>> MakeStarterCards(
+    const HeroTemplate& hero) {
+  return MakeStarterCardsImpl(hero);
+}
+
+std::vector<std::unique_ptr<combat::Enemy>> BuildEnemies(
+    const sandbox::NodeDef& node, std::mt19937& rng) {
+  return BuildEnemiesImpl(node, rng);
+}
+
+int GoldForNode(const sandbox::NodeDef& node) {
+  return GoldForNodeImpl(node);
+}
+
+std::string RewardReason(int hero_slot, const gallery::CardEntry& card) {
+  return RewardReasonImpl(hero_slot, card);
+}
+
+std::string RelicReason(const combat::RelicManager& relics,
+                        const gallery::CardEntry& card) {
+  return RelicReasonImpl(relics, card);
+}
+
+std::vector<RewardCard> RollRewardCards(
+    int hero_slot, const combat::RelicManager& relics,
+    const std::vector<std::string>& owned_names, std::mt19937& rng) {
+  std::vector<RewardCard> result;
+  constexpr int kCount = 3;
+  std::vector<RewardCard> pool;
+  std::vector<int> weights;
+  for (const auto& entry : gallery::CardCatalog::Default().entries()) {
+    if (entry.kind == combat::CardKind::kConsumable) continue;
+    if (std::find(owned_names.begin(), owned_names.end(), entry.name) !=
+        owned_names.end()) {
+      continue;
+    }
+    pool.push_back({entry.id, false, RewardReasonImpl(hero_slot, entry),
+                    RelicReasonImpl(relics, entry)});
+    weights.push_back(pool.back().Weight());
+  }
+  // 每次抽取后同步移除候选和权重，剩余不足三张时全部提供
+  while (!pool.empty() && static_cast<int>(result.size()) < kCount) {
+    std::discrete_distribution<int> pick(weights.begin(), weights.end());
+    const int index = pick(rng);
+    result.push_back(pool[index]);
+    pool.erase(pool.begin() + index);
+    weights.erase(weights.begin() + index);
+  }
+  return result;
+}
+
+std::optional<combat::RelicInfo> AwardRelic(combat::RelicManager& relics,
+                                            std::vector<combat::RelicId>* drops,
+                                            int hero_slot, bool high_tier,
+                                            std::mt19937& rng) {
+  using combat::RelicCategory;
+  using combat::RelicRarity;
+  std::vector<const combat::RelicInfo*> candidates;
+  std::vector<int> weights;
+  for (const auto& info : combat::DropPool()) {
+    if (relics.HasRelic(info.id)) continue;
+    int weight = high_tier ? 1 : 6;
+    if (info.rarity == RelicRarity::kRare) weight = high_tier ? 4 : 3;
+    if (info.rarity == RelicRarity::kLegendary) weight = high_tier ? 8 : 1;
+    const bool preferred =
+        (hero_slot == 0 && info.category == RelicCategory::kAttack) ||
+        (hero_slot == 1 && info.category == RelicCategory::kDefense) ||
+        (hero_slot == 2 && info.category == RelicCategory::kDraw) ||
+        (hero_slot == 3 && info.category == RelicCategory::kEnergy) ||
+        (hero_slot == 4 && info.category == RelicCategory::kHealth);
+    candidates.push_back(&info);
+    weights.push_back(preferred ? weight * 2 : weight);
+  }
+  if (candidates.empty()) return std::nullopt;
+  std::discrete_distribution<int> pick(weights.begin(), weights.end());
+  const auto& info = *candidates[pick(rng)];
+  if (!relics.AddRelic(combat::MakeDropRelic(info.id))) return std::nullopt;
+  if (drops != nullptr) drops->push_back(info.id);
+  return info;
+}
+
+int RollChestGold(sandbox::ChestTemplate type, std::mt19937& rng) {
+  int low = 3;
+  int high = 6;
+  if (type == sandbox::ChestTemplate::kIron) {
+    low = 6;
+    high = 10;
+  } else if (type == sandbox::ChestTemplate::kGolden) {
+    low = 10;
+    high = 16;
+  }
+  return std::uniform_int_distribution<int>(low, high)(rng);
+}
+
+bool ChestYieldsRelic(sandbox::ChestTemplate type, std::mt19937& rng) {
+  return type != sandbox::ChestTemplate::kWooden ||
+         std::bernoulli_distribution(0.30)(rng);
+}
 
 std::vector<CardSpec> DeckRecipeForHero(const HeroTemplate& hero) {
   const gallery::CardCatalog& catalog = gallery::CardCatalog::Default();
@@ -225,7 +340,7 @@ Run::Run(std::uint32_t seed, HeroTemplate hero, sandbox::MapDef map)
     : hero_template_(std::move(hero)),
       hero_(hero_template_.name, hero_template_.max_hp,
             hero_template_.base_energy),
-      deck_(BuildStarterCards(hero_template_), seed),
+      deck_(MakeStarterCardsImpl(hero_template_), seed),
       map_(std::move(map)),
       rng_(seed ^ 0x9e3779b9u) {
   // A preset template keeps its slot, so restarting a run still reports the
@@ -243,22 +358,8 @@ Run::Run(std::uint32_t seed, HeroTemplate hero, sandbox::MapDef map)
     }
   }
   // 槽位顺序与 HeroForSlot 一致。自定义英雄不自动装备预设遗物
-  switch (hero_slot_) {
-    case 0:  // 战士
-      relics_.AddRelic(std::make_unique<combat::MoltenBadge>());
-      break;
-    case 1:  // 护卫
-      relics_.AddRelic(std::make_unique<combat::EmberCharm>());
-      break;
-    case 2:  // 武者
-      relics_.AddRelic(std::make_unique<combat::QiDanTian>());
-      break;
-    case 3:  // 法师
-      relics_.AddRelic(std::make_unique<combat::StarCrystal>());
-      break;
-    case 4:  // 猎人
-      relics_.AddRelic(std::make_unique<combat::ForestHeart>());
-      break;
+  if (std::unique_ptr<combat::Relic> starter = MakeStarterRelic(hero_slot_)) {
+    relics_.AddRelic(std::move(starter));
   }
   if (map_.PlayProblem().empty()) {
     available_ = map_.FirstLayer();
@@ -497,25 +598,7 @@ void Run::AddCatalogCard(const std::string& card_id) {
 }
 
 void Run::RollRewards() {
-  rewards_.clear();
-  const std::vector<std::string> owned = deck_.AllCardNames();
-  std::vector<RewardCard> pool;
-  std::vector<int> weights;
-  for (const auto& entry : gallery::CardCatalog::Default().entries()) {
-    if (entry.kind == combat::CardKind::kConsumable) continue;
-    if (std::find(owned.begin(), owned.end(), entry.name) != owned.end()) continue;
-    pool.push_back({entry.id, false, RewardReason(hero_slot_, entry),
-                    RelicReason(relics_, entry)});
-    weights.push_back(pool.back().Weight());
-  }
-  // 每次抽取后同步移除候选和权重，剩余不足三张时全部提供
-  while (!pool.empty() && rewards_.size() < kRewardCardCount) {
-    std::discrete_distribution<int> pick(weights.begin(), weights.end());
-    const int index = pick(rng_);
-    rewards_.push_back(pool[index]);
-    pool.erase(pool.begin() + index);
-    weights.erase(weights.begin() + index);
-  }
+  rewards_ = RollRewardCards(hero_slot_, relics_, deck_.AllCardNames(), rng_);
 }
 
 bool Run::TakeRewardCard(std::size_t index) {
@@ -649,30 +732,7 @@ void Run::CompleteLevel(int id) {
 
 // 每件候选遗物有自己的权重。同职业偏好的类别权重翻倍
 std::optional<combat::RelicInfo> Run::AwardRelic(bool high_tier) {
-  using combat::RelicCategory;
-  using combat::RelicRarity;
-  std::vector<const combat::RelicInfo*> candidates;
-  std::vector<int> weights;
-  for (const auto& info : combat::DropPool()) {
-    if (HasRelic(info.id)) continue;
-    int weight = high_tier ? 1 : 6;
-    if (info.rarity == RelicRarity::kRare) weight = high_tier ? 4 : 3;
-    if (info.rarity == RelicRarity::kLegendary) weight = high_tier ? 8 : 1;
-    const bool preferred =
-        (hero_slot_ == 0 && info.category == RelicCategory::kAttack) ||
-        (hero_slot_ == 1 && info.category == RelicCategory::kDefense) ||
-        (hero_slot_ == 2 && info.category == RelicCategory::kDraw) ||
-        (hero_slot_ == 3 && info.category == RelicCategory::kEnergy) ||
-        (hero_slot_ == 4 && info.category == RelicCategory::kHealth);
-    candidates.push_back(&info);
-    weights.push_back(preferred ? weight * 2 : weight);
-  }
-  if (candidates.empty()) return std::nullopt;
-  std::discrete_distribution<int> pick(weights.begin(), weights.end());
-  const auto& info = *candidates[pick(rng_)];
-  if (!relics_.AddRelic(combat::MakeDropRelic(info.id))) return std::nullopt;
-  drops_.push_back(info.id);
-  return info;
+  return run::AwardRelic(relics_, &drops_, hero_slot_, high_tier, rng_);
 }
 
 const Settlement* Run::Settle() {

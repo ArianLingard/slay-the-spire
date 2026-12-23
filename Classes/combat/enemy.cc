@@ -135,6 +135,10 @@ void Enemy::ChooseNextIntent(const Hero& hero) {
 }
 
 void Enemy::TakeTurn(Hero& hero, BattleLog& log) {
+  TakeTurn(std::vector<Hero*>{&hero}, log);
+}
+
+void Enemy::TakeTurn(const std::vector<Hero*>& heroes, BattleLog& log) {
   const bool was_poisoned = poison() > 0;
   TickPoison();
   if (was_poisoned) {
@@ -162,7 +166,7 @@ void Enemy::TakeTurn(Hero& hero, BattleLog& log) {
     flight_interrupted_ = false;
     log.Add(name() + " 飞行被打断，眩晕，本次行动被取消");
   } else {
-    ExecuteIntent(hero, log);
+    ExecuteIntent(heroes, log);
   }
   const int healed = TickRegeneration();
   if (healed > 0) {
@@ -182,13 +186,17 @@ Intent Slime::ChooseIntent(const Hero& /*hero*/) {
   return Intent{IntentKind::kAttack, attack_damage_, ""};
 }
 
-void Slime::ExecuteIntent(Hero& hero, BattleLog& log) {
+void Slime::ExecuteIntent(const std::vector<Hero*>& heroes, BattleLog& log) {
   const Intent& planned = intent();
   if (planned.kind != IntentKind::kAttack) {
     log.Add(name() + " 没有行动");
     return;
   }
-  AttackHero(*this, planned.value, hero, log);
+  for (Hero* hero : heroes) {
+    if (hero != nullptr && hero->IsAlive()) {
+      AttackHero(*this, planned.value, *hero, log);
+    }
+  }
 }
 
 Shellback::Shellback(int max_hp, int block, int attack_damage,
@@ -206,10 +214,15 @@ Intent Shellback::ChooseIntent(const Hero& /*hero*/) {
                       : Intent{IntentKind::kDefend, block_, ""};
 }
 
-void Shellback::ExecuteIntent(Hero& hero, BattleLog& log) {
+void Shellback::ExecuteIntent(const std::vector<Hero*>& heroes,
+                              BattleLog& log) {
   const Intent planned = intent();
   if (planned.kind == IntentKind::kAttack) {
-    AttackHero(*this, planned.value, hero, log, false, planned.special);
+    for (Hero* hero : heroes) {
+      if (hero != nullptr && hero->IsAlive()) {
+        AttackHero(*this, planned.value, *hero, log, false, planned.special);
+      }
+    }
   } else if (planned.kind == IntentKind::kDefend) {
     GainBlock(planned.value);
     log.Add(name() + " 缩进硬壳，获得 " + std::to_string(planned.value) +
@@ -237,19 +250,22 @@ Intent Orc::ChooseIntent(const Hero& /*hero*/) {
   }
 }
 
-void Orc::ExecuteIntent(Hero& hero, BattleLog& log) {
+void Orc::ExecuteIntent(const std::vector<Hero*>& heroes, BattleLog& log) {
   const Intent planned = intent();
   if (planned.kind == IntentKind::kDefend) {
     GainBlock(planned.value);
     log.Add(name() + " 举盾防御，获得 " + std::to_string(planned.value) +
             " 点护盾");
   } else if (planned.kind == IntentKind::kAttack) {
-    const auto result =
-        AttackHero(*this, planned.value, hero, log, false, planned.special);
-    if (!planned.special.empty() && heavy_stun_ > 0 && hero.IsAlive() &&
-        result.hp_lost > 0) {
-      hero.AddStun(heavy_stun_);
-      log.Add(hero.name() + " 被重击震晕了");
+    for (Hero* hero : heroes) {
+      if (hero == nullptr || !hero->IsAlive()) continue;
+      const auto result =
+          AttackHero(*this, planned.value, *hero, log, false, planned.special);
+      if (!planned.special.empty() && heavy_stun_ > 0 && hero->IsAlive() &&
+          result.hp_lost > 0) {
+        hero->AddStun(heavy_stun_);
+        log.Add(hero->name() + " 被重击震晕了");
+      }
     }
   }
   step_ = (step_ + 1) % 3;
@@ -272,31 +288,39 @@ Intent SpecialAttacker::ChooseIntent(const Hero& /*hero*/) {
   return Intent{IntentKind::kAttack, attack_damage_, ""};
 }
 
-void SpecialAttacker::ExecuteIntent(Hero& hero, BattleLog& log) {
+void SpecialAttacker::ExecuteIntent(const std::vector<Hero*>& heroes,
+                                    BattleLog& log) {
   const Intent planned = intent();
   if (planned.kind != IntentKind::kAttack) {
     log.Add(name() + " 没有行动");
     return;
   }
   if (planned.special.empty()) {
-    AttackHero(*this, planned.value, hero, log);
+    for (Hero* hero : heroes) {
+      if (hero != nullptr && hero->IsAlive()) {
+        AttackHero(*this, planned.value, *hero, log);
+      }
+    }
     return;
   }
-  const DamageResult result = AttackHero(*this, planned.value, hero, log,
-                                         special_.fire, planned.special);
   cooldown_ = kCooldownTurns;
-  if (result.hp_lost == 0 || !hero.IsAlive()) {
-    return;
-  }
-  if (special_.fire) {
-    hero.AddBurn(kFireBurnTurns);
-    log.Add(hero.name() + " 被灼烧了（" + std::to_string(hero.burn()) +
-            " 层）");
-  }
-  if (special_.poison > 0) {
-    hero.AddPoison(special_.poison);
-    log.Add(hero.name() + " 中毒了（" + std::to_string(hero.poison()) +
-            " 层）");
+  for (Hero* hero : heroes) {
+    if (hero == nullptr || !hero->IsAlive()) continue;
+    const DamageResult result = AttackHero(*this, planned.value, *hero, log,
+                                           special_.fire, planned.special);
+    if (result.hp_lost == 0 || !hero->IsAlive()) {
+      continue;
+    }
+    if (special_.fire) {
+      hero->AddBurn(kFireBurnTurns);
+      log.Add(hero->name() + " 被灼烧了（" + std::to_string(hero->burn()) +
+              " 层）");
+    }
+    if (special_.poison > 0) {
+      hero->AddPoison(special_.poison);
+      log.Add(hero->name() + " 中毒了（" + std::to_string(hero->poison()) +
+              " 层）");
+    }
   }
 }
 
