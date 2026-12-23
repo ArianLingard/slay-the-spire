@@ -135,17 +135,24 @@ std::string AttackCard::Description() const {
 DefendCard::DefendCard(std::string name, int cost, int block)
     : Card(std::move(name), cost, CardKind::kPassive, TargetSide::kHero,
            TargetScope::kSingle, std::to_string(std::max(0, block)) + "防"),
-      block_(std::max(0, block)) {}
+      block_(std::max(0, block)) {
+  set_ally_target(true);
+}
 
-void DefendCard::Play(Hero& hero,
-                      const std::vector<Combatant*>& /*targets*/,
+void DefendCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
                       Deck& /*deck*/, BattleLog& log,
                       const CardPlayContext& /*context*/) const {
-  const int before = hero.block();
-  hero.GainBlock(block_);
-  log.Add(hero.name() + " 使用「" + name() + "」，获得 " +
-          std::to_string(hero.block() - before) + " 点护盾（当前护盾 " +
-          std::to_string(hero.block()) + "）");
+  // 防御可以施加给队友：目标列表里是英雄时，护盾给那名英雄。
+  Hero* recipient = &hero;
+  if (!targets.empty()) {
+    auto* ally = dynamic_cast<Hero*>(targets.front());
+    if (ally != nullptr) recipient = ally;
+  }
+  const int before = recipient->block();
+  recipient->GainBlock(block_);
+  log.Add(recipient->name() + " 使用「" + name() + "」，获得 " +
+          std::to_string(recipient->block() - before) + " 点护盾（当前护盾 " +
+          std::to_string(recipient->block()) + "）");
 }
 
 std::string DefendCard::Description() const {
@@ -162,11 +169,19 @@ EffectCard::EffectCard(const CardSpec& spec)
            spec.redraw_choice, spec.fire),
       spec_(spec) {
   set_note(spec.note);
+  set_ally_target(spec.ally_target);
+  set_requires_spare_energy(spec.requires_spare_energy);
 }
 
 void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
                       Deck& deck, BattleLog& log,
                       const CardPlayContext& context) const {
+  // 可以施加给队友的牌（急救、重整旗鼓）把效果给目标英雄，其余效果仍归出牌者。
+  Hero* recipient = &hero;
+  if (spec_.ally_target && target() == TargetSide::kHero && !targets.empty()) {
+    auto* ally = dynamic_cast<Hero*>(targets.front());
+    if (ally != nullptr) recipient = ally;
+  }
   // Conditions are evaluated against the enemy the player picked. A
   // multi-target card applies the same bonus to every target.
   Combatant* primary = targets.empty() ? &hero : targets.front();
@@ -203,14 +218,14 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
   // of the enemy it hits.
   const int total_block = spec_.block + bonus_block;
   if (total_block > 0) {
-    const int before = hero.block();
-    hero.GainBlock(total_block);
-    std::string line = hero.name() + " 使用「" + name() + "」，获得 " +
-                       std::to_string(hero.block() - before) + " 点护盾";
+    const int before = recipient->block();
+    recipient->GainBlock(total_block);
+    std::string line = recipient->name() + " 使用「" + name() + "」，获得 " +
+                       std::to_string(recipient->block() - before) + " 点护盾";
     if (bonus_block > 0) {
       line += "（条件效果 +" + std::to_string(bonus_block) + "）";
     }
-    line += "（当前护盾 " + std::to_string(hero.block()) + "）";
+    line += "（当前护盾 " + std::to_string(recipient->block()) + "）";
     log.Add(line);
   }
 
@@ -301,9 +316,9 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
     }
   }
   if (heal > 0) {
-    const int healed = hero.Heal(heal);
-    log.Add(hero.name() + " 回复 " + std::to_string(healed) +
-            " 点生命（当前生命 " + std::to_string(hero.hp()) + "）");
+    const int healed = recipient->Heal(heal);
+    log.Add(recipient->name() + " 回复 " + std::to_string(healed) +
+            " 点生命（当前生命 " + std::to_string(recipient->hp()) + "）");
   }
   if (spec_.self_damage > 0) {
     const int before = hero.hp();
@@ -345,8 +360,8 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
     log.Add(hero.name() + " 进入固守，下回合保留剩余格挡，仅禁用红色主动牌");
   }
   if (spec_.purify) {
-    hero.ClearNegativeStatuses();
-    log.Add(hero.name() + " 清除了所有负面状态");
+    recipient->ClearNegativeStatuses();
+    log.Add(recipient->name() + " 清除了所有负面状态");
   }
   if (spec_.refill_energy) {
     hero.RefillEnergy();

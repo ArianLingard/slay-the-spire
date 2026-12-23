@@ -61,6 +61,7 @@ set(GAME_SOURCE
     Classes/scenes/map_select_scene.cc
     Classes/scenes/node_editor_scene.cc
     Classes/scenes/rebuildable_scene.cc
+    Classes/scenes/relic_gallery_scene.cc
     Classes/scenes/sandbox_scene.cc
     Classes/scenes/scene_manager.cc
     Classes/scenes/session.cc

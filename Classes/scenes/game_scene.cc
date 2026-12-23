@@ -638,6 +638,7 @@ void GameScene::OnTargetClicked(combat::Target target) {
       break;
     case combat::PlayResult::kInvalidTarget:
     case combat::PlayResult::kNotEnoughEnergy:
+    case combat::PlayResult::kRequirementUnmet:
       break;  // The card stays selected so the player can retry.
   }
   last_play_failed_ =

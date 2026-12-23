@@ -273,7 +273,9 @@ PlayResult Battle::TryPlayCard(int seat, std::size_t hand_index, Target target) 
   }
   if (target.side != card->target()) {
     last_message_ = "「" + card->name() + "」只能对" +
-                    (card->target() == TargetSide::kEnemy ? "敌人" : "自己") +
+                    (card->target() == TargetSide::kEnemy
+                         ? "敌人"
+                         : (card->ally_target() ? "自己或队友" : "自己")) +
                     "使用";
     Notify();
     return PlayResult::kInvalidTarget;
@@ -283,6 +285,26 @@ PlayResult Battle::TryPlayCard(int seat, std::size_t hand_index, Target target) 
     last_message_ = "这个敌人已经不在场上";
     Notify();
     return PlayResult::kInvalidTarget;
+  }
+  // 目标为英雄时默认是自己；联机可以点队友，但只有可施加给队友的牌合法。
+  int target_seat = seat;
+  if (target.side == TargetSide::kHero) {
+    target_seat = target.hero_seat < 0 ? seat : target.hero_seat;
+    if (target_seat >= seats_ || heroes_[target_seat] == nullptr) {
+      last_message_ = "没有这名英雄";
+      Notify();
+      return PlayResult::kInvalidTarget;
+    }
+    if (target_seat != seat && !card->ally_target()) {
+      last_message_ = "「" + card->name() + "」只能对自己使用";
+      Notify();
+      return PlayResult::kInvalidTarget;
+    }
+    if (!heroes_[target_seat]->IsAlive()) {
+      last_message_ = "目标英雄已经倒下";
+      Notify();
+      return PlayResult::kInvalidTarget;
+    }
   }
   if (attack_locked_[seat] && card->kind() == CardKind::kActive) {
     last_message_ = attack_lock_reason_[seat] + "中，本回合无法使用主动牌「" +
@@ -296,6 +318,15 @@ PlayResult Battle::TryPlayCard(int seat, std::size_t hand_index, Target target) 
                     std::to_string(hero.energy()) + " 点";
     Notify();
     return PlayResult::kNotEnoughEnergy;
+  }
+  if (card->requires_spare_energy() &&
+      hero.energy() - card->cost() <= 0) {
+    last_message_ = "「" + card->name() + "」需要本回合还有能量留存：打出后" +
+                    std::string("至少剩 1 点能量（当前能量 ") +
+                    std::to_string(hero.energy()) + "，费用 " +
+                    std::to_string(card->cost()) + "）";
+    Notify();
+    return PlayResult::kRequirementUnmet;
   }
 
   const std::string card_name = card->name();
@@ -323,7 +354,7 @@ PlayResult Battle::TryPlayCard(int seat, std::size_t hand_index, Target target) 
 
   std::vector<Combatant*> victims;
   if (target.side == TargetSide::kHero) {
-    victims.push_back(&hero);
+    victims.push_back(heroes_[target_seat]);
   } else if (card->scope() == TargetScope::kAllEnemies) {
     for (const auto& enemy : enemies_) {
       victims.push_back(enemy.get());

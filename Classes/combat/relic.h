@@ -101,6 +101,8 @@ class Relic
 
 // 掉落池不含初始遗物，未知编号返回空指针
 const std::vector<RelicInfo>& DropPool();
+// 初始遗物池（五名预设英雄的专属遗物与淬毒獠牙），供遗物图册展示。
+const std::vector<RelicInfo>& StarterPool();
 std::unique_ptr<Relic> MakeDropRelic(RelicId id);
 
 // 余烬护符

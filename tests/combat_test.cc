@@ -598,6 +598,124 @@ void TestTwoHeroBattle() {
   CHECK(strong.hp() == 44);
 }
 
+void TestAllyTargetCardsAndUltraInstinct() {
+  using sts::combat::BattleHero;
+  const auto& catalog = sts::gallery::CardCatalog::Default();
+  const auto* defend = catalog.Find("defend");
+  const auto* first_aid = catalog.Find("first_aid");
+  const auto* regroup = catalog.Find("regroup");
+  const auto* instinct = catalog.Find("ultra_instinct");
+  CHECK(defend && first_aid && regroup && instinct);
+  if (!defend || !first_aid || !regroup || !instinct) return;
+  CHECK(defend->ally_target && first_aid->ally_target &&
+        regroup->ally_target);
+  CHECK(!instinct->ally_target && instinct->requires_spare_energy);
+  const auto* strike = catalog.Find("strike");
+  CHECK(strike && !strike->ally_target);
+  if (!strike) return;
+
+  // 蓝卡防御、绿卡急救、重整旗鼓可以施加在队友身上。
+  Hero caster("护卫", 90, 3);
+  Hero mate("武者", 70, 3);
+  Deck deck_caster({}, 7);
+  Deck deck_mate({}, 8);
+  deck_caster.AddCard(MakeCard(sts::gallery::ToCardSpec(*defend)));
+  deck_caster.AddCard(MakeCard(sts::gallery::ToCardSpec(*first_aid)));
+  deck_caster.AddCard(MakeCard(sts::gallery::ToCardSpec(*regroup)));
+  deck_caster.AddCard(MakeCard(sts::gallery::ToCardSpec(*strike)));
+  deck_caster.AddCard(MakeCard(sts::gallery::ToCardSpec(*instinct)));
+  for (int i = 0; i < 5; ++i) {
+    deck_mate.AddCard(MakeCard(sts::gallery::ToCardSpec(*defend)));
+  }
+  Battle battle(std::vector<BattleHero>{{&caster, &deck_caster, nullptr},
+                                        {&mate, &deck_mate, nullptr}},
+                Slimes(1, 100, 6));
+  battle.Start();
+  CHECK(deck_caster.hand_size() == 5);
+  mate.TakeDamage(20);
+  mate.AddPoison(2);
+  CHECK(mate.hp() == 50);
+
+  // 防御指向队友：护盾加到队友身上，出牌者自己没有护盾。
+  CHECK(battle.TryPlayCard(0, FindInHand(deck_caster, "防御"),
+                           Target::OnHero(1)) == PlayResult::kOk);
+  CHECK(mate.block() == 5);
+  CHECK(caster.block() == 0);
+  // 急救指向队友：队友回血。
+  CHECK(battle.TryPlayCard(0, FindInHand(deck_caster, "急救"),
+                           Target::OnHero(1)) == PlayResult::kOk);
+  CHECK(mate.hp() == 54);
+  // 重整旗鼓指向队友：清除队友的负面状态。
+  CHECK(battle.TryPlayCard(0, FindInHand(deck_caster, "重整旗鼓"),
+                           Target::OnHero(1)) == PlayResult::kOk);
+  CHECK(mate.poison() == 0);
+  // 不能施加给队友的牌指向队友时被拒绝，牌和能量都不变。
+  const int energy_before = caster.energy();
+  CHECK(battle.TryPlayCard(0, FindInHand(deck_caster, "自在极意"),
+                           Target::OnHero(1)) == PlayResult::kInvalidTarget);
+  CHECK(caster.energy() == energy_before);
+  CHECK(FindInHand(deck_caster, "自在极意") < deck_caster.hand_size());
+  // 打出后必须还有能量留存：3 点能量花 2 剩 1 点，可以打出。
+  Hero rich("武者", 70, 3);
+  Deck rich_deck({}, 13);
+  for (int i = 0; i < 5; ++i) {
+    rich_deck.AddCard(MakeCard(sts::gallery::ToCardSpec(*instinct)));
+  }
+  Battle loose(std::vector<BattleHero>{{&rich, &rich_deck, nullptr},
+                                       {&mate, &deck_mate, nullptr}},
+               Slimes(1, 100, 6));
+  loose.Start();
+  CHECK(loose.TryPlayCard(0, 0, Target::OnHero()) == PlayResult::kOk);
+  CHECK(rich.energy() == 1);
+  CHECK(rich.block() == 5);
+  CHECK(rich.flow());
+
+  // 只有 2 点能量时自在极意打不出去（打出后没有能量留存）。
+  Hero poor("武者", 70, 2);
+  Deck poor_deck({}, 9);
+  for (int i = 0; i < 5; ++i) {
+    poor_deck.AddCard(MakeCard(sts::gallery::ToCardSpec(*instinct)));
+  }
+  Hero ally("护卫", 90, 3);
+  Deck ally_deck({}, 10);
+  for (int i = 0; i < 5; ++i) {
+    ally_deck.AddCard(MakeCard(sts::gallery::ToCardSpec(*defend)));
+  }
+  Battle tight(std::vector<BattleHero>{{&poor, &poor_deck, nullptr},
+                                       {&ally, &ally_deck, nullptr}},
+               Slimes(1, 100, 6));
+  tight.Start();
+  CHECK(poor.energy() == 2);
+  CHECK(tight.TryPlayCard(0, 0, Target::OnHero()) ==
+        PlayResult::kRequirementUnmet);
+  CHECK(poor.energy() == 2);
+  CHECK(poor_deck.hand_size() == 5);
+  CHECK(poor.block() == 0);
+  CHECK(!poor.flow());
+
+  // 单体防御（DefendCard）同样可以给队友。
+  Hero other("战士", 80, 3);
+  Hero friend_hero("猎人", 70, 3);
+  Deck other_deck({}, 11);
+  Deck friend_deck({}, 12);
+  CardSpec plain_defend;
+  plain_defend.kind = CardKind::kPassive;
+  plain_defend.name = "防御";
+  plain_defend.cost = 1;
+  plain_defend.block = 5;
+  for (int i = 0; i < 5; ++i) {
+    other_deck.AddCard(MakeCard(plain_defend));
+    friend_deck.AddCard(MakeCard(plain_defend));
+  }
+  Battle third(std::vector<BattleHero>{{&other, &other_deck, nullptr},
+                                       {&friend_hero, &friend_deck, nullptr}},
+               Slimes(1, 100, 6));
+  third.Start();
+  CHECK(third.TryPlayCard(0, 0, Target::OnHero(1)) == PlayResult::kOk);
+  CHECK(friend_hero.block() == 5);
+  CHECK(other.block() == 0);
+}
+
 void TestFlyingLayersHalveAndBreak() {
   const auto& catalog = sts::sandbox::EnemyCatalog::Default();
   // 洞穴蝙蝠、孢子花都是普通怪；蝙蝠 1 层飞行，火龙 3 层。
@@ -4154,6 +4272,7 @@ int main() {
        TestDragonFireAttackBurnsRattanArmor},
       {"special effects require HP loss", TestSpecialHitNeedsHpLoss},
       {"two-hero battle", TestTwoHeroBattle},
+      {"ally target cards and ultra instinct", TestAllyTargetCardsAndUltraInstinct},
       {"flying layers halve and break", TestFlyingLayersHalveAndBreak},
       {"flying refills each round", TestFlyingRefillsEachRoundInBattle},
       {"slime king splits into two slimes", TestSlimeKingSplitsIntoTwoSlimes},

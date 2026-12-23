@@ -26,7 +26,7 @@ std::vector<CardEntry> BuildEntries() {
       {"strike", CardKind::kActive, "打击", 1, "6伤",
        "6伤（造成 6 点伤害）", 6},
       {"defend", CardKind::kPassive, "防御", 1, "5防",
-       "5防（获得 5 点格挡）", 0, 1, 5},
+       "5防（获得 5 点格挡；可对队友使用）", 0, 1, 5},
       {"frost", CardKind::kActive, "冰霜", 1, "4伤 冰冻",
        "4伤 冰冻（被打击的对象下一回合无法行动）", 4},
       {"spark", CardKind::kActive, "火花", 1, "4伤 灼烧",
@@ -37,7 +37,7 @@ std::vector<CardEntry> BuildEntries() {
        "2伤×n 中毒（对所有敌人各造成 2 点伤害，并使他们中毒：每回合攻击"
        "伤害 -2，持续 2 回合）", 2},
       {"first_aid", CardKind::kSkill, "急救", 1, "回4血",
-       "回4血（恢复 4 点生命）"},
+       "回4血（恢复 4 点生命；可对队友使用）"},
       {"heavy_blade", CardKind::kActive, "重击", 2, "8伤 眩晕",
        "8伤 眩晕（被打击对象下一回合若被打击，每次多扣 2 血）", 8},
       {"cleave", CardKind::kActive, "劈砍", 2, "6伤×2",
@@ -51,12 +51,12 @@ std::vector<CardEntry> BuildEntries() {
       {"iron_wall", CardKind::kPassive, "铜墙铁壁", 3, "20防 固守",
        "20防 固守（获得 20 点格挡，下回合保留剩余格挡，仅禁用红色主动牌）", 0, 1, 20},
       {"regroup", CardKind::kSkill, "重整旗鼓", 1, "清除负面状态",
-       "清除负面状态（取消自身所有负面状态）"},
+       "清除负面状态（取消目标所有负面状态；可对队友使用）"},
       {"focus", CardKind::kActive, "全神贯注", 3, "9伤 专注",
        "9伤 专注（造成 9 点伤害；接下来 2 回合伤害 +3）", 9},
       {"ultra_instinct", CardKind::kPassive, "自在极意", 2, "5防 心流",
-       "5防 心流（获得 5 点格挡；若此回合不再行动，则下一回合 100% "
-       "闪避第一次攻击）",
+       "5防 心流（需要本回合还有能量留存：打出后至少剩 1 点能量；获得 5 点"
+       "格挡；若此回合不再行动，则下一回合 100% 闪避第一次攻击）",
        0, 1, 5},
       {"rattan_armor", CardKind::kConsumable, "藤甲", 2, "10防 荆棘",
        "10防 荆棘（获得 10 点格挡；被击打时对攻击者造成 2 点伤害；遇到火属性"
@@ -120,6 +120,7 @@ std::vector<CardEntry> BuildEntries() {
       entry.focus = 2;
     } else if (entry.id == "ultra_instinct") {
       entry.flow = true;
+      entry.requires_spare_energy = true;
     } else if (entry.id == "rattan_armor") {
       entry.thorn_armor = 2;
     } else if (entry.id == "adrenaline") {
@@ -132,6 +133,10 @@ std::vector<CardEntry> BuildEntries() {
       entry.energy_gain = 1;
     } else if (entry.id == "golden_bell") {
       entry.invincible = true;
+    }
+    if (entry.id == "defend" || entry.id == "first_aid" ||
+        entry.id == "regroup") {
+      entry.ally_target = true;
     }
   }
   return entries;
@@ -197,6 +202,8 @@ combat::CardSpec ToCardSpec(const CardEntry& entry) {
   spec.break_flying = entry.break_flying;
   spec.energy_gain = entry.energy_gain;
   spec.invincible = entry.invincible;
+  spec.ally_target = entry.ally_target;
+  spec.requires_spare_energy = entry.requires_spare_energy;
   spec.scaling = entry.scaling;
   return spec;
 }

@@ -45,12 +45,12 @@ bool MainMenuScene::Init() {
   ui::AddButton(this, "卡组图册",
                 cocos2d::Vec2(center_x, kFirstY - 3 * kStepY),
                 []() { GoTo(SceneId::kCardGallery); });
-  ui::AddButton(this, "双人联机",
+  ui::AddButton(this, "遗物图册",
                 cocos2d::Vec2(center_x, kFirstY - 4 * kStepY),
-                []() { GoTo(SceneId::kMultiplayer); });
-  ui::AddButton(this, "游戏设置",
+                []() { GoTo(SceneId::kRelicGallery); });
+  ui::AddButton(this, "双人联机",
                 cocos2d::Vec2(center_x, kFirstY - 5 * kStepY),
-                []() { GoTo(SceneId::kSettings); });
+                []() { GoTo(SceneId::kMultiplayer); });
   ui::AddButton(this, "退出游戏",
                 cocos2d::Vec2(center_x, kFirstY - 6 * kStepY),
                 []() { QuitGame(); });

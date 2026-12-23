@@ -34,6 +34,7 @@ enum class SceneId {
   kNodeEditor,       // One level's settings.
   kEnemyGallery,
   kCardGallery,      // Every card, read-only.
+  kRelicGallery,     // Every relic, read-only.
   kDecks,            // The preset and custom decks.
   kCustomDeck,       // Build or edit a custom deck from the gallery.
   kSettings,

@@ -88,8 +88,9 @@ class Game {
   const std::vector<std::string>& history() const { return history_.entries(); }
   const std::string& event() const { return event_; }
 
-  // 手牌指令：'(' + 手牌槽 × 4 + 目标序号（敌人序号，或对自己为 0），
-  // 取值为 128..167；重抽指令为 168 + 手牌槽。
+  // 手牌指令：128 + 手牌槽 × 4 + 目标序号（攻击牌为敌人序号，
+  // 辅助牌为英雄座位 0/1，可以指向队友），取值为 128..167；
+  // 重抽指令为 168 + 手牌槽。
   static constexpr int kPlayBase = 128;
   static constexpr int kRedrawBase = 168;
   static char PlayCommand(int hand_index, int target_index) {

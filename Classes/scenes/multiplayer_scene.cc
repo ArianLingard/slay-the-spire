@@ -139,7 +139,7 @@ bool MultiplayerScene::Init() {
   auto field = cocos2d::Node::create();
   addChild(field);
   // 点击敌人或英雄面板直接出牌（替代目标按钮）。
-  auto click_target = [room, ui](bool on_hero, int enemy_index) {
+  auto click_target = [room, ui](bool on_hero, int target_index) {
     const combat::Battle* battle = room->match().battle();
     if (battle == nullptr) return;
     const int me = room->seat();
@@ -170,12 +170,17 @@ bool MultiplayerScene::Init() {
     }
     if (!on_hero && card->target() != combat::TargetSide::kEnemy) {
       ui->play_failed = true;
+      ui->local_warning =
+          "「" + card->name() + "」只能对" +
+          std::string(card->ally_target() ? "自己或队友" : "自己") + "使用";
+      return;
+    }
+    if (on_hero && target_index != me && !card->ally_target()) {
+      ui->play_failed = true;
       ui->local_warning = "「" + card->name() + "」只能对自己使用";
       return;
     }
-    const bool sent =
-        on_hero ? room->Act(Game::PlayCommand(ui->selected, 0))
-                : room->Act(Game::PlayCommand(ui->selected, enemy_index));
+    const bool sent = room->Act(Game::PlayCommand(ui->selected, target_index));
     if (sent) {
       ui->selected = -1;
       return;
@@ -478,7 +483,12 @@ bool MultiplayerScene::Init() {
         if (!my_turn || picked == nullptr || redraw) {
           return ui::TargetZone::Mode::kIdle;
         }
-        return picked->target() == combat::TargetSide::kHero && active == index
+        if (picked->target() != combat::TargetSide::kHero ||
+            !battle.hero(index).IsAlive()) {
+          return ui::TargetZone::Mode::kInvalidTarget;
+        }
+        // 自己总是合法；队友只有可施加给队友的牌（防御、急救、重整旗鼓）合法。
+        return index == active || picked->ally_target()
                    ? ui::TargetZone::Mode::kValidTarget
                    : ui::TargetZone::Mode::kInvalidTarget;
       };
@@ -503,9 +513,8 @@ bool MultiplayerScene::Init() {
           auto* panel = ui::CreateUnitPanel(
               hero_layer, hero, name, text, ui::kHeroBarWidth,
               ui::kHeroZoneWidth, 34.0f, ui::kBodyFontSize, ui::EnergyColor(),
-              hero_mode(i), [click_target, i, active]() {
-                // 辅助牌只作用于当前行动的英雄，另一个面板不响应。
-                if (i == active) click_target(true, 0);
+              hero_mode(i), [click_target, i]() {
+                click_target(true, i);
               });
           if (panel == nullptr) continue;
           panel->setPosition(ui::kHeroPanelX, kHeroBarY[i]);
@@ -630,8 +639,9 @@ bool MultiplayerScene::Init() {
       } else if (picked != nullptr && !ui->play_failed) {
         message_text = "已选择「" + picked->name() + "」：请点击" +
                        (picked->target() == combat::TargetSide::kEnemy
-                            ? "一个敌人"
-                            : "自己") +
+                            ? std::string("一个敌人")
+                            : std::string(picked->ally_target() ? "自己或队友"
+                                                                : "自己")) +
                        "作为目标（再点一次该牌取消）";
       } else {
         message_text = battle.last_message();
