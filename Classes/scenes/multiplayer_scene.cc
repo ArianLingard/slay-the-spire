@@ -655,7 +655,7 @@ bool MultiplayerScene::Init() {
       std::string message_text;
       bool warning = false;
       if (!online) {
-        message_text = "连接已断开：房主先点「恢复房间」，队友再点「重新连接」";
+        message_text = "正在自动恢复，请保留本窗口";
         warning = true;
       } else if (!ui->local_warning.empty()) {
         message_text = ui->local_warning;
