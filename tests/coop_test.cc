@@ -241,8 +241,23 @@ void TestRoomSync() {
   host.Poll(21.f);
   assert(host.online());
   host.Act('1');
-  guest.Act('2');
-  guest.Act('R');
+  until([&] { return guest.match().member(0).chosen(); });
+  assert(guest.Act('2'));
+  assert(!guest.match().member(1).chosen());
+  assert(!guest.Act('R'));  // 不允许未确认时继续改变进度。
+  // 房主已执行但还没 Flush 确认时，客端超时断开。
+  for (int i = 0; i < 500 && !host.match().member(1).chosen(); ++i) {
+    host.Poll(.002f);
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  assert(host.match().member(1).chosen());
+  const auto confirmed = host.match().history();
+  guest.Poll(21.f);
+  assert(guest.can_retry());
+  until([&] { return host.online() && guest.online(); });
+  assert(guest.match().history() == confirmed);
+  assert(guest.match().member(1).chosen());
+  assert(guest.Act('R'));
   host.Act('R');
   until([&] { return host.match().phase() == GamePhase::kMapSelect &&
                      guest.match().phase() == GamePhase::kMapSelect; });
@@ -295,11 +310,15 @@ void TestRoomSync() {
   const auto history = host.match().history();
   for (int i = 0; i < 4 && host.online(); ++i) host.Poll(21.f);
   until([&] { return host.can_retry() && guest.can_retry(); });
-  host.Retry();
-  guest.Retry();
+  // 双方均不点击重连，等待自动恢复。
   until([&] { return host.online() && guest.online(); });
   assert(same());
   assert(host.match().history() == history);
+  assert(host.match().history() == guest.match().history());
+  // 非当前行动方的无效请求不会导致断线。
+  assert(guest.Act('E'));
+  until([&] { return guest.status() != "等待房主确认"; });
+  assert(host.online() && guest.online());
   std::cout << "PASS room sync and reconnect replay" << std::endl;
 }
 
