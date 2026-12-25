@@ -1,6 +1,6 @@
 // 联机逻辑回环测试：新 Game（复用单机规则的双英雄模式）与真实 TCP 房间。
 #include "sandbox/map_library.h"
-// 运行前关闭占用 TCP 37641 的游戏。
+// 回环测试使用独立端口，避免接入正在运行的房间。
 #include "scenes/lan_room.h"
 #ifdef NDEBUG
 #undef NDEBUG
@@ -20,8 +20,20 @@ namespace {
 sts::sandbox::MapDef TestMap() { return sts::sandbox::MapLibrary::CreateChapter(); }
 
 // 用当前行动方把能打的手牌都打出去，然后结束行动。
+void CheckView(Game& game) {
+  using sts::coop::ViewCodec;
+  Game guest;
+  auto data = ViewCodec::Encode(game);
+  assert(ViewCodec::Decode(data, guest));
+  assert(ViewCodec::Encode(guest) == data);
+  assert(!ViewCodec::Decode(data.substr(0, data.size() - 1), guest));
+  assert(ViewCodec::Encode(guest) == data);
+}
+
 void TakeTurn(Game* game) {
+
   for (int step = 0; step < 200; ++step) {
+    CheckView(*game);
     const GamePhase phase = game->phase();
     if (phase != GamePhase::kBattle) return;
     const sts::combat::Battle& battle = *game->battle();
@@ -122,6 +134,7 @@ void TestGameUsesSinglePlayerRules() {
   const int gold = game.gold();
   assert(gold >= 1);
   // 选奖励牌后进入下一层：旧船仓（宝箱）或孢子林（精英）。
+  CheckView(game);
   ClearRewards(&game, 'X');
   assert(game.phase() == GamePhase::kMap);
   assert(game.available_levels().size() == 2);
@@ -138,6 +151,7 @@ void TestGameUsesSinglePlayerRules() {
     assert(game.relic_rewards()[i].has_value());
     assert(game.relic_rewards()[i]->starter == false);
   }
+  CheckView(game);
   ClearRewards(&game, 'K');  // 跳过奖励牌。
   assert(game.phase() == GamePhase::kMap);
   assert(game.available_levels() == std::vector<int>({3}));
@@ -153,6 +167,7 @@ void TestChestAndDefeatAndRematch() {
   assert(game.SelectMap(TestMap()));
   assert(game.Apply(0, Game::LevelCommand(0)));
   WinBattle(&game);
+  CheckView(game);
   ClearRewards(&game, 'X');
   // 走宝箱：旧船仓。
   assert(game.phase() == GamePhase::kMap);
@@ -217,16 +232,57 @@ void TestLobbySelectionAndReady() {
   std::cout << "PASS lobby selection and ready" << std::endl;
 }
 
+// Reproduce the guard's three plays without relying on any platform's shuffle.
+void TestThirdCard() {
+  using sts::coop::ViewCodec;
+  for (unsigned seed = 1; seed <= 200; ++seed) {
+    Game host, guest;
+    host.SetSeed(seed);
+    assert(host.Apply(0, '2') && host.Apply(1, '1'));
+    assert(host.Apply(0, 'R') && host.Apply(1, 'R'));
+    auto map = sts::sandbox::MapLibrary::CreateDefault().maps().front();
+    // 单只 15 血史莱姆，两次打击后仍能核对同一个目标。
+    map.FindMutable(0)->enemy_ids = {"slime"};
+    assert(host.SelectMap(map));
+    assert(host.Apply(0, Game::LevelCommand(0)));
+    assert(host.battle());
+    const auto& hand = host.battle()->deck(0).hand();
+    int strikes = 0, guards = 0;
+    for (const auto& c : hand) {
+      strikes += c->name() == "打击";
+      guards += c->name() == "防御";
+    }
+    if (strikes < 2 || guards < 1) continue;
+    int hp = host.battle()->enemies().front()->hp();
+    for (int i = 0; i < 3; ++i) {
+      size_t slot = 0;
+      while (slot < hand.size() && hand[slot]->name() != (i == 1 ? "防御" : "打击"))
+        ++slot;
+      assert(slot < hand.size());
+      assert(host.Apply(0, Game::PlayCommand(int(slot), i == 1 ? 1 : 0)));
+      auto bytes = ViewCodec::Encode(host);
+      assert(ViewCodec::Decode(bytes, guest));
+      assert(ViewCodec::Encode(guest) == bytes);
+      assert(guest.history() == host.history());
+    }
+    assert(guest.battle()->enemies().front()->hp() == hp - 12);
+    assert(guest.battle()->hero(1).block() == 5);
+    std::cout << "PASS guard strike / ally defend / strike" << std::endl;
+    return;
+  }
+  assert(false && "no suitable starting hand");
+}
+
 void TestRoomSync() {
-  Room host;
+  Room host(47641);
   host.Open(true, "");
-  assert(!host.idle());
-  Room guest;
+  assert(!host.idle() && !host.can_retry());
+  Room guest(47641);
   guest.Open(false, "127.0.0.1");
   auto until = [&](auto ok) {
     for (int i = 0; i < 2500 && !ok(); ++i) {
-      host.Poll(.002f);
-      guest.Poll(.002f);
+      host.Poll(.02f);
+      guest.Poll(.02f);
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     if (!ok()) std::cerr << "until failed status " << host.status() << " / " << guest.status()
@@ -264,7 +320,7 @@ void TestRoomSync() {
   auto same = [&] {
     const auto& a = host.match();
     const auto& b = guest.match();
-    // 记录是本地视角（各自先看到自己的操作），只比较游戏状态。
+    if (a.history() != b.history()) return false;
     if (a.phase() != b.phase()) return false;
     for (int i = 0; i < 2; ++i) {
       const auto& x = a.member(i);
@@ -287,6 +343,11 @@ void TestRoomSync() {
         }
       }
       for (int s = 0; s < 2; ++s) {
+        for (size_t i = 0; i < a.battle()->deck(s).hand_size(); ++i) {
+          auto* other = b.battle()->deck(s).CardAt(i);
+          if (!other || a.battle()->deck(s).CardAt(i)->name() != other->name())
+            return false;
+        }
         if (a.battle()->deck(s).hand_size() != b.battle()->deck(s).hand_size()) {
           return false;
         }
@@ -306,7 +367,7 @@ void TestRoomSync() {
   // 房主出一张牌后双方状态一致。
   host.Act(Game::PlayCommand(0, 0));
   until(same);
-  // 断线恢复：房主保留指令记录，客端重放后状态仍一致。
+  // 断线恢复直接接收房主当前状态。
   const auto history = host.match().history();
   for (int i = 0; i < 4 && host.online(); ++i) host.Poll(21.f);
   until([&] { return host.can_retry() && guest.can_retry(); });
@@ -319,7 +380,7 @@ void TestRoomSync() {
   assert(guest.Act('E'));
   until([&] { return guest.status() != "等待房主确认"; });
   assert(host.online() && guest.online());
-  std::cout << "PASS room sync and reconnect replay" << std::endl;
+  std::cout << "PASS authoritative snapshots and reconnect" << std::endl;
 }
 
 }  // namespace
@@ -328,6 +389,7 @@ int main() {
   TestGameUsesSinglePlayerRules();
   TestChestAndDefeatAndRematch();
   TestLobbySelectionAndReady();
+  TestThirdCard();
   TestRoomSync();
   return 0;
 }

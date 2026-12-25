@@ -16,6 +16,8 @@
 #include "combat/combatant.h"
 #include "combat/hero.h"
 
+namespace sts::coop { class ViewCodec; }
+
 namespace sts::combat {
 
 // Draw, hand and discard comprise the playable deck. The exhaust pile
@@ -24,6 +26,8 @@ namespace sts::combat {
 // Shuffling uses a seeded std::mt19937, so the same seed gives the same
 // battle.
 class Deck {
+  friend class sts::coop::ViewCodec;
+
  public:
   static constexpr std::size_t kMaxHandSize = 10;
 

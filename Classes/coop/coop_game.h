@@ -17,6 +17,8 @@
 #include "run/run.h"
 #include "sandbox/map_def.h"
 
+namespace sts::coop { class ViewCodec; }
+
 namespace sts::coop {
 
 enum class GamePhase {
@@ -31,8 +33,10 @@ enum class GamePhase {
 
 // 联机的一局：两个英雄，规则、地图、卡牌、敌人、遗物、奖励全部调用单机
 // 的代码（run::* 与 combat::Battle 的双英雄模式），不再有联机专用规则。
-// 双方各自运行同一个 Game，只交换指令字节，所以结果一致。
+// 仅房主执行规则，队友的 Game 只承载房主下发的展示状态。
 class Game {
+  friend class sts::coop::ViewCodec;
+
  public:
   struct Member {
     run::HeroTemplate hero_template;

@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+namespace sts::coop { class ViewCodec; }
+
 namespace sts::combat {
 
 // An append-only record of battle events, in the order they happened.
@@ -15,6 +17,8 @@ namespace sts::combat {
 // turn change, result) adds one entry, so a log can be used to trace and to
 // assert the order of effects.
 class BattleLog {
+  friend class sts::coop::ViewCodec;
+
  public:
   void Add(std::string message);
 
