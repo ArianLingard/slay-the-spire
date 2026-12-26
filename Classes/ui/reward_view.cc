@@ -58,12 +58,18 @@ void BuildRewardCards(cocos2d::Node* layer,
     const char* tag = synergy.empty() ? (reason.empty() ? "点击预选" : "职业推荐")
                                       : (reason.empty() ? "遗物配合" : "双重推荐");
     if (is_pending) {
-      if (!reason.empty()) {
-        AddLabel(layer, "职业 · " + reason, 18, TitleColor(), {1050, 402});
-      }
-      if (!synergy.empty()) {
-        AddLabel(layer, "遗物 · " + synergy, 18, EnergyColor(), {1050, 371});
-      }
+      // Keep long hints inside the right column, clear of the third card.
+      auto hint_line = [layer](const std::string& text, cocos2d::Color4B color,
+                               float y) {
+        auto* line = AddLabel(layer, text, 18, color, {1050, y});
+        if (!line) return;
+        line->setDimensions(320, 29);
+        line->setOverflow(cocos2d::Label::Overflow::SHRINK);
+        line->setAlignment(cocos2d::TextHAlignment::CENTER,
+                           cocos2d::TextVAlignment::CENTER);
+      };
+      if (!reason.empty()) hint_line("职业 · " + reason, TitleColor(), 402);
+      if (!synergy.empty()) hint_line("遗物 · " + synergy, EnergyColor(), 371);
       AddSizedButton(layer, "确认加入", cocos2d::Size(180, 50),
                      cocos2d::Vec2(1010, 320),
                      [on_confirm, i]() {

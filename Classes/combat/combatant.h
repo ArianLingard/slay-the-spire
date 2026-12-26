@@ -6,6 +6,8 @@
 
 #include <string>
 
+namespace sts::coop { class ViewCodec; }
+
 namespace sts::combat {
 
 // Result of one damage call.
@@ -62,6 +64,8 @@ struct FlightHit {
 //  - Stun lasts through the opponent's next turn and adds 2 damage per hit.
 //  - Focus adds 3 damage per attack and lasts two of the owner's turns.
 class Combatant {
+  friend class sts::coop::ViewCodec;
+
  public:
   Combatant(const Combatant&) = delete;
   Combatant& operator=(const Combatant&) = delete;

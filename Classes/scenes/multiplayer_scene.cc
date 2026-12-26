@@ -126,7 +126,12 @@ bool MultiplayerScene::Init() {
   auto ui = std::make_shared<UiState>();
   auto title =
       ui::AddLeftLabel(this, "双人协作  /  烬河渡口", 34, ui::TitleColor(), {44, 678});
-  auto status = ui::AddLabel(this, "", 21, ui::EnergyColor(), {640, 640});
+  auto status = ui::AddLabel(this, "", 19, ui::EnergyColor(), {640, 635});
+  if (!status) return false;
+  status->setDimensions(1000, 32);
+  status->setOverflow(cocos2d::Label::Overflow::SHRINK);
+  status->setAlignment(cocos2d::TextHAlignment::CENTER,
+                       cocos2d::TextVAlignment::CENTER);
   ui::AddSizedButton(this, "返回主菜单", {150, 42}, {1190, 678},
                      []() { GoTo(SceneId::kMainMenu); }, 20);
   auto relics_tab = ui::AddSizedButton(this, "遗物", {90, 42}, {930, 678},
@@ -312,6 +317,10 @@ bool MultiplayerScene::Init() {
     lines[i] = ui::AddLeftLabel(journal, "", 18, ui::TextColor(),
                                 {100, 530.f - i * 40});
     if (!lines[i]) return false;
+    lines[i]->setDimensions(1080, 36);
+    lines[i]->setOverflow(cocos2d::Label::Overflow::SHRINK);
+    lines[i]->setAlignment(cocos2d::TextHAlignment::LEFT,
+                           cocos2d::TextVAlignment::CENTER);
   }
   auto older = ui::AddSizedButton(journal, "更早", {150, 44}, {360, 86},
       [ui]() { ++ui->page; }, 20);
@@ -717,8 +726,6 @@ bool MultiplayerScene::Init() {
         std::string hint;
         if (chosen > -1) {
           hint = "已选择，等待对方选择后一起进入下一关";
-        } else if (chosen == -2) {
-          hint = "已跳过本场奖励，等待对方选择";
         } else {
           hint = "点击预选，再确认加入牌组";
         }
@@ -732,8 +739,7 @@ bool MultiplayerScene::Init() {
               if (ui->pending_reward == index) {
                 room->Act(static_cast<char>('X' + index));
               }
-            },
-            [room]() { room->Act('K'); });
+            });
       }
     } else {
       ui->reward_sig = -1;
@@ -756,7 +762,15 @@ bool MultiplayerScene::Init() {
       ui->result = ui::CreateResultView(
           this, won ? "胜利" : "失败", won, text, std::string(), std::nullopt,
           false, nullptr,
-          {{"再来一局", [room]() { room->Act('N'); }}});
+          {{"再来一局", [room]() { room->Act('N'); }},
+           {"返回主菜单", []() { GoTo(SceneId::kMainMenu); }}});
+      if (ui->result.title) ui->result.title->setPositionY(590);
+      if (ui->result.stats) ui->result.stats->setPositionY(425);
+      if (ui->result.buttons.size() == 2 && ui->result.buttons[0] &&
+          ui->result.buttons[1]) {
+        ui->result.buttons[0]->setPosition(640, 220);
+        ui->result.buttons[1]->setPosition(640, 120);
+      }
       if (ui->result.overlay != nullptr) {
         // 结算页只在阶段切换时构建一次，其余阶段隐藏。
         ui->result.overlay->setVisible(show_result);

@@ -18,6 +18,8 @@
 #include "combat/hero.h"
 #include "combat/relic_manager.h"
 
+namespace sts::coop { class ViewCodec; }
+
 namespace sts::combat {
 
 enum class BattlePhase { kSetup, kPlayerTurn, kEnemyTurn, kVictory, kDefeat };
@@ -66,6 +68,8 @@ struct BattleHero {
 };
 
 class Battle {
+  friend class sts::coop::ViewCodec;
+
  public:
   static constexpr int kCardsPerTurn = 5;
   static constexpr int kMaxSeats = 2;

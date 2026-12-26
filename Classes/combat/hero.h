@@ -8,12 +8,16 @@
 
 #include "combat/combatant.h"
 
+namespace sts::coop { class ViewCodec; }
+
 namespace sts::combat {
 
 // The player's character. Adds energy to the shared hp/block rules: energy
 // is refilled to base_energy() at the start of every hero turn and does not
 // carry over.
 class Hero final : public Combatant {
+  friend class sts::coop::ViewCodec;
+
  public:
   // `base_energy` is raised to at least 0.
   Hero(std::string name, int max_hp, int base_energy);

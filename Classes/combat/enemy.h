@@ -15,6 +15,8 @@
 #include "combat/combatant.h"
 #include "combat/hero.h"
 
+namespace sts::coop { class ViewCodec; }
+
 namespace sts::combat {
 
 inline constexpr int kFireBurnTurns = 2;
@@ -91,6 +93,8 @@ struct Intent {
 // (clear own block, then execute the planned intent) and leaves the choice and
 // the execution of the intent to subclasses.
 class Enemy : public Combatant {
+  friend class sts::coop::ViewCodec;
+
  public:
   // The action that the next TakeTurn() will perform.
   const Intent& intent() const { return intent_; }
