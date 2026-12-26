@@ -105,7 +105,7 @@ std::string Game::Refusal(int seat) const {
     if (battle_->active_seat() != seat) return "请等待对方结束行动";
     return "请检查目标、剩余能量和手牌";
   }
-  if (phase_ == GamePhase::kRewards) return "请选择奖励牌或跳过";
+  if (phase_ == GamePhase::kRewards) return "请确认一张奖励牌";
   return "当前不能执行该操作";
 }
 
@@ -198,24 +198,20 @@ bool Game::Apply(int seat, char cmd) {
     }
     case GamePhase::kRewards: {
       if (me.reward_pick != -1) return false;
-      if (cmd == 'K') {
-        me.reward_pick = -2;
-      } else if (cmd >= 'X' && cmd <= 'Z') {
+      if (cmd >= 'X' && cmd <= 'Z') {
         const int index = cmd - 'X';
         if (index >= static_cast<int>(me.rewards.size())) return false;
-        me.reward_pick = index;
         const auto* entry =
             gallery::CardCatalog::Default().Find(me.rewards[index].card_id);
-        if (entry != nullptr) {
+        if (!entry) return false;
+        me.reward_pick = index;
+        {
           me.deck->AddCard(combat::MakeCard(gallery::ToCardSpec(*entry)));
           Log(std::string(seat ? "队友" : "房主") + " 选择了奖励牌「" +
               entry->name + "」");
         }
       } else {
         return false;
-      }
-      if (cmd == 'K') {
-        Log(std::string(seat ? "队友" : "房主") + " 跳过了奖励牌");
       }
       if (member(0).reward_pick != -1 && member(1).reward_pick != -1) {
         CompleteLevel(current_level_);
@@ -365,8 +361,11 @@ void Game::SettleVictory() {
             relic_rewards_[i]->name + "」");
       }
     }
-    m.rewards = run::RollRewardCards(m.hero_slot, m.relics,
-                                     m.deck->AllCardNames(), rng_);
+    m.rewards.clear();
+    if (!node->next.empty()) {
+      m.rewards = run::RollRewardCards(m.hero_slot, m.relics,
+                                       m.deck->AllCardNames(), rng_);
+    }
     m.reward_pick = -1;
     m.hero->ClearBlock();
     m.hero->ClearStatuses();
@@ -377,7 +376,7 @@ void Game::SettleVictory() {
     return;
   }
   phase_ = GamePhase::kRewards;
-  event_ = "战斗胜利：每人从 3 张牌里选 1 张，或跳过";
+  event_ = "战斗胜利：每人必须选一张奖励牌";
 }
 
 void Game::CompleteLevel(int level) {

@@ -46,7 +46,7 @@ class Game {
     combat::RelicManager relics;
     std::vector<combat::RelicId> drops;
     std::vector<run::RewardCard> rewards;
-    int reward_pick = -1;  // -1 未选，-2 跳过，0..2 已选
+    int reward_pick = -1;  // -1 未选，0..2 已选
     bool ready = false;
     bool rematch = false;
 

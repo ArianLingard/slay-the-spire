@@ -152,7 +152,11 @@ void TestGameUsesSinglePlayerRules() {
     assert(game.relic_rewards()[i]->starter == false);
   }
   CheckView(game);
-  ClearRewards(&game, 'K');  // 跳过奖励牌。
+  assert(!game.Apply(0, 'K') && !game.Apply(1, 'K'));
+  assert(game.Apply(0, 'X'));
+  assert(game.phase() == GamePhase::kRewards);
+  assert(!game.Apply(0, 'Y'));
+  assert(game.Apply(1, 'X'));
   assert(game.phase() == GamePhase::kMap);
   assert(game.available_levels() == std::vector<int>({3}));
   std::cout << "PASS co-op uses single-player rules" << std::endl;
@@ -197,6 +201,18 @@ void TestChestAndDefeatAndRematch() {
   assert(loss.phase() == GamePhase::kDefeat);
   assert(loss.Apply(1, 'N'));
   assert(loss.phase() == GamePhase::kLobby);
+  sts::sandbox::MapLibrary library;
+  int map_id = library.AddMap("终关");
+  auto* last = library.FindMutable(map_id);
+  last->FindMutable(0)->enemy_ids = {"slime"};
+  assert(loss.Apply(0, '1') && loss.Apply(1, '2'));
+  assert(loss.Apply(0, 'R') && loss.Apply(1, 'R'));
+  assert(loss.SelectMap(*last));
+  assert(loss.Apply(0, Game::LevelCommand(0)));
+  WinBattle(&loss);
+  assert(loss.won() && loss.gold() > 0);
+  assert(loss.member(0).rewards.empty() && loss.member(1).rewards.empty());
+  CheckView(loss);
   std::cout << "PASS chest, defeat and rematch" << std::endl;
 }
 
