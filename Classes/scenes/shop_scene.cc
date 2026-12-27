@@ -86,9 +86,35 @@ void ShopScene::Rebuild() {
   ui::AddLabel(content_,
                run->strength_potion_pending()
                    ? "力量药水已备好，将在下一场战斗生效"
-                   : "在商店可以用金币购买补给",
+                   : "点击商品查看价格，确认后扣款",
                ui::kSmallFontSize, ui::MutedTextColor(),
                cocos2d::Vec2(center_x, 555.0f));
+
+  if (pending_item_ >= 0) {
+    const auto item = static_cast<run::ShopItem>(pending_item_);
+    const int price = run::ShopPrice(item);
+    ui::AddLabel(content_, std::string("购买「") + run::ShopItemName(item) +
+                     "」？", 34, ui::TitleColor(), {center_x, 430});
+    ui::AddLabel(content_, "价格 " + std::to_string(price) + " 金币    当前余额 " +
+                     std::to_string(run->gold()) + " 金币",
+                 25, ui::TextColor(), {center_x, 365});
+    ui::AddSizedButton(content_, "取消", {220, 56}, {495, 245}, [this]() {
+      pending_item_ = -1;
+      RequestRebuild();
+    }, 24);
+    ui::AddSizedButton(content_, "确认购买", {220, 56}, {785, 245}, [this, item]() {
+      if (pending_item_ != static_cast<int>(item)) return;
+      pending_item_ = -1;
+      const auto current = CurrentRun();
+      if (!current) return;
+      const auto result = current->Buy(item);
+      if (result.ok) SaveProgress();
+      message_ = result.message;
+      message_ok_ = result.ok;
+      RequestRebuild();
+    }, 24);
+    return;
+  }
 
   int shown = 0;
   for (const ShopRow& row : kRows) {
@@ -103,14 +129,8 @@ void ShopScene::Rebuild() {
         content_, label, cocos2d::Size(360.0f, 52.0f),
         cocos2d::Vec2(kRowX - 330.0f, y),
         [this, item]() {
-          const std::shared_ptr<run::Run> current = CurrentRun();
-          if (current == nullptr) {
-            return;
-          }
-          const run::PurchaseResult result = current->Buy(item);
-          if (result.ok) SaveProgress();
-          message_ = result.message;
-          message_ok_ = result.ok;
+          pending_item_ = static_cast<int>(item);
+          message_.clear();
           RequestRebuild();
         },
         26.0f);

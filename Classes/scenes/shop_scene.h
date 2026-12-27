@@ -28,6 +28,7 @@ class ShopScene : public RebuildableScene {
 
   cocos2d::Node* content_ = nullptr;  // Owned by this scene's children.
   std::string message_;               // Outcome of the last purchase.
+  int pending_item_ = -1;  // Only a separate confirmation may spend gold.
   bool message_ok_ = true;
 };
 
