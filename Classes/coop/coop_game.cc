@@ -239,7 +239,7 @@ void Game::BeginRun() {
   current_level_ = -1;
   gold_ = 0;
   active_ = -1;
-  Log("双方准备完毕，请房主到沙盒选择地图");
+  Log("双方准备完毕，请房主选择地图");
   phase_ = GamePhase::kMapSelect;
 }
 

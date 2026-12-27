@@ -16,7 +16,7 @@ using sts::coop::Room;
 
 namespace {
 
-// 测试用的可游玩地图（单机主线第一章），协同开局时由房主选定。
+// 测试用的可游玩地图（单机主线），协同开局时由房主选定。
 sts::sandbox::MapDef TestMap() { return sts::sandbox::MapLibrary::CreateChapter(); }
 
 // 用当前行动方把能打的手牌都打出去，然后结束行动。
@@ -110,7 +110,7 @@ void TestGameUsesSinglePlayerRules() {
   assert(!game.Apply(0, Game::LevelCommand(0)));
   assert(game.SelectMap(TestMap()));
   assert(game.phase() == GamePhase::kMap);
-  // 第一章第 1 层只有浅滩哨卡。
+  // 主线第 1 层只有浅滩哨卡。
   assert(game.available_levels() == std::vector<int>({0}));
   assert(game.Apply(0, Game::LevelCommand(0)));
   assert(game.phase() == GamePhase::kBattle);
@@ -290,10 +290,19 @@ void TestThirdCard() {
 }
 
 void TestRoomSync() {
+  // 首次连接失败后更正地址，不用退出大厅。
+  Room guest(47641);
+  guest.Open(false, "127.0.0.1");
+  for (int i = 0; i < 600 && !guest.can_retry(); ++i) {
+    guest.Poll(.02f);
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  assert(guest.can_edit_address());
+  guest.Retry("invalid");
+  assert(guest.idle());
   Room host(47641);
   host.Open(true, "");
   assert(!host.idle() && !host.can_retry());
-  Room guest(47641);
   guest.Open(false, "127.0.0.1");
   auto until = [&](auto ok) {
     for (int i = 0; i < 2500 && !ok(); ++i) {
@@ -317,15 +326,22 @@ void TestRoomSync() {
   assert(guest.Act('2'));
   assert(!guest.match().member(1).chosen());
   assert(!guest.Act('R'));  // 不允许未确认时继续改变进度。
-  // 房主已执行但还没 Flush 确认时，客端超时断开。
+  // 房主执行后立即回包，不再轮询房主，客端也应收到确认。
   for (int i = 0; i < 500 && !host.match().member(1).chosen(); ++i) {
     host.Poll(.002f);
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
   assert(host.match().member(1).chosen());
   const auto confirmed = host.match().history();
-  guest.Poll(21.f);
-  assert(guest.can_retry());
+  for (int i = 0; i < 500 && guest.waiting(); ++i) {
+    guest.Poll(.002f);
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  assert(guest.can_act() && guest.match().member(1).chosen());
+  assert(guest.revision() == host.revision());
+  // 收到确认后模拟网络静默，再检查自动恢复。
+  for (int i = 0; i < 4 && guest.online(); ++i) guest.Poll(21.f);
+  assert(guest.can_retry() && !guest.can_edit_address());
   until([&] { return host.online() && guest.online(); });
   assert(guest.match().history() == confirmed);
   assert(guest.match().member(1).chosen());
@@ -396,6 +412,24 @@ void TestRoomSync() {
   assert(guest.Act('E'));
   until([&] { return guest.status() != "等待房主确认"; });
   assert(host.online() && guest.online());
+  // 房主结束后队友出牌，确认前拒绝连点，确认后双方只前进一次。
+  assert(host.Act('E'));
+  until(same);
+  assert(guest.match().battle()->active_seat() == 1);
+  if (guest.match().battle()->awaiting_redraw(1)) {
+    assert(guest.Act(Game::RedrawCommand(0)));
+    until([&] { return guest.can_act() && same(); });
+  }
+  const auto* card = guest.match().battle()->deck(1).CardAt(0);
+  assert(card);
+  const int target = card->target() == sts::combat::TargetSide::kHero ? 1 : 0;
+  const auto before = guest.revision();
+  assert(guest.Act(Game::PlayCommand(0, target)));
+  assert(guest.waiting() && !guest.Act('E'));
+  until([&] { return guest.can_act() && same(); });
+  assert(guest.revision() == before + 1);
+  assert(host.revision() == guest.revision());
+  std::cout << "PASS guest play and single confirmation" << std::endl;
   std::cout << "PASS authoritative snapshots and reconnect" << std::endl;
 }
 

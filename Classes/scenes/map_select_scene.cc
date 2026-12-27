@@ -52,7 +52,7 @@ bool MapSelectScene::Init() {
   }
   ui::AddBackground(this);
   ui::AddHeading(this, "选择地图");
-  ui::AddSizedButton(this, "第一章 · 烬河渡口", {320, 54}, {994, 610}, []() {
+  ui::AddSizedButton(this, "主线 · 烬河渡口", {320, 54}, {994, 610}, []() {
     StartNewRun(SelectedHero(), sandbox::MapLibrary::CreateChapter());
     GoTo(SceneId::kLevelMap);
   }, 24);
@@ -77,7 +77,13 @@ bool MapSelectScene::InitCoop() {
   }
   ui::AddBackground(this);
   ui::AddHeading(this, "选择地图");
-  ui::AddLeftLabel(this, "从沙盒地图中选择本次远征的地图（房主选择）",
+  ui::AddSizedButton(this, "主线 · 烬河渡口", {320, 54}, {994, 610}, [this]() {
+    if (!closing_ && room_->SelectMap(sandbox::MapLibrary::CreateChapter())) {
+      closing_ = true;
+      cocos2d::Director::getInstance()->popScene();
+    }
+  }, 24);
+  ui::AddLeftLabel(this, "房主选择右侧主线或下方自定义地图",
                    ui::kSmallFontSize, ui::MutedTextColor(),
                    cocos2d::Vec2(120.0f, 610.0f));
   Rebuild();
@@ -85,11 +91,10 @@ bool MapSelectScene::InitCoop() {
   return true;
 }
 
-void MapSelectScene::update(float dt) {
+void MapSelectScene::update(float /*dt*/) {
   if (!coop_ || room_ == nullptr || closing_) {
     return;
   }
-  room_->Poll(dt);
   if (room_->can_retry() || room_->idle()) {
     closing_ = true;
     cocos2d::Director::getInstance()->popScene();
@@ -114,7 +119,7 @@ void MapSelectScene::Rebuild() {
   page_ = std::min(page_, pages - 1);
 
   if (maps.empty()) {
-    ui::AddLabel(content_, "沙盒暂无地图，可直接进入第一章",
+    ui::AddLabel(content_, "沙盒暂无地图，可直接进入主线",
                  ui::kBodyFontSize, ui::WarningColor(),
                  cocos2d::Vec2(ui::kDesignWidth / 2.0f, 400.0f));
   }

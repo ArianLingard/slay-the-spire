@@ -144,11 +144,10 @@ void LevelMapScene::RequestCoopRebuild() {
       0.0f, "coop_map_rebuild");
 }
 
-void LevelMapScene::update(float dt) {
+void LevelMapScene::update(float /*dt*/) {
   if (!coop_ || room_ == nullptr || closing_) {
     return;
   }
-  room_->Poll(dt);
   const coop::Game& game = room_->match();
   const coop::GamePhase phase = game.phase();
   // 选下一关时离开 kMap（进入战斗/奖励/结算），或查看地图时战斗结束，

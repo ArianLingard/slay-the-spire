@@ -120,7 +120,10 @@ bool MultiplayerScene::Init() {
     bool opening_scene = false;
     std::string local_warning;  // 本机点击未生效时的提示
     bool play_failed = false;   // 本机出牌被拒（用警示色显示）
-    float delay = 0;
+    uint32_t displayed_revision = 0;
+    float refresh_delay = 0;
+    int displayed_selection = -1;
+    std::string displayed_status;
     ui::ResultView result;  // 结算页（唯一一份，进入结算时构建）
   };
   auto ui = std::make_shared<UiState>();
@@ -156,7 +159,13 @@ bool MultiplayerScene::Init() {
   input->setPosition(640, 250);
   entry->addChild(input);
   auto join_confirm = ui::AddSizedButton(entry, "加入", {200, 54},
-      {640, 170}, [room, input]() { room->Open(false, input->text()); }, 24);
+      {640, 170}, [room, input]() {
+        if (room->can_edit_address()) {
+          room->Retry(input->text());
+        } else {
+          room->Open(false, input->text());
+        }
+      }, 24);
   auto entry_hint = ui::AddLabel(entry,
       "同机测试用 127.0.0.1  ·  两台电脑填房主局域网 IPv4",
       19, ui::MutedTextColor(), {640, 100});
@@ -184,7 +193,7 @@ bool MultiplayerScene::Init() {
   addChild(map_select);
   auto map_select_prompt = ui::AddLabel(map_select, "", ui::kBodyFontSize,
                                         ui::TitleColor(), {640, 380});
-  auto map_select_button = ui::AddSizedButton(map_select, "进入沙盒选择地图",
+  auto map_select_button = ui::AddSizedButton(map_select, "选择地图",
       {320, 60}, {640, 290}, [this, ui]() {
         ui->opening_scene = true;
         cocos2d::Scene* scene = MapSelectScene::CreateCoop();
@@ -219,7 +228,7 @@ bool MultiplayerScene::Init() {
     const combat::Battle* battle = room->match().battle();
     if (battle == nullptr) return;
     const int me = room->seat();
-    if (!room->online() ||
+    if (!room->can_act() || room->revision() != ui->displayed_revision ||
         battle->phase() != combat::BattlePhase::kPlayerTurn ||
         battle->active_seat() != me) {
       return;
@@ -279,10 +288,11 @@ bool MultiplayerScene::Init() {
   auto log_label = ui::AddBattleLogLabel(field);
   auto piles = ui::AddBattlePileLabel(field);
   auto end = ui::AddEndTurnButton(field, [room, ui]() {
+    if (!room->can_act() || room->revision() != ui->displayed_revision ||
+        !room->Act('E')) return;
     ui->selected = -1;
     ui->local_warning.clear();
     ui->play_failed = false;
-    room->Act('E');
   });
   auto map_open = ui::AddMapButton(field, [ui]() {
     ui->opening_scene = true;
@@ -336,24 +346,36 @@ bool MultiplayerScene::Init() {
   back->setVisible(false);
 
   schedule([=](float dt) mutable {
-    room->Poll(dt);
+    // 收到进度、确认或选牌时立即刷新。空闲帧不用反复拼接所有面板文字。
+    ui->refresh_delay -= dt;
+    if (ui->refresh_delay > 0 && ui->displayed_revision == room->revision() &&
+        ui->displayed_selection == ui->selected &&
+        ui->displayed_status == room->status()) return;
+    ui->refresh_delay = 0.05f;
+    ui->displayed_status = room->status();
+    ui->displayed_selection = ui->selected;
+    // 收到新进度后旧的手牌下标不再可靠。
+    if (ui->displayed_revision != room->revision() || !room->online()) {
+      ui->displayed_revision = room->revision();
+      ui->selected = -1;
+      ui->local_warning.clear();
+      ui->play_failed = false;
+    }
     const auto& game = room->match();
     const int me = room->seat();
     const auto& mine = game.member(me);
     const bool online = room->online();
     const bool reading = ui->tab != 0;
-    ui->delay -= dt;
     status->setString((me ? "你是队友 · " : "你是房主 · ") +
                       (mine.chosen() ? mine.hero_template.name : "未选英雄") +
                       "    " + room->status());
-    retry->setVisible(room->can_retry());
+    retry->setVisible(room->can_retry() && !room->can_edit_address());
     retry->SetEnabled(room->can_retry());
     retry->SetText(me ? "重新连接" : "恢复房间");
 
     // 记录面板
     journal->setVisible(reading);
     if (reading) {
-      for (auto* line : lines) line->setString("");
       {
         const auto& entries = game.history();
         const int count = static_cast<int>(entries.size());
@@ -368,8 +390,8 @@ bool MultiplayerScene::Init() {
             std::to_string(pages) + " 页");
         const int last = count - 10 * ui->page;
         const int first = std::max(0, last - 10);
-        for (int i = first; i < last; ++i) {
-          lines[i - first]->setString(entries[i]);
+        for (int i = 0; i < 10; ++i) {
+          lines[i]->setString(first + i < last ? entries[first + i] : "");
         }
       }
     } else {
@@ -386,7 +408,8 @@ bool MultiplayerScene::Init() {
     reward->setVisible(!reading && phase == Phase::kRewards);
 
     // 入口与大厅
-    const bool show_entry = show_lobby && room->idle();
+    const bool show_entry = show_lobby && (room->idle() || room->can_edit_address());
+    if (room->can_edit_address()) ui->join_open = true;
     const bool show_select = show_lobby && online;
     entry->setVisible(show_entry);
     create_room->setVisible(show_entry && !ui->join_open);
@@ -394,11 +417,11 @@ bool MultiplayerScene::Init() {
     input->setVisible(show_entry && ui->join_open);
     join_confirm->setVisible(show_entry && ui->join_open);
     entry_hint->setVisible(show_entry);
-    if (!room->idle()) ui->join_open = false;
+    if (!show_entry) ui->join_open = false;
     hero_area->setVisible(show_select);
     lobby_prompt->setVisible(show_select);
     ready->setVisible(show_select);
-    ready->SetEnabled(show_select && !mine.ready);
+    ready->SetEnabled(show_select && room->can_act() && !mine.ready);
     ready->SetText(mine.ready ? "已准备" : "准备");
     if (show_select) {
       const std::string sig =
@@ -444,8 +467,8 @@ bool MultiplayerScene::Init() {
     const bool show_map_wait = !reading && phase == Phase::kMap;
     map_select->setVisible(show_map_select);
     map_select_prompt->setString(
-        me == 0 ? "双方已准备：正在进入沙盒选择地图"
-                : "等待房主到沙盒选择地图");
+        me == 0 ? "双方已准备，请选择主线或自定义地图"
+                : "等待房主选择地图");
     map_select_button->setVisible(show_map_select && me == 0 && online);
     map_prompt->setVisible(show_map_wait);
     map_button->setVisible(show_map_wait);
@@ -478,6 +501,8 @@ bool MultiplayerScene::Init() {
 
     // 战斗
     if (title) title->setVisible(!show_battle);
+    status->setPosition(show_battle ? Vec2(875, 635) : Vec2(640, 635));
+    status->setDimensions(show_battle ? 440 : 1000, 32);
     if (show_battle && game.battle() != nullptr) {
       const combat::Battle& battle = *game.battle();
       const int active = battle.active_seat();
@@ -623,7 +648,8 @@ bool MultiplayerScene::Init() {
               [room, ui, i]() {
                 const int seat = room->seat();
                 const combat::Battle* b = room->match().battle();
-                if (!room->online() || b == nullptr) return;
+                if (!room->can_act() || b == nullptr ||
+                    room->revision() != ui->displayed_revision) return;
                 if (b->phase() != combat::BattlePhase::kPlayerTurn ||
                     b->active_seat() != seat) {
                   return;
@@ -640,9 +666,29 @@ bool MultiplayerScene::Init() {
                   }
                   return;
                 }
-                ui->selected = ui->selected == static_cast<int>(i)
-                                   ? -1
-                                   : static_cast<int>(i);
+                const auto* choice = b->deck(seat).CardAt(i);
+                if (!choice) return;
+                if (ui->selected == static_cast<int>(i)) {
+                  ui->selected = -1;
+                  return;
+                }
+                ui->selected = -1;
+                if (b->attack_locked(seat) &&
+                    choice->kind() == combat::CardKind::kActive) {
+                  ui->local_warning = "本回合无法使用主动牌";
+                  return;
+                }
+                if (!b->hero(seat).CanAfford(choice->cost())) {
+                  ui->local_warning = "能量不足，需要 " +
+                      std::to_string(choice->cost()) + " 点";
+                  return;
+                }
+                if (choice->requires_spare_energy() &&
+                    b->hero(seat).energy() <= choice->cost()) {
+                  ui->local_warning = "打出这张牌后至少要剩 1 点能量";
+                  return;
+                }
+                ui->selected = static_cast<int>(i);
               });
           if (view == nullptr) continue;
           view->setScale(spacing / ui::kCardSpacing);
@@ -666,13 +712,17 @@ bool MultiplayerScene::Init() {
       if (!online) {
         message_text = "正在自动恢复，请保留本窗口";
         warning = true;
+      } else if (!room->can_act()) {
+        message_text = room->status();
+        warning = true;
       } else if (!ui->local_warning.empty()) {
         message_text = ui->local_warning;
         warning = true;
       } else if (battle.IsOver()) {
         message_text = battle.last_message();
       } else if (!my_turn) {
-        message_text = "等待对方结束行动";
+        message_text = std::string(me ? "房主" : "队友") +
+                       "行动中，等对方结束后再出牌";
       } else if (redraw) {
         message_text = "请点击一张手牌重抽（弃掉该牌并抽一张）";
       } else if (picked != nullptr && !ui->play_failed) {
@@ -688,7 +738,7 @@ bool MultiplayerScene::Init() {
       ui::SetBattleMessage(message, message_text, warning);
       piles->setString(ui::PileText(my_deck));
       end->setVisible(my_turn && online);
-      end->SetEnabled(my_turn && online && !redraw);
+      end->SetEnabled(my_turn && room->can_act() && !redraw);
       map_open->setVisible(online && !battle.IsOver());
       map_open->SetEnabled(online && !battle.IsOver());
     } else {
@@ -792,7 +842,7 @@ bool MultiplayerScene::Init() {
         ui->result = ui::ResultView();
       }
     }
-  }, 0.05f, "coop_poll");
+  }, 0.0f, "coop_view");
   return true;
 }
 
