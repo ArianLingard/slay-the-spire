@@ -206,14 +206,13 @@ void Combatant::EnableFlow(int cards_played_this_turn) {
   flow_at_cards_ = cards_played_this_turn;
 }
 
-bool Combatant::ResolveFlow(int cards_played_this_turn) {
+bool Combatant::ResolveFlow(int /*cards_played_this_turn*/) {
   if (!flow_) {
     return false;
   }
   flow_ = false;
-  if (cards_played_this_turn != flow_at_cards_) {
-    return false;
-  }
+  // 自在极意只要求打出后能量仍有留存，不再要求本回合不再出牌：
+  // 心流在回合结束时总会生效，给予下一次闪避。
   dodge_next_attack_ = true;
   return true;
 }

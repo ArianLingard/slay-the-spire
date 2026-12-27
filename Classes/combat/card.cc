@@ -120,7 +120,7 @@ void AttackCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
     line += "；飞行减半（剩余 " + std::to_string(result.flight_layers) + " 层）";
   }
   if (result.flight_broken) {
-    line += "；飞行被打破，眩晕，意图被打断";
+    line += "；飞行被打破，眩晕（意图保留）";
   }
   if (!result.dodged) {
     line += "）";
@@ -299,7 +299,7 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
         line += "；飞行减半（剩余 " + std::to_string(flight_layers) + " 层）";
       }
       if (flight_broken) {
-        line += "；飞行被打破，眩晕，意图被打断";
+        line += "；飞行被打破，眩晕（意图保留）";
       }
       line += "）";
       log.Add(line);
@@ -311,7 +311,7 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
       auto* enemy = dynamic_cast<Enemy*>(target);
       if (enemy != nullptr && enemy->BreakFlying()) {
         log.Add(hero.name() + " 使用「" + name() + "」，" + enemy->name() +
-                " 的飞行状态被清空，陷入眩晕，当前意图被打断");
+                " 的飞行状态被清空，陷入眩晕，意图被取消");
       }
     }
   }
@@ -406,9 +406,8 @@ void EffectCard::Play(Hero& hero, const std::vector<Combatant*>& targets,
     }
   }
   if (spec_.flow) {
-    // The flow card itself counts as the last action taken this turn.
     hero.EnableFlow(context.cards_played_this_turn + 1);
-    log.Add(hero.name() + " 进入心流：本回合不再出牌则下回合闪避第一次攻击");
+    log.Add(hero.name() + " 进入心流：下回合闪避第一次攻击");
   }
   if (spec_.refresh_hand) {
     const int count = deck.hand_size();

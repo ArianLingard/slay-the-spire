@@ -175,7 +175,9 @@ class Run {
   bool CanEnter(int id) const;
   void AddCatalogCard(const std::string& card_id);
   void RollRewards();
-  std::optional<combat::RelicInfo> AwardRelic(bool high_tier);
+  std::optional<combat::RelicInfo> AwardRelic(
+      bool high_tier,
+      std::optional<combat::RelicRarity> rarity = std::nullopt);
   // Marks `id` as cleared and moves to the next state.
   void CompleteLevel(int id);
 
@@ -231,15 +233,21 @@ std::vector<RewardCard> RollRewardCards(
     int hero_slot, const combat::RelicManager& relics,
     const std::vector<std::string>& owned_names, std::mt19937& rng);
 
-// Picks a random drop relic for a chest, elite or boss win (best tier) and
-// equips it. `drops` records it when not null. Returns nullopt when the pool
-// has no new relic.
-std::optional<combat::RelicInfo> AwardRelic(combat::RelicManager& relics,
-                                            std::vector<combat::RelicId>* drops,
-                                            int hero_slot, bool high_tier,
-                                            std::mt19937& rng);
+// Picks a random drop relic for a chest, elite or boss win and equips it.
+// With `rarity` set (chests) only relics of that rarity are candidates and
+// they are drawn uniformly; otherwise `high_tier` weights elite/boss pools.
+// `drops` records it when not null. Returns nullopt when the pool has no new
+// relic of the wanted kind.
+std::optional<combat::RelicInfo> AwardRelic(
+    combat::RelicManager& relics, std::vector<combat::RelicId>* drops,
+    int hero_slot, bool high_tier, std::mt19937& rng,
+    std::optional<combat::RelicRarity> rarity = std::nullopt);
 
-// Gold and relic chance of a chest template.
+// The relic tier of a chest template: wooden = common, iron = rare,
+// golden = legendary.
+combat::RelicRarity ChestRelicRarity(sandbox::ChestTemplate type);
+
+// Gold and relic chance of a chest template (every chest yields one relic).
 int RollChestGold(sandbox::ChestTemplate type, std::mt19937& rng);
 bool ChestYieldsRelic(sandbox::ChestTemplate type, std::mt19937& rng);
 

@@ -731,18 +731,19 @@ void TestFlyingLayersHalveAndBreak() {
   bat->RefillFlying();
   CHECK(bat->flying_layers() == 1);
   bat->ChooseNextIntent(hero);
-  // 每次受到攻击伤害减半并消耗 1 层；层数归零时眩晕、意图被打断。
+  // 每次受到攻击伤害减半并消耗 1 层；层数归零时眩晕，但意图保留。
   const auto hit = bat->TakeAttackDamage(4, hero);
   CHECK(hit.damage == 2);
   CHECK(hit.flight_halved && hit.flight_broken && hit.flight_layers == 0);
   CHECK(bat->flying_layers() == 0);
   CHECK(bat->stun() > 0);
+  CHECK(!bat->intent_cancelled() && !bat->knocked_down());
   const int hp_before = hero.hp();
   bat->TakeTurn(hero, log);
-  CHECK(hero.hp() == hp_before);
+  CHECK(hero.hp() == hp_before - 7);  // 飞行被击破不会取消意图，仍会攻击。
   CHECK(log.Last(1).size() == 1);
   if (log.Last(1).size() == 1) {
-    CHECK(log.Last(1)[0].find("飞行被打断") != std::string::npos);
+    CHECK(log.Last(1)[0].find("攻击") != std::string::npos);
   }
   // 没有层数时不再减伤，也不再打断（眩晕使此次伤害 +2）。
   const auto plain = bat->TakeAttackDamage(4, hero);
@@ -751,6 +752,29 @@ void TestFlyingLayersHalveAndBreak() {
   // 下一回合开局重新获得层数。
   bat->RefillFlying();
   CHECK(bat->flying_layers() == 1);
+
+  // 只有猎网（BreakFlying）清除飞行时会取消意图并跳过本次行动。
+  bat->ChooseNextIntent(hero);
+  CHECK(bat->BreakFlying());
+  CHECK(bat->flying_layers() == 0 && bat->stun() > 0);
+  CHECK(bat->intent_cancelled() && bat->knocked_down());
+  const int hp_net = hero.hp();
+  bat->TakeTurn(hero, log);
+  CHECK(hero.hp() == hp_net);
+  CHECK(!bat->intent_cancelled() && !bat->knocked_down());
+  if (log.Last(1).size() == 1) {
+    CHECK(log.Last(1)[0].find("意图已取消") != std::string::npos);
+  }
+
+  // 冰冻也会取消敌人的意图；被冰冻后跳过行动，意图显示恢复。
+  bat->RefillFlying();
+  bat->ChooseNextIntent(hero);
+  bat->AddFreeze(1);
+  CHECK(bat->intent_cancelled());
+  const int hp_frozen = hero.hp();
+  bat->TakeTurn(hero, log);
+  CHECK(hero.hp() == hp_frozen);
+  CHECK(!bat->intent_cancelled());
 
   auto dragon = sts::combat::MakeEnemy(catalog.Find("fire_dragon")->spec, 7);
   dragon->RefillFlying();
@@ -1509,7 +1533,6 @@ MapDef ChestMap(sts::sandbox::ChestTemplate type) {
 void TestChestRewards() {
   using sts::sandbox::ChestTemplate;
   bool with_relic = false;
-  bool coins_only = false;
   for (auto type : {ChestTemplate::kWooden, ChestTemplate::kIron,
                     ChestTemplate::kGolden}) {
     auto map = ChestMap(type);
@@ -1523,17 +1546,20 @@ void TestChestRewards() {
       CHECK(result && result->type == type);
       if (!result) return;
       CHECK(run.gold() == result->gold && !result->pool_empty);
-      if (type == ChestTemplate::kWooden) {
-        CHECK(result->gold >= 3 && result->gold <= 6);
-        if (result->relic) with_relic = true;
-        else coins_only = true;
-      } else {
-        const bool iron = type == ChestTemplate::kIron;
-        CHECK(result->gold >= (iron ? 6 : 10));
-        CHECK(result->gold <= (iron ? 10 : 16));
-        CHECK(result->relic.has_value());
+      const bool iron = type == ChestTemplate::kIron;
+      CHECK(result->gold >= (type == ChestTemplate::kWooden ? 3 : iron ? 6 : 10));
+      CHECK(result->gold <= (type == ChestTemplate::kWooden ? 6 : iron ? 10 : 16));
+      CHECK(result->relic.has_value());
+      if (result->relic) {
+        using sts::combat::RelicRarity;
+        const RelicRarity want = type == ChestTemplate::kWooden
+                                     ? RelicRarity::kCommon
+                                     : iron ? RelicRarity::kRare
+                                            : RelicRarity::kLegendary;
+        CHECK(result->relic->rarity == want);
+        CHECK(run.HasRelic(result->relic->id));
+        with_relic = true;
       }
-      if (result->relic) CHECK(run.HasRelic(result->relic->id));
       const auto data = run.Checkpoint();
       CHECK(!run.OpenChest(0) && !run.OpenChest(1));
       CHECK(run.Checkpoint() == data);
@@ -1545,7 +1571,7 @@ void TestChestRewards() {
       CHECK(restored->EnterLevel(1) != nullptr);
     }
   }
-  CHECK(with_relic && coins_only);
+  CHECK(with_relic);
     // 模拟已经集齐所有掉落遗物的存档
   Run full(7, 1, ChestMap(ChestTemplate::kIron));
   auto save = full.Checkpoint();
@@ -1585,7 +1611,8 @@ void TestChestRewards() {
 
 void TestChestChain() {
   auto map = EmptyMap();
-  constexpr int count = sts::sandbox::kMaxLayers;
+  // 稀有遗物池共 6 件，连续 6 个铁宝箱可各抽一件。
+  constexpr int count = 6;
   for (int i = 0; i < count; ++i) {
     const int id = map.AddNode("宝箱", i + 1);
     map.FindMutable(id)->type = LevelType::kChest;
@@ -1816,7 +1843,7 @@ void TestTurnEndOrder() {
   sts::combat::RelicManager manager;
   manager.AddRelic(std::make_unique<TurnEndProbe>(RelicId::kEmberCharm, 20, "B"));
   manager.AddRelic(std::make_unique<TurnEndProbe>(RelicId::kMoltenBadge, 10, "A"));
-  manager.AddRelic(std::make_unique<TurnEndProbe>(RelicId::kVenomFang, 20, "C"));
+  manager.AddRelic(std::make_unique<TurnEndProbe>(RelicId::kStarCrystal, 20, "C"));
   Hero hero("测试", 30, 3);
   Deck deck(Repeat(5, 1, 6), 1);
   Battle battle(hero, deck, Slimes(1, 20, 0), &manager);
@@ -1830,13 +1857,12 @@ void TestTurnEndOrder() {
   CHECK(order == "ABC");
 }
 
-void TestBadgeAndFang() {
+void TestBadge() {
   sts::combat::RelicManager manager;
   CHECK(!manager.AddRelic(nullptr));
   CHECK(manager.AddRelic(std::make_unique<sts::combat::MoltenBadge>()));
   CHECK(!manager.AddRelic(std::make_unique<sts::combat::MoltenBadge>()));
-  CHECK(manager.AddRelic(std::make_unique<sts::combat::VenomFang>()));
-  Hero hero("刺客", 60, 3);
+  Hero hero("战士", 80, 3);
   CardSpec blade;
   blade.name = "群毒";
   blade.cost = 1;
@@ -1856,22 +1882,21 @@ void TestBadgeAndFang() {
   hero.GainEnergy(3);
   CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
   CHECK(hero.block() == 2);
-  CHECK(battle.enemies()[0]->poison() == 2);
+  CHECK(battle.enemies()[0]->poison() == 1);
   CHECK(battle.enemies()[1]->poison() == 1);
-  const auto lines = battle.log().Last(2);
-  CHECK(lines.size() == 2);
-  if (lines.size() == 2) {
+  const auto lines = battle.log().Last(1);
+  CHECK(lines.size() == 1);
+  if (lines.size() == 1) {
     CHECK(lines[0] == "[遗物] 熔火徽章：获得2点护盾（当前2）");
-    CHECK(lines[1] == "[遗物] 淬毒獠牙：史莱姆1额外中毒1层（当前2层）");
   }
   CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
   CHECK(hero.block() == 2);
-  CHECK(battle.enemies()[0]->poison() == 3);
+  CHECK(battle.enemies()[0]->poison() == 2);
   battle.EndPlayerTurn();
   const int before = battle.enemies()[0]->poison();
   CHECK(battle.TryPlayCard(0, Target::OnEnemy(0)) == PlayResult::kOk);
   CHECK(hero.block() == 2);
-  CHECK(battle.enemies()[0]->poison() == before + 2);
+  CHECK(battle.enemies()[0]->poison() == before + 1);
 }
 
 void TestStarCrystal() {
@@ -2384,7 +2409,7 @@ void TestShopStockRoundTripAndPurchases() {
   CHECK(!MapLibrary::Parse(old + "shop_stock=00002x\n", &loaded));
   // 只有 6 位的旧文件缺少的猎网按已上架补齐。
   CHECK(MapLibrary::Parse(old + "shop_stock=010101\n", &loaded));
-  CHECK(loaded.Find(1)->Find(0)->shop_stock.to_string() == "0101011");
+  CHECK(loaded.Find(1)->Find(0)->shop_stock.to_string() == "01010111");
 }
 
 void TestShopNeedsARestPointAndGold() {
@@ -2403,6 +2428,8 @@ void TestShopNeedsARestPointAndGold() {
   CHECK(sts::run::ShopPrice(sts::run::ShopItem::kRattanArmor) == 6);
   CHECK(sts::run::ShopPrice(sts::run::ShopItem::kAdrenaline) == 4);
   CHECK(sts::run::ShopPrice(sts::run::ShopItem::kGoldenBell) == 10);
+  CHECK(sts::run::ShopPrice(sts::run::ShopItem::kHuntingNet) == 10);
+  CHECK(sts::run::ShopPrice(sts::run::ShopItem::kBloodPact) == 10);
   CHECK(run->LeaveShop());
   CHECK(run->AdvanceShop());
   CHECK(run->shop_level() == -1);
@@ -2484,10 +2511,18 @@ void TestShopSellsAdrenalineAndGoldenBell() {
   CHECK(std::string(sts::run::ShopItemName(sts::run::ShopItem::kHuntingNet)) ==
         "猎网");
   CHECK(sts::run::ShopPrice(sts::run::ShopItem::kHuntingNet) == 10);
-  // 新地图的商店默认七件商品全部上架。
+  // 血之契约上架，10 金币，加入牌组且费用为 0。
+  run->AddGold(10);
+  CHECK(run->Buy(sts::run::ShopItem::kBloodPact).ok);
+  CHECK(run->deck().total_cards() == cards + 4);
+  const auto names3 = run->deck().AllCardNames();
+  CHECK(std::find(names3.begin(), names3.end(), "血之契约") != names3.end());
+  CHECK(std::string(sts::run::ShopItemName(sts::run::ShopItem::kBloodPact)) ==
+        "血之契约");
+  // 新地图的商店默认八件商品全部上架。
   auto map = SingleLevelMap();
   map.FindMutable(0)->type = LevelType::kShop;
-  CHECK(map.FindMutable(0)->shop_stock.count() == 7);
+  CHECK(map.FindMutable(0)->shop_stock.count() == 8);
 }
 
 void TestVoodooHitsEveryEnemyAndPoisons() {
@@ -3281,6 +3316,10 @@ void TestCatalogCarriesNewStatuses() {
   CHECK(adrenaline->refill_energy);
   CHECK(adrenaline->kind == CardKind::kConsumable);
 
+  const auto* pact = catalog.Find("blood_pact");
+  CHECK(pact != nullptr);
+  CHECK(pact->cost == 0 && pact->kind == CardKind::kConsumable);
+
   const auto* net = catalog.Find("hunting_net");
   CHECK(net != nullptr);
   CHECK(net->kind == CardKind::kConsumable);
@@ -3413,7 +3452,7 @@ void TestPreviousLossCards() {
         PlayResult::kInvalidTarget);
   CHECK(pact.battle.TryPlayCard(0, Target::OnHero()) == PlayResult::kOk);
   CHECK(pact.hero.hp() == 77);
-  CHECK(pact.hero.energy() == 1);
+  CHECK(pact.hero.energy() == 3);  // 血之契约 0 费。
   pact.battle.EndPlayerTurn();
   pact.hero.Heal(6);
   CHECK(pact.battle.TryPlayCard(0, Target::OnHero()) == PlayResult::kOk);
@@ -3745,7 +3784,7 @@ void TestFlowDodgesTheFirstAttack() {
   CHECK(f.hero.block() == 0);  // Cleared at the new turn's start.
 }
 
-void TestFlowCancelledByAnotherCard() {
+void TestFlowSurvivesAnotherCard() {
   CardSpec flow;
   flow.kind = CardKind::kSkill;
   flow.name = "自在极意";
@@ -3770,7 +3809,7 @@ void TestFlowCancelledByAnotherCard() {
   CHECK(f.battle.TryPlayCard(FindInHand(f.deck, "打击"),
                              Target::OnEnemy(0)) == PlayResult::kOk);
   f.battle.EndPlayerTurn();
-  CHECK(f.hero.hp() == 74);  // Acting again cancelled the flow dodge.
+  CHECK(f.hero.hp() == 80);  // 心流不再要求本回合不再出牌，照样闪避。
 }
 
 void TestThornArmorBurnsAwayOnFire() {
@@ -4343,7 +4382,7 @@ int main() {
       {"drop save", TestDropSave},
       {"starter assignments", TestStarterAssignments},
       {"turn end order", TestTurnEndOrder},
-      {"badge and fang", TestBadgeAndFang},
+      {"badge", TestBadge},
       {"star crystal", TestStarCrystal},
       {"forest heart", TestForestHeart},
       {"guard starter relic", TestGuardStarterRelic},
@@ -4404,7 +4443,7 @@ int main() {
       {"focus card applies after its damage",
        TestFocusCardAppliesAfterItsDamage},
       {"flow dodges the first attack", TestFlowDodgesTheFirstAttack},
-      {"flow cancelled by another card", TestFlowCancelledByAnotherCard},
+      {"flow survives another card", TestFlowSurvivesAnotherCard},
       {"thorn armor burns away on fire", TestThornArmorBurnsAwayOnFire},
       {"rattan armor exhausts", TestRattanArmorExhausts},
       {"adrenaline refills energy", TestAdrenalineRefillsEnergy},

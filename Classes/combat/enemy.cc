@@ -111,10 +111,9 @@ FlightHit Enemy::OnIncomingAttack(int* damage) {
   hit.halved = true;
   hit.layers_left = flying_layers_;
   if (flying_layers_ == 0) {
-    // The last layer is gone: flying ends, the enemy is stunned and the
-    // intent it had planned this turn is interrupted.
+    // The last layer is gone: flying ends and the enemy is stunned. The
+    // planned intent is kept; only the hunting net cancels it.
     AddStun(1);
-    flight_interrupted_ = true;
     hit.broken = true;
   }
   return hit;
@@ -155,6 +154,10 @@ void Enemy::TakeTurn(const std::vector<Hero*>& heroes, BattleLog& log) {
     return;
   }
   OnTurnStart();
+  // A knock-down interrupts exactly this turn's action, even when freeze
+  // already skips it.
+  const bool knocked_down = flight_interrupted_;
+  flight_interrupted_ = false;
   std::string skip_reason;
   const bool frozen = freeze() > 0;
   if (ConsumeSkipTurn()) {
@@ -162,9 +165,8 @@ void Enemy::TakeTurn(const std::vector<Hero*>& heroes, BattleLog& log) {
   }
   if (!skip_reason.empty()) {
     log.Add(name() + " " + skip_reason + "，无法行动");
-  } else if (flight_interrupted_) {
-    flight_interrupted_ = false;
-    log.Add(name() + " 飞行被打断，眩晕，本次行动被取消");
+  } else if (knocked_down) {
+    log.Add(name() + " 被猎网击落，眩晕，意图已取消，本次行动被取消");
   } else {
     ExecuteIntent(heroes, log);
   }

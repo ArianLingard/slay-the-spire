@@ -8,9 +8,10 @@
 > - 2.8 闯关精进：选中卡牌在卡组页显示注释，恢复牌与装备牌两种新类别（2.9 已并入技能、消耗）；敌人分杂鱼怪、普通怪、精英怪、Boss怪四种标签并调整数值；战斗胜利后按标签发金币、给 3 张新卡可选，商店（原休息点）可用金币买补给；新增 3 张卡牌、猎人英雄，狂袭降为 1 费。
 > - 2.9 遗物与存档（现状）：卡牌改为主动（红）、被动（蓝）、技能（绿）、消耗（灰）四类；中毒、冰冻、固守不再跳过英雄回合；遗物系统（5 件初始遗物、15 件掉落遗物）、宝箱、商店上架设置；单机自动存档与「继续之前游戏」；战斗中可查看地图与遗物图鉴。
 > - 2.10 双人联机（Windows 与 Linux，可跨平台）：局域网 TCP 双人合作章节「烬河远征」，房主建房、队友加入，各选战士/护卫/刺客并同步出牌；五战路线与分支、各自开箱选遗物、营地奖励、双方再战与断线重放恢复（`Classes/scenes/coop_match.h`、`lan_room.h`、`multiplayer_scene.cc`）。单机新增主线「第一章 · 烬河渡口」（`MapLibrary::CreateChapter`）；甲壳虫半血反扑；战后推荐同时受职业偏好和已装备遗物影响；遗物图鉴显示本场触发记录。联机两端可用 Windows 或 Linux 任意组合，单机之外的功能不读取单机存档和沙盒地图。文中凡标注「（2.2）」「（2.3）」「（2.7）」等的是该阶段新增或改动的部分。
-> - 2.15 联机权威同步（现状）：联机改为「房主统一执行规则，队友只接收状态快照」：`coop::ViewCodec`（`coop/view_codec.h`）用 C++17 折叠表达式与模板做固定宽度大端编解码，解码到全新 `Game` 成功后才整体替换；`Room` 协议升级为 H2/G2 握手、`Q` 请求（带版本与阶段）、`S` 主动同步、`A/R` 接受或拒绝 + 快照，断线后房主约 0.25 秒、队友约 2 秒自动重连并直接下发最新快照；联机非终关必须确认一张奖励牌（终关无后续节点时直接结算），结算页新增「返回主菜单」。
+> - 2.16 机制修订（现状）：飞行怪被攻击打破飞行（层数归零）只进入眩晕、保留当前意图，只有猎网（`Enemy::BreakFlying`）清除飞行并取消意图；敌人意图被冰冻或被猎网取消时，界面通过 `Enemy::intent_cancelled()` 显示「意图：已取消（冰冻/被击落）」。自在极意只保留「打出后至少剩 1 点能量」的使用条件，心流不再要求「本回合不再出牌」，回合结束时必定生效。木/铁/金宝箱分别只从普通/稀有/传说档次的未获得遗物中随机抽取（`run::ChestRelicRarity`、`AwardRelic(..., rarity)`）。删除遗物「淬毒獠牙」（遗物共 20 件：5 初始 + 15 掉落；`RelicId` 3 保留不复用）。「血之契约」改为 0 费并加入商店（`ShopItem::kBloodPact = 7`，10 金币，`ShopStock` 扩为 8 位，旧地图缺位补为上架）。
+> - 2.15 联机权威同步（2.15 起）：联机改为「房主统一执行规则，队友只接收状态快照」：`coop::ViewCodec`（`coop/view_codec.h`）用 C++17 折叠表达式与模板做固定宽度大端编解码，解码到全新 `Game` 成功后才整体替换；`Room` 协议升级为 H2/G2 握手、`Q` 请求（带版本与阶段）、`S` 主动同步、`A/R` 接受或拒绝 + 快照，断线后房主约 0.25 秒、队友约 2 秒自动重连并直接下发最新快照；联机非终关必须确认一张奖励牌（终关无后续节点时直接结算），结算页新增「返回主菜单」。
 > - 2.14 联机地图复用单机（2.14 起）：删除联机专用地图界面与硬编码章节；双方准备后进入 `kMapSelect`，房主用 `MapSelectScene::CreateCoop()`（单机沙盒选图界面）选图，`Room::SelectMap` 把地图序列化后同步并记入操作记录；关卡选择与「地图 MAP」查看使用 `LevelMapScene::CreateCoop()` / `CreateCoopPreview()` 复用单机地图场景，联机只有地图阶段指令 `a`..`z`（`Game::LevelCommand`）和地图消息 `M`。
-> - 2.13 规则修订：联机里蓝卡「防御」、绿卡「急救」「重整旗鼓」可点击队友英雄施加给队友，其他辅助牌仍只能对自己使用（`CardSpec::ally_target`、`Target::OnHero(seat)`）；蓝卡「自在极意」新增使用条件——本回合必须有能量留存，打出后至少剩 1 点（`CardSpec::requires_spare_energy`、`PlayResult::kRequirementUnmet`）；主菜单新增「遗物图册」（`scenes/relic_gallery_scene`，展示 `combat::StarterPool()` 与 `DropPool()` 共 21 件遗物），删去「游戏设置」入口。
+> - 2.13 规则修订：联机里蓝卡「防御」、绿卡「急救」「重整旗鼓」可点击队友英雄施加给队友，其他辅助牌仍只能对自己使用（`CardSpec::ally_target`、`Target::OnHero(seat)`）；蓝卡「自在极意」新增使用条件——本回合必须有能量留存，打出后至少剩 1 点（`CardSpec::requires_spare_energy`、`PlayResult::kRequirementUnmet`）；主菜单新增「遗物图册」（`scenes/relic_gallery_scene`，展示 `combat::StarterPool()` 与 `DropPool()` 共 20 件遗物），删去「游戏设置」入口。
 > - 2.12 联机复用单机：联机不再使用专用章节与规则，改为两名英雄共玩单机主线第一章：地图、26 张卡牌、敌人、战斗结算、奖励牌、遗物掉落、初始卡组与遗物全部调用单机代码，`combat::Battle` 扩展为双座位（各自手牌、能量、遗物、回合），`Enemy::TakeTurn` 接受全体英雄。旧联机代码留存在不提交的 archive/coop-legacy/。
 > - 2.11 规则修订：联机岔路自由选路；洞穴蝙蝠、孢子花改为普通怪；毒刃改名「巫毒」（2伤×n 中毒）；中毒改为每回合攻击 -2、持续 2 回合，灼烧改为每回合扣 2 血、持续 2 回合；飞行怪改为每回合获得飞行层数，每次受攻击伤害减半并消耗 1 层，归零即失去飞行、眩晕并打断意图（蝙蝠 1 层，火龙 3 层）；猎网改为 1 费灰色消耗牌，可在商店购买，效果为清空飞行怪的飞行状态；猎人卡组中的猎网换成巫毒；刺客改为武者（70 血，5 打击 3 防御 七伤拳 自在极意），专属遗物改为「气沉丹田」（剩余能量下回合转为 2 倍力量）。
 > 代码标准与命名遵循 `AGENTS.md` 指向的 Google C++ Style Guide（C++17）。所有新代码放在 `sts` 命名空间下，文件后缀 `.cc`/`.h`。
@@ -130,7 +131,7 @@ class Combatant {
 - 所有扣生命都走私有的 `LoseHp`，同时累加 `total_hp_lost_`（实际失血，与回复无关），供「复仇」「血之契约」读取。
 - 眩晕持续到对手的下一个回合结束（`TickStunEndOfOpponentTurn`，刚施加的第一次不扣）。专注持续自己的两个回合。
 - 再生在自己回合结束时回复层数点生命（不超过上限），再减 1 层。
-- 心流（`EnableFlow` / `ResolveFlow`）：记录出牌数；回合结束时出牌数没有增加，就给自己 `dodge_next_attack_`，下一次受到的攻击被完全闪避。
+- 心流（`EnableFlow` / `ResolveFlow`）：2.16 起不再比较出牌数；回合结束时只要心流仍在就给自己 `dodge_next_attack_`，下一次受到的攻击被完全闪避。
 - `ClearTurnEffects` 清除只持续到下一回合的防御效果；`ClearNegativeStatuses` 清除所有负面状态（重整旗鼓）；`ClearStatuses` 在整场战斗结算时清空全部状态。
 
 ### 2.2 `Hero`——英雄（`combat/hero.h/.cc`）
@@ -214,7 +215,7 @@ class Enemy : public Combatant {
 
 **敌人标签**：主标签 `EnemyTag { kMinion, kNormal, kElite, kBoss }`（杂鱼怪、普通怪、精英怪、Boss怪），`TagName` 给中文名，`GoldForTag` 给金币权重 1 / 2 / 5 / 20。另有两个附加标签：飞行怪（`flying`）和特攻怪（`special_attacker`），`TagLine(spec)` 把它们连成「【Boss怪】【飞行怪】【特攻怪】」。`MakeEnemy` 把这些设到 `Enemy` 上。
 
-**飞行怪（2.11 重做）**：飞行是可消耗的防御资源，不再随机闪避。`EnemySpec::flying_layers` 给出每回合层数（洞穴蝙蝠 1，火龙 3），`Battle::BeginPlayerTurn` 与开战时对存活敌人调 `Enemy::RefillFlying()` 补满层数。攻击结算到 `Combatant::ResolveDamage` 时调用虚函数 `OnIncomingAttack(int* damage)`，`Enemy` 的覆写：若 `flying_layers_ > 0`，伤害减半（`*damage /= 2`）、层数减 1，结果记入 `DamageResult` 的 `flight_halved` / `flight_broken` / `flight_layers`；层数归零时立刻调用 `AddStun(1)` 并置 `flight_interrupted_ = true`，`TakeTurn` 见到该标记就跳过本回合的 `ExecuteIntent`（日志「飞行被打断，眩晕，本次行动被取消」）。`Enemy::BreakFlying()` 用于猎网：清空层数、眩晕并打断意图。飞行的减伤在力量、易伤等修正之后、护盾之前。旧的 TryDodgeAttack / DodgedByFlyer 与 `ignores_flying_dodge` 字段已删除；`Battle::TryPlayCard` 比较出牌前后每个敌人的 `dodges()`，把「X 闪避了「卡名」！」放进反馈行。
+**飞行怪（2.11 重做）**：飞行是可消耗的防御资源，不再随机闪避。`EnemySpec::flying_layers` 给出每回合层数（洞穴蝙蝠 1，火龙 3），`Battle::BeginPlayerTurn` 与开战时对存活敌人调 `Enemy::RefillFlying()` 补满层数。攻击结算到 `Combatant::ResolveDamage` 时调用虚函数 `OnIncomingAttack(int* damage)`，`Enemy` 的覆写：若 `flying_layers_ > 0`，伤害减半（`*damage /= 2`）、层数减 1，结果记入 `DamageResult` 的 `flight_halved` / `flight_broken` / `flight_layers`；层数归零时只调用 `AddStun(1)`（2.16 起不再取消意图）。`Enemy::BreakFlying()` 仅用于猎网：清空层数、眩晕并置 `flight_interrupted_ = true`，`TakeTurn` 见到该标记就跳过本回合的 `ExecuteIntent`（日志「被猎网击落，眩晕，意图已取消，本次行动被取消」）；`Enemy::intent_cancelled()` 在冰冻或 `flight_interrupted_` 时返回 true，界面据此显示「意图：已取消」。飞行的减伤在力量、易伤等修正之后、护盾之前。旧的 TryDodgeAttack / DodgedByFlyer 与 `ignores_flying_dodge` 字段已删除；`Battle::TryPlayCard` 比较出牌前后每个敌人的 `dodges()`，把「X 闪避了「卡名」！」放进反馈行。
 
 **死亡分裂**：`EnemySpec::on_death` 列出敌人被击败后补位的新敌人（史莱姆之王分成两个史莱姆，它们的 `on_death` 为空，不再分裂）。`Battle::SpawnReplacements` 造出它们、写日志、规划意图；`RemoveDeadEnemies` 把它们放在死者原来的位置，`RunEnemyPhase` 里被毒死的敌人也一样，但新敌人在当前敌人阶段不行动。有分裂体时战斗不会胜利。
 
@@ -524,7 +525,7 @@ std::string AllowedEnemyHint(LevelType type);                // 节点设置页�
 | `slime` | 史莱姆 | 普通怪 | `kSlime` | 15 | 6 | |
 | `small_slime` | 小史莱姆 | 杂鱼怪 | `kSlime` | 8 | 4 | |
 | `shellback` | 甲壳虫 | 普通怪 | `kShellback` | 18 | 4 | 防御 6 |
-| `bat` | 洞穴蝙蝠 | 普通怪、飞行怪 | `kBat`（同 `Slime`） | 15 | 7 | 每回合飞行 1 层，受攻击伤害减半；层数用尽眩晕并打断意图 |
+| `bat` | 洞穴蝙蝠 | 普通怪、飞行怪 | `kBat`（同 `Slime`） | 15 | 7 | 每回合飞行 1 层，受攻击伤害减半；层数用尽眩晕但保留意图，猎网可取消意图 |
 | `sporeling` | 孢子花 | 普通怪、特攻怪 | `kSporeling` | 12 | 5 | 毒攻 5，打掉生命时使英雄中毒 2 回合（每回合攻击 -2） |
 | `stone_guard` | 半兽人 | 精英怪 | `kOrc` | 40 | 8 | 攻击 8、防御 5、重击 12 并眩晕 |
 | `slime_king` | 史莱姆之王 | 精英怪 | `kSlimeKing`（同 `Slime`） | 50 | 8 | 被击败后分裂成 2 个史莱姆 |
@@ -754,12 +755,12 @@ class CardCatalog {
 | 1 | 冲击（`impact`，红） | 手牌数×2伤 |
 | 1 | 背水一战（`last_stand`，红） | 6伤，生命低于 20% 时 12伤 |
 | 2 | 重击、劈砍、盾击、雷击、七伤拳（红） | 8伤 眩晕、6伤×2（目标及其身后）、8防 4伤、4伤×n（所有敌人）、12伤 自伤4 |
-| 1 | 猎网（`hunting_net`，灰） | 清除飞行状态（清空所有飞行怪的飞行层数，使其眩晕并打断当前意图；商店可买，使用后消耗） |
+| 1 | 猎网（`hunting_net`，灰） | 清除飞行状态（清空所有飞行怪的飞行层数，使其眩晕并取消当前意图；商店可买，使用后消耗） |
 | 2 | 茹毛饮血（`blood_feast`，红） | 4伤 回4血 回1能量 |
 | 2 | 复仇（`revenge`，红） | 伤害 = 上回合实际失血 |
-| 2 | 自在极意（`ultra_instinct`，蓝） | 5防 心流（已降为 2 费） |
+| 2 | 自在极意（`ultra_instinct`，蓝） | 5防 心流（2 费；打出后至少剩 1 点能量；回合结束必定闪避下一次攻击） |
 | 2 | 藤甲（`rattan_armor`，灰） | 10防 荆棘（火攻扣血时脱落） |
-| 2 | 血之契约（`blood_pact`，灰） | 回复上回合实际失血 |
+| 2 | 血之契约（`blood_pact`，灰） | 0 费，回复上回合实际失血；商店 10 金币 |
 | 3 | 铜墙铁壁（`iron_wall`，蓝） | 20防 固守（下回合保留剩余格挡，仅禁用主动牌） |
 | 3 | 全神贯注（`focus`，红） | 9伤 专注 |
 | 3 | 金钟罩（`golden_bell`，灰） | 无敌：下一回合内无视所有伤害 |
@@ -825,7 +826,7 @@ class RelicManager {                              // 玩家已装备的遗物，
 };
 ```
 
-管理器按 `priority`（小的先）触发各事件。5 件初始遗物各是一个子类：余烬护符（开战 +5 护盾）、熔火徽章（每回合首次打出主动牌 +2 护盾）、武者专属「气沉丹田」（`QiDanTian`，`RelicId::kQiDanTian = 6`；`OnTurnEnd` 时把剩余 x 点能量转为 `AddStrength(2 * x)`，力量累积到后续回合）、旧「淬毒獠牙」（仍保留但不再作为初始遗物：每回合首次施毒多 1 回合）、星辉水晶（每场首次打出技能牌或施加冰冻、灼烧 +1 能量）、森林之心（胜利回 3 点生命）。15 件掉落遗物共用一个按 `RelicId` 分支的类，分七类：
+管理器按 `priority`（小的先）触发各事件。5 件初始遗物各是一个子类：余烬护符（开战 +5 护盾）、熔火徽章（每回合首次打出主动牌 +2 护盾）、武者专属「气沉丹田」（`QiDanTian`，`RelicId::kQiDanTian = 6`；`OnTurnEnd` 时把剩余 x 点能量转为 `AddStrength(2 * x)`，力量累积到后续回合）、星辉水晶（每场首次打出技能牌或施加冰冻、灼烧 +1 能量）、森林之心（胜利回 3 点生命）；旧「淬毒獠牙」已于 2.16 删除。15 件掉落遗物共用一个按 `RelicId` 分支的类，分七类：
 
 | 类别 | 遗物（稀有度） |
 | --- | --- |
@@ -837,11 +838,11 @@ class RelicManager {                              // 玩家已装备的遗物，
 | 金币 | 铜铃钱袋（普通，每场胜利 +2 金币） |
 | 地图 | 岔路罗盘（稀有，战胜多出口关卡回 3 点生命） |
 
-**获得方式**（`Run::AwardRelic(high_tier)`）：精英胜利走低档，Boss 胜利和金宝箱走高档；候选是还没有的掉落遗物，权重按稀有度（低档 普通 6 / 稀有 3 / 传说 1，高档 1 / 4 / 8），符合英雄偏好类别（战士进攻、护卫防御、刺客抽牌、法师能量、猎人血量）的权重翻倍；全部集齐时返回空，界面显示「已集齐」。
+**获得方式**（`Run::AwardRelic`）：精英胜利走低档，Boss 胜利走高档；候选是还没有的掉落遗物，权重按稀有度（低档 普通 6 / 稀有 3 / 传说 1，高档 1 / 4 / 8），符合英雄偏好类别（战士进攻、护卫防御、刺客抽牌、法师能量、猎人血量）的权重翻倍；宝箱传入 `rarity`（`run::ChestRelicRarity`：木→普通、铁→稀有、金→传说），只从同档次的未获得遗物中等概率抽取；全部集齐或该档次已抽完时返回空，界面显示「已集齐」。
 
-**宝箱**：`OpenChest` 发金币（木 3–6、铁 6–10、金 10–16）；木宝箱 30% 概率出遗物，铁、金宝箱必出遗物；结算后立即完成该节点并存档，结果由 `ShowChestReward` 场景显示。
+**宝箱**：`OpenChest` 发金币（木 3–6、铁 6–10、金 10–16）并必定从对应档次（木普通 / 铁稀有 / 金传说）随机抽取一件遗物；结算后立即完成该节点并存档，结果由 `ShowChestReward` 场景显示。
 
-**商店上架**：`NodeDef::shop_stock`（`std::bitset<7>`，位序即 `ShopItem` 的值，新增 `kHuntingNet = 6` 猎网 10 金币，买下后加入牌组）记录这家商店卖什么，旧地图全部上架；文件里写成 7 位 `shop_stock=0101011`，读到旧的 6 位串时把缺少的猎网补为已上架。`Buy` 前先 `ShopOffers` 检查；节点设置页的商店面板用七个按钮切换上架。商店可反复进入，点地图上的「下一关」（`AdvanceShop`）才算结束购物。
+**商店上架**：`NodeDef::shop_stock`（`std::bitset<8>`，位序即 `ShopItem` 的值，`kHuntingNet = 6` 猎网 10 金币，`kBloodPact = 7` 血之契约 10 金币，买下后加入牌组）记录这家商店卖什么，旧地图全部上架；文件里写成 8 位 `shop_stock=01010111`，读到更短的旧串时把缺少的商品补为已上架。`Buy` 前先 `ShopOffers` 检查；节点设置页的商店面板用八个按钮切换上架。商店可反复进入，点地图上的「下一关」（`AdvanceShop`）才算结束购物。
 
 ### 2.16 单机存档（`run::Run::Checkpoint/Restore`、`scenes/session.cc`，2.9）
 
@@ -934,7 +935,7 @@ class RelicManager {                              // 玩家已装备的遗物，
 **`EndPlayerTurn()`**
 
 1. 仅当 `phase_ == kPlayerTurn` 且不在等待重抽时才继续。
-2. `FinishPlayerActionPhase()`：整手牌弃掉；再生结算；心流结算（出牌数与出心流时相同才获得下一次闪避）；英雄的虚弱、脆弱、专注各减一层；`BeginDefensePhase()` 让敌人阶段新加的易伤不在本阶段结束时被扣。
+2. `FinishPlayerActionPhase()`：整手牌弃掉；再生结算；心流结算（心流存在即获得下一次闪避）；英雄的虚弱、脆弱、专注各减一层；`BeginDefensePhase()` 让敌人阶段新加的易伤不在本阶段结束时被扣。
 3. `RunEnemyPhase()`：`phase_ = kEnemyTurn`，按 `enemies_` 顺序依次 `TakeTurn(hero_, log_)`。英雄死亡 → `kDefeat`，后面的敌人不再行动。行动中被毒或烧死的敌人当场移除。敌人全灭 → `kVictory`。
 4. 之后英雄的易伤减一层；每个敌人的眩晕推进一步（`TickStunEndOfOpponentTurn`）并 `ChooseNextIntent`。
 5. 战斗没有结束则进入 `BeginPlayerTurn()`。

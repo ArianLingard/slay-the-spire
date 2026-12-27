@@ -66,18 +66,6 @@ void MoltenBadge::OnTurnStart(Hero&, BattleLog&) {
   used_ = false;
 }
 
-const RelicInfo VenomFang::kInfo{
-    RelicId::kVenomFang, RelicCategory::kAttack, RelicRarity::kCommon,
-    "淬毒獠牙", "每回合首次成功施毒时，给第一个中毒的存活敌人额外施加1层中毒", true, 10};
-
-const RelicInfo& VenomFang::info() const {
-  return kInfo;
-}
-
-void VenomFang::OnTurnStart(Hero&, BattleLog&) {
-  used_ = false;
-}
-
 const RelicInfo StarCrystal::kInfo{
     RelicId::kStarCrystal, RelicCategory::kEnergy, RelicRarity::kCommon,
     "星辉水晶", "每场首次打出技能牌或施加冰冻、灼烧时获得1点能量", true, 10};
@@ -126,16 +114,6 @@ void MoltenBadge::OnCardPlayed(const RelicCardEvent& event, Hero& hero,
           std::to_string(hero.block()) + "）");
 }
 
-void VenomFang::OnCardPlayed(const RelicCardEvent& event, Hero&,
-                             BattleLog& log) {
-  if (used_ || !event.poisoned || !event.poisoned->IsAlive()) return;
-  used_ = true;
-  event.poisoned->AddPoison(1);
-  log.Add("[遗物] " + Name() + "：" + event.poisoned->name() +
-          "额外中毒1层（当前" + std::to_string(event.poisoned->poison()) +
-          "层）");
-}
-
 void StarCrystal::OnCardPlayed(const RelicCardEvent& event, Hero& hero,
                                BattleLog& log) {
   if (used_ || (event.kind != CardKind::kSkill && !event.applied_element)) {
@@ -160,7 +138,6 @@ const std::vector<RelicInfo>& StarterPool() {
     std::vector<RelicInfo> items;
     items.push_back(EmberCharm().info());
     items.push_back(MoltenBadge().info());
-    items.push_back(VenomFang().info());
     items.push_back(StarCrystal().info());
     items.push_back(ForestHeart().info());
     items.push_back(QiDanTian().info());

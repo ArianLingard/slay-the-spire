@@ -222,16 +222,23 @@ std::vector<RewardCard> RollRewardCards(
   return result;
 }
 
-std::optional<combat::RelicInfo> AwardRelic(combat::RelicManager& relics,
-                                            std::vector<combat::RelicId>* drops,
-                                            int hero_slot, bool high_tier,
-                                            std::mt19937& rng) {
+std::optional<combat::RelicInfo> AwardRelic(
+    combat::RelicManager& relics, std::vector<combat::RelicId>* drops,
+    int hero_slot, bool high_tier, std::mt19937& rng,
+    std::optional<combat::RelicRarity> rarity) {
   using combat::RelicCategory;
   using combat::RelicRarity;
   std::vector<const combat::RelicInfo*> candidates;
   std::vector<int> weights;
   for (const auto& info : combat::DropPool()) {
     if (relics.HasRelic(info.id)) continue;
+    if (rarity.has_value()) {
+      // 宝箱按档次抽取：只从同档次的未获得遗物里等概率随机。
+      if (info.rarity != *rarity) continue;
+      candidates.push_back(&info);
+      weights.push_back(1);
+      continue;
+    }
     int weight = high_tier ? 1 : 6;
     if (info.rarity == RelicRarity::kRare) weight = high_tier ? 4 : 3;
     if (info.rarity == RelicRarity::kLegendary) weight = high_tier ? 8 : 1;
@@ -252,6 +259,19 @@ std::optional<combat::RelicInfo> AwardRelic(combat::RelicManager& relics,
   return info;
 }
 
+combat::RelicRarity ChestRelicRarity(sandbox::ChestTemplate type) {
+  using sandbox::ChestTemplate;
+  switch (type) {
+    case ChestTemplate::kWooden:
+      return combat::RelicRarity::kCommon;
+    case ChestTemplate::kIron:
+      return combat::RelicRarity::kRare;
+    case ChestTemplate::kGolden:
+      return combat::RelicRarity::kLegendary;
+  }
+  return combat::RelicRarity::kCommon;
+}
+
 int RollChestGold(sandbox::ChestTemplate type, std::mt19937& rng) {
   int low = 3;
   int high = 6;
@@ -265,9 +285,10 @@ int RollChestGold(sandbox::ChestTemplate type, std::mt19937& rng) {
   return std::uniform_int_distribution<int>(low, high)(rng);
 }
 
-bool ChestYieldsRelic(sandbox::ChestTemplate type, std::mt19937& rng) {
-  return type != sandbox::ChestTemplate::kWooden ||
-         std::bernoulli_distribution(0.30)(rng);
+bool ChestYieldsRelic(sandbox::ChestTemplate /*type*/,
+                      std::mt19937& /*rng*/) {
+  // 三种宝箱各对应一个遗物档次，打开即从该档次随机抽取一件。
+  return true;
 }
 
 std::vector<CardSpec> DeckRecipeForHero(const HeroTemplate& hero) {
@@ -530,11 +551,8 @@ std::optional<ChestReward> Run::OpenChest(int id) {
 
   const int coins = std::uniform_int_distribution<int>(low, high)(rng_);
   ChestReward reward{node.chest, coins, std::nullopt};
-  if (node.chest != ChestTemplate::kWooden ||
-      std::bernoulli_distribution(0.30)(rng_)) {
-    reward.relic = AwardRelic(node.chest == ChestTemplate::kGolden);
-    reward.pool_empty = !reward.relic.has_value();
-  }
+  reward.relic = AwardRelic(false, ChestRelicRarity(node.chest));
+  reward.pool_empty = !reward.relic.has_value();
   gold_ += coins;
   rewards_.clear();
   CompleteLevel(id);
@@ -564,6 +582,7 @@ int ShopPrice(ShopItem item) {
       return 4;
     case ShopItem::kGoldenBell:
     case ShopItem::kHuntingNet:
+    case ShopItem::kBloodPact:
       return 10;
   }
   return 0;
@@ -585,6 +604,8 @@ const char* ShopItemName(ShopItem item) {
       return "金钟罩";
     case ShopItem::kHuntingNet:
       return "猎网";
+    case ShopItem::kBloodPact:
+      return "血之契约";
   }
   return "";
 }
@@ -698,6 +719,10 @@ PurchaseResult Run::Buy(ShopItem item) {
       AddCatalogCard("hunting_net");
       result.message = "买下「猎网」，已加入牌组";
       break;
+    case ShopItem::kBloodPact:
+      AddCatalogCard("blood_pact");
+      result.message = "买下「血之契约」，已加入牌组";
+      break;
   }
   gold_ -= price;
   result.ok = true;
@@ -731,8 +756,10 @@ void Run::CompleteLevel(int id) {
 }
 
 // 每件候选遗物有自己的权重。同职业偏好的类别权重翻倍
-std::optional<combat::RelicInfo> Run::AwardRelic(bool high_tier) {
-  return run::AwardRelic(relics_, &drops_, hero_slot_, high_tier, rng_);
+std::optional<combat::RelicInfo> Run::AwardRelic(
+    bool high_tier, std::optional<combat::RelicRarity> rarity) {
+  return run::AwardRelic(relics_, &drops_, hero_slot_, high_tier, rng_,
+                         rarity);
 }
 
 const Settlement* Run::Settle() {

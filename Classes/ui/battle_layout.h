@@ -42,8 +42,9 @@ inline constexpr float kNoteMinWidth = 150.0f;
 inline constexpr float kNoteMaxWidth = 280.0f;
 inline constexpr float kNoteRaise = 150.0f;
 
-// "意图：攻击 6" / "意图：防御 5"。
-std::string IntentText(const combat::Intent& intent);
+// "意图：攻击 6" / "意图：防御 5"；敌人被冰冻或被猎网击落导致意图取消时
+// 显示 "意图：已取消（冰冻）" / "意图：已取消（被击落）"。
+std::string IntentText(const combat::Enemy& enemy);
 
 // "力量 2    易伤 2    中毒 3" 之类的状态文字；没有状态时为空。
 std::string StatusText(const combat::Combatant& unit);

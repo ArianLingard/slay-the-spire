@@ -214,8 +214,8 @@ std::string DescribeAction(const combat::EnemySpec& spec) {
   }
   if (spec.flying) {
     text += "。飞行：每回合开局获得 " + std::to_string(spec.flying_layers) +
-            " 层，每次受到攻击伤害减半并消耗 1 层；层数归零时飞行取消，"
-            "敌人眩晕且当前意图被打断";
+            " 层，每次受到攻击伤害减半并消耗 1 层；层数归零时飞行取消并"
+            "眩晕（意图保留），只有猎网能清除飞行并取消意图";
   }
   return text;
 }

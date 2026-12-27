@@ -12,7 +12,10 @@
 
 namespace sts::ui {
 
-std::string IntentText(const combat::Intent& intent) {
+std::string IntentText(const combat::Enemy& enemy) {
+  if (enemy.knocked_down()) return "意图：已取消（被击落）";
+  if (enemy.freeze() > 0) return "意图：已取消（冰冻）";
+  const combat::Intent& intent = enemy.intent();
   switch (intent.kind) {
     case combat::IntentKind::kAttack:
       // A special attack names itself instead of the plain "attack".
@@ -142,7 +145,7 @@ void BuildEnemyRow(cocos2d::Node* layer, const combat::Battle& battle,
                  ? TargetZone::Mode::kValidTarget
                  : TargetZone::Mode::kInvalidTarget;
     }
-    std::string status = IntentText(enemy.intent());
+    std::string status = IntentText(enemy);
     const std::string marks = StatusText(enemy);
     if (!marks.empty()) {
       status += "\n" + marks;

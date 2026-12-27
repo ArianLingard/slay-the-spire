@@ -160,7 +160,8 @@ class Combatant {
   void AddStun(int turns);
   // Focus: +3 damage per hit for two of the owner's turns.
   void AddFocus(int turns);
-  // Flow: if no more cards are played this turn, dodge the next attack.
+  // Flow: at the end of this turn dodge the next attack (regardless of any
+  // later cards played this turn).
   void EnableFlow(int cards_played_this_turn);
   // Called at the end of the turn; returns true when the dodge was granted.
   bool ResolveFlow(int cards_played_this_turn);

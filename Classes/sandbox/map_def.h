@@ -14,8 +14,9 @@ namespace sts::sandbox {
 enum class ShopItem {
   kHealPotion = 0, kStrengthPotion = 1, kMagicPotion = 2,
   kRattanArmor = 3, kAdrenaline = 4, kGoldenBell = 5, kHuntingNet = 6,
+  kBloodPact = 7,
 };
-using ShopStock = std::bitset<7>;
+using ShopStock = std::bitset<8>;
 
 enum class LevelType {
   kNormalBattle,

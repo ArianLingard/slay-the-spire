@@ -112,9 +112,15 @@ class Enemy : public Combatant {
       flying_layers_ = flying_max_;
     }
   }
-  // Clears the flying state at once: stuns the enemy and interrupts the
-  // intent it had planned for this turn. Returns false when not flying.
+  // Clears the flying state at once (the hunting net): stuns the enemy and
+  // cancels the intent it had planned for this turn. Breaking flying by
+  // attacks only stuns and keeps the intent. Returns false when not flying.
   bool BreakFlying();
+  // True while the enemy's next action is cancelled: frozen (skips its next
+  // action) or knocked down by the hunting net. The UI shows "意图：已取消".
+  bool intent_cancelled() const { return freeze() > 0 || flight_interrupted_; }
+  // True when the hunting net knocked this enemy down and cancelled its intent.
+  bool knocked_down() const { return flight_interrupted_; }
   bool special_attacker() const { return special_attacker_; }
   void set_special_attacker(bool special) { special_attacker_ = special; }
   // The enemies that appear when this one is defeated.

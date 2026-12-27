@@ -310,17 +310,15 @@ void Game::ResolveChest(int level) {
   gold_earned_ = coins;
   relic_rewards_ = {std::nullopt, std::nullopt};
   Log("打开" + node->title + "，获得 " + std::to_string(coins) + " 金币");
-  if (run::ChestYieldsRelic(type, rng_)) {
-    for (int i = 0; i < 2; ++i) {
-      Member& m = *members_[i];
-      const std::optional<combat::RelicInfo> relic = run::AwardRelic(
-          m.relics, &m.drops, m.hero_slot,
-          type == sandbox::ChestTemplate::kGolden, rng_);
-      relic_rewards_[i] = relic;
-      if (relic) {
-        Log(std::string(i ? "队友" : "房主") + " 获得遗物「" + relic->name +
-            "」");
-      }
+  for (int i = 0; i < 2; ++i) {
+    Member& m = *members_[i];
+    const std::optional<combat::RelicInfo> relic = run::AwardRelic(
+        m.relics, &m.drops, m.hero_slot, false, rng_,
+        run::ChestRelicRarity(type));
+    relic_rewards_[i] = relic;
+    if (relic) {
+      Log(std::string(i ? "队友" : "房主") + " 获得遗物「" + relic->name +
+          "」");
     }
   }
   CompleteLevel(level);

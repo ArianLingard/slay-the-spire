@@ -18,10 +18,10 @@ namespace sts::combat
 enum class RelicId
 {
     kEmberCharm = 1,
-    kMoltenBadge,
-    kVenomFang,
-    kStarCrystal,
-    kForestHeart,
+    kMoltenBadge = 2,
+    // 3 原为已删除的淬毒獠牙，编号保留不复用
+    kStarCrystal = 4,
+    kForestHeart = 5,
     kQiDanTian = 6,
     // 存档使用这些编号，新增时不要重排
     kDawnCell = 101,
@@ -101,7 +101,7 @@ class Relic
 
 // 掉落池不含初始遗物，未知编号返回空指针
 const std::vector<RelicInfo>& DropPool();
-// 初始遗物池（五名预设英雄的专属遗物与淬毒獠牙），供遗物图册展示。
+// 初始遗物池（五名预设英雄的专属遗物），供遗物图册展示。
 const std::vector<RelicInfo>& StarterPool();
 std::unique_ptr<Relic> MakeDropRelic(RelicId id);
 
@@ -119,18 +119,6 @@ class EmberCharm final : public Relic
 
 // 熔火徽章
 class MoltenBadge final : public Relic {
- public:
-  const RelicInfo& info() const override;
-  void OnTurnStart(Hero&, BattleLog&) override;
-  void OnCardPlayed(const RelicCardEvent& event, Hero& hero, BattleLog& log) override;
-
- private:
-  static const RelicInfo kInfo;
-  bool used_ = false;
-};
-
-// 淬毒獠牙
-class VenomFang final : public Relic {
  public:
   const RelicInfo& info() const override;
   void OnTurnStart(Hero&, BattleLog&) override;

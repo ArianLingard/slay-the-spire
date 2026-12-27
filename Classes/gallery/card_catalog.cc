@@ -56,7 +56,7 @@ std::vector<CardEntry> BuildEntries() {
        "9伤 专注（造成 9 点伤害；接下来 2 回合伤害 +3）", 9},
       {"ultra_instinct", CardKind::kPassive, "自在极意", 2, "5防 心流",
        "5防 心流（需要本回合还有能量留存：打出后至少剩 1 点能量；获得 5 点"
-       "格挡；若此回合不再行动，则下一回合 100% 闪避第一次攻击）",
+       "格挡；下一回合 100% 闪避第一次攻击）",
        0, 1, 5},
       {"rattan_armor", CardKind::kConsumable, "藤甲", 2, "10防 荆棘",
        "10防 荆棘（获得 10 点格挡；被击打时对攻击者造成 2 点伤害；遇到火属性"
@@ -65,7 +65,7 @@ std::vector<CardEntry> BuildEntries() {
       {"adrenaline", CardKind::kConsumable, "肾上腺素", 0, "回满能量",
        "回满能量（能量恢复到上限；使用后消耗）"},
       {"hunting_net", CardKind::kConsumable, "猎网", 1, "清除飞行状态",
-       "清除飞行状态（清空所有飞行怪的飞行层数，使它们眩晕并打断当前意图；"
+       "清除飞行状态（清空所有飞行怪的飞行层数，使它们眩晕并取消当前意图；"
        "使用后消耗）"},
       {"blood_feast", CardKind::kActive, "茹毛饮血", 2, "4伤 回4血 回1能量",
        "4伤 回4血 回1能量（造成 4 点伤害，恢复 4 点生命，获得 1 点能量）",
@@ -78,7 +78,7 @@ std::vector<CardEntry> BuildEntries() {
        "对选定敌人造成 6 点伤害。生命低于上限的 20% 时改为 12 点。", 6},
       {"revenge", CardKind::kActive, "复仇", 2, "上轮失血转伤",
        "对选定敌人造成等于上回合实际失血总量的伤害。首回合为 0。"},
-      {"blood_pact", CardKind::kConsumable, "血之契约", 2, "回复上轮失血",
+      {"blood_pact", CardKind::kConsumable, "血之契约", 0, "回复上轮失血",
        "恢复上回合实际失去的全部生命，不超过生命上限。首回合为 0，使用后消耗。"},
   };
   // Effects that do not fit the numeric columns above are attached by id,
