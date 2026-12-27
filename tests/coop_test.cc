@@ -16,7 +16,7 @@ using sts::coop::Room;
 
 namespace {
 
-// 测试用的可游玩地图（单机主线第一章），协同开局时由房主选定。
+// 测试用的可游玩地图（单机主线），协同开局时由房主选定。
 sts::sandbox::MapDef TestMap() { return sts::sandbox::MapLibrary::CreateChapter(); }
 
 // 用当前行动方把能打的手牌都打出去，然后结束行动。
@@ -110,7 +110,7 @@ void TestGameUsesSinglePlayerRules() {
   assert(!game.Apply(0, Game::LevelCommand(0)));
   assert(game.SelectMap(TestMap()));
   assert(game.phase() == GamePhase::kMap);
-  // 第一章第 1 层只有浅滩哨卡。
+  // 主线第 1 层只有浅滩哨卡。
   assert(game.available_levels() == std::vector<int>({0}));
   assert(game.Apply(0, Game::LevelCommand(0)));
   assert(game.phase() == GamePhase::kBattle);
