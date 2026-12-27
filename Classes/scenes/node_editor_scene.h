@@ -16,7 +16,6 @@ namespace sts::scenes {
 //                  added, replaced and deleted;
 //   chest        - a chest template;
 //   shop         - the items sold at this node;
-//   event        - a description (typed).
 // Every change is saved at once.
 class NodeEditorScene : public RebuildableScene {
  public:
@@ -34,7 +33,6 @@ class NodeEditorScene : public RebuildableScene {
   void BuildBattlePanel(sandbox::NodeDef* node);
   void BuildChestPanel(sandbox::NodeDef* node);
   void BuildShopPanel(const sandbox::NodeDef& level);
-  void BuildEventPanel(sandbox::NodeDef* node);
   // Shows the list of catalog enemies. `replace_index` is the position of
   // the enemy to replace, or -1 to add a new one.
   void ShowEnemyPicker(int replace_index);

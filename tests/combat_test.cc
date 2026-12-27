@@ -1328,6 +1328,10 @@ void TestLibraryRoundTrip() {
   const int id = library.AddMap("含 \\ 特殊\n字符=的地图");
   MapDef* map = library.FindMutable(id);
   const int event = map->AddNode("事件\n第二行", 2);
+  CHECK(sts::sandbox::kLevelTypeCount == 5);
+  for (int i = 0; i < sts::sandbox::kLevelTypeCount; ++i) {
+    CHECK(sts::sandbox::LevelTypeAt(i) != LevelType::kEvent);
+  }
   map->FindMutable(event)->type = LevelType::kEvent;
   map->FindMutable(event)->layout_y = 173;
   map->FindMutable(event)->text = "描述 = 带\\和\n换行";

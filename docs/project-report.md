@@ -101,7 +101,7 @@
 | `HeroTemplate` / `hero_roster` | `run/hero_roster.h/.cc` | 5 个预设英雄的属性与卡组编号；`kHeroSlotCount = 5`；自定义英雄以 `card_ids` 覆盖 `deck_id`。 |
 | `CardCatalog` | `gallery/card_catalog.h/.cc` | 26 张卡牌的只读数据表：id、类型、名称、费用、短描述、详情、效果数值与标记（如 `ally_target`、`requires_spare_energy`）；`ToCardSpec` 转成战斗用规格。 |
 | `DeckLibrary` / `PresetDecks` | `gallery/deck_library.h/.cc` | 5 套预设卡组与自定义卡组（`deck_library.txt` 持久化，增删改）。 |
-| `MapDef` / `MapLibrary` | `sandbox/map_def.h/.cc`、`map_library.h/.cc` | 地图是「起点 + 分层节点 + 相邻层有向边」的 DAG；节点类型含普通/精英/Boss 战、休息点（商店）、宝箱、特殊事件；`PlayProblem()` 校验可游玩性；`SerializeMap`/`Parse` 用于存盘与联机同步。 |
+| `MapDef` / `MapLibrary` | `sandbox/map_def.h/.cc`、`map_library.h/.cc` | 地图是「起点 + 分层节点 + 相邻层有向边」的 DAG；节点类型含普通/精英/Boss 战、休息点（商店）、宝箱（旧地图兼容特殊事件）；`PlayProblem()` 校验可游玩性；`SerializeMap`/`Parse` 用于存盘与联机同步。 |
 | `EnemyCatalog` | `sandbox/enemy_catalog.h/.cc` | 敌人图册、敌人卡组（预设阵容）与 `DescribeAction`。 |
 | `coop::Game` | `coop/coop_game.h/.cc` | 双人合作纯逻辑状态机：`GamePhase` 为 `kLobby → kMapSelect → kMap → kBattle → kRewards（或直接 kMap）→ … → kVictory/kDefeat`；`Apply(seat, cmd)` 处理一字节指令，`SelectMap(map)` 选定主线或沙盒地图，`Refusal(seat)` 给出拒绝原因。 |
 | `coop::ViewCodec` | `coop/view_codec.h` | 联机状态快照编解码：固定宽度大端字段，长度上限 4 MB；`Encode` 把房主 `Game` 序列化，`Decode` 解码到全新的 `Game` 后再整体替换，避免半截数据污染当前对局。 |
@@ -416,7 +416,7 @@
 
 - 联机只面向可信局域网，无账号认证、无跨进程存档恢复、两端必须使用同一版本编译。
 - 联机进度保存在房间内存中，关闭游戏或返回主菜单会释放房间；断线时未送达房主的点击需要重做。
-- 商店/休息点、宝箱、特殊事件的交互规则相对简单；部分状态与旧版条件牌只保留底层机制而不在卡池出现。
+- 商店/休息点、宝箱（旧地图兼容特殊事件）的交互规则相对简单；部分状态与旧版条件牌只保留底层机制而不在卡池出现。
 - 卡牌升级、药水、多存档槽、战斗中逐回合存档尚未实现。
 - 云主机无法链接/运行 cocos2d-x 图形程序，界面效果需在本地构建验证。
 

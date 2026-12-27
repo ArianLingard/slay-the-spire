@@ -27,7 +27,7 @@ enum class LevelType {
   kEvent,
 };
 
-inline constexpr int kLevelTypeCount = 6;
+inline constexpr int kLevelTypeCount = 5;
 
 // Returns the type at position `index` (0..kLevelTypeCount-1) in the order
 // the editor lists them.

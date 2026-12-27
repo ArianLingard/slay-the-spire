@@ -17,7 +17,7 @@ namespace {
 
 constexpr LevelType kLevelTypes[kLevelTypeCount] = {
     LevelType::kNormalBattle, LevelType::kEliteBattle, LevelType::kBossBattle,
-    LevelType::kShop,         LevelType::kChest,       LevelType::kEvent};
+    LevelType::kShop,         LevelType::kChest};
 
 constexpr ChestTemplate kChestTemplates[kChestTemplateCount] = {
     ChestTemplate::kWooden, ChestTemplate::kIron, ChestTemplate::kGolden};
@@ -92,6 +92,11 @@ const char* LevelTypeToken(LevelType type) {
 }
 
 bool ParseLevelType(const std::string& token, LevelType* type) {
+  // Preserve existing routes and saved runs without offering new events.
+  if (token == "event") {
+    *type = LevelType::kEvent;
+    return true;
+  }
   // Old map files call the shop "rest".
   if (token == "rest") {
     *type = LevelType::kShop;

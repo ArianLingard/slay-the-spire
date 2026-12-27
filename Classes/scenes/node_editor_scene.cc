@@ -121,14 +121,6 @@ void NodeEditorScene::Rebuild() {
     BuildChestPanel(current);
   } else if (current->type == sandbox::LevelType::kShop) {
     BuildShopPanel(*current);
-  } else {
-    BuildEventPanel(current);
-  }
-  if (current->type == sandbox::LevelType::kChest ||
-      current->type == sandbox::LevelType::kEvent) {
-    ui::AddLabel(content_, "提示：这种关卡暂未实现，游戏中会直接通过",
-                 ui::kSmallFontSize, ui::MutedTextColor(),
-                 cocos2d::Vec2(640.0f, 90.0f));
   }
 }
 
@@ -219,24 +211,6 @@ void NodeEditorScene::BuildChestPanel(sandbox::NodeDef* level) {
           RequestRebuild();
         },
         26.0f);
-  }
-}
-
-void NodeEditorScene::BuildEventPanel(sandbox::NodeDef* level) {
-  ui::AddLeftLabel(content_, "事件描述（最多 80 字，点击输入框后输入）", 26.0f,
-                   ui::TitleColor(), cocos2d::Vec2(kLabelX, kPanelTop));
-  auto* input = ui::TextInput::Create(
-      cocos2d::Size(1000.0f, 130.0f), level->text, "写下这个事件的描述", 80,
-      true, [this](const std::string& value) {
-        sandbox::NodeDef* edited = node();
-        if (edited != nullptr) {
-          edited->text = value;
-          SaveMaps();
-        }
-      });
-  if (input != nullptr) {
-    input->setPosition(640.0f, kPanelTop - 110.0f);
-    content_->addChild(input);
   }
 }
 
