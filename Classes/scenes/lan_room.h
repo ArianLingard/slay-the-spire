@@ -19,6 +19,7 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -111,15 +112,24 @@ class Room {
 
   bool idle() const { return state_ == State::kIdle; }
   bool online() const { return state_ == State::kOnline; }
+  bool waiting() const { return waiting_; }
+  bool can_act() const { return online() && silence_ < 8 && !waiting_; }
+  uint32_t revision() const { return revision_; }
   int seat() const { return seat_; }
   const Game& match() const { return match_; }
   const std::string& status() const { return status_; }
 
   bool can_retry() const { return state_ == State::kClosed; }
 
+  // 仅首次连接失败时允许修改地址，已建立的对局只能回原房间。
+  bool can_edit_address() const {
+    return can_retry() && seat_ == 1 && !established_ && !session_;
+  }
+
   // 房主保留实际对局状态，断线时客端未送达的操作不计入结果。
-  void Retry() {
+  void Retry(const std::string& ip = {}) {
     if (!can_retry()) return;
+    if (can_edit_address() && !ip.empty()) address_ = ip;
     pending_.clear();
     elapsed_ = pulse_ = silence_ = 0;
     input_.clear();
@@ -170,7 +180,7 @@ class Room {
 
   // Only the host executes game rules. One outstanding request per guest.
   bool Act(char cmd) {
-    if (!online() || silence_ >= 8 || waiting_) return false;
+    if (!can_act()) return false;
     if (seat_ == 1) {
       pending_ += 'Q';
       Put(revision_);
@@ -216,13 +226,19 @@ class Room {
     }
     if (state_ == State::kConnecting || state_ == State::kHello || state_ == State::kSync) {
       elapsed_ += dt;
-      if (elapsed_ > (state_ == State::kSync ? 30 : 10))
-        return Fail(state_ == State::kConnecting ? "TCP 连接超时，请检查地址" :
-                    "房间握手或同步超时");
+      if (elapsed_ > (state_ == State::kSync ? 30 : 10)) {
+        if (state_ == State::kConnecting) {
+          return Fail("TCP 超时，请核对 IPv4、房主入站规则和网络隔离");
+        }
+        if (state_ == State::kHello) {
+          return Fail("TCP 已接通，握手超时，请检查双方版本及游戏是否暂停");
+        }
+        return Fail("握手后未收到进度，请检查房主游戏状态");
+      }
     }
     if (state_ == State::kConnecting) {
       const int ready = CheckConnect(socket_);
-      if (ready < 0) return Fail("连接失败，请先建房");
+      if (ready < 0) return Fail("TCP 连接失败，请核对房主 IPv4、监听端口与入站规则");
       if (!ready) return;
       Handshake();
     }
@@ -245,7 +261,9 @@ class Room {
         return;
       }
       if (n <= 0) return Fail("连接中断");
-      if (online() && silence_ >= 8) status_ = "已连接";
+      if (online() && silence_ >= 8) {
+        status_ = waiting_ ? "等待房主确认" : "已连接";
+      }
       silence_ = 0;
       input_.append(buf, n);
       while (Consume()) {}
@@ -274,12 +292,17 @@ class Room {
       Put(revision_);
       Put(static_cast<uint32_t>(bytes.size()));
       pending_ += bytes;
+      Flush();  // 非阻塞发送，未写完的部分留到下一帧。
     } catch (const std::exception&) {
       Fail("房主状态无法编码");
     }
   }
 
   void Handshake() {
+    // 操作与确认都是交互消息，避免小包等待上一次 TCP 确认。
+    int enabled = 1;
+    setsockopt(socket_, IPPROTO_TCP, TCP_NODELAY,
+               reinterpret_cast<const char*>(&enabled), sizeof(enabled));
     elapsed_ = 0;
     state_ = State::kHello;
     status_ = "正在验证房间";
@@ -322,6 +345,7 @@ class Room {
         state_ = State::kSync;
         elapsed_ = 0;
         status_ = "正在接收房主进度";
+        if (!Flush()) return false;
       } else {
         if (peer != (established_ ? session_ : 0))
           return Invalid("等待原队友重新连接");
@@ -363,6 +387,7 @@ class Room {
     revision_ = version;
     if (type != 'S') waiting_ = false;
     Connected();
+    if (waiting_) status_ = "等待房主确认";
     if (type == 'R') status_ = "操作未生效，已同步房主进度";
     return true;
   }
