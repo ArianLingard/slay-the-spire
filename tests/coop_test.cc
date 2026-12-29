@@ -187,6 +187,13 @@ void TestChestAndDefeatAndRematch() {
 
 void TestLobbySelectionAndReady() {
   Game game;
+  for (int slot = 0; slot < sts::run::HeroSlotCount(); ++slot) {
+    assert(game.Apply(0, static_cast<char>('1' + slot)));
+    assert(game.member(0).hero_slot == slot);
+    assert(game.member(0).hero_template.name == sts::run::HeroForSlot(slot).name);
+  }
+  assert(!game.Apply(0, static_cast<char>('1' + sts::run::HeroSlotCount())));
+  game.Reset();
   game.SetSeed(5);
   // 未选英雄时点准备被拒，提示选择英雄。
   assert(!game.Apply(0, 'R'));

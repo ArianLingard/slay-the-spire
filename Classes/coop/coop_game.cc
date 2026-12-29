@@ -11,8 +11,6 @@ namespace sts::coop {
 
 namespace {
 
-constexpr int kHeroChoices = 5;
-
 bool IsBattleNode(const sandbox::NodeDef& node) {
   return sandbox::IsBattleType(node.type);
 }
@@ -114,7 +112,7 @@ bool Game::Apply(int seat, char cmd) {
   Member& me = *members_[seat];
   switch (phase_) {
     case GamePhase::kLobby: {
-      if (cmd >= '1' && cmd <= '0' + kHeroChoices) {
+      if (cmd >= '1' && cmd <= '0' + run::HeroSlotCount()) {
         if (me.ready) return false;
         const int slot = cmd - '1';
         BuildMember(&me, seat, slot);

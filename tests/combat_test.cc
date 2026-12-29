@@ -1775,15 +1775,18 @@ void TestStarterAssignments() {
   const RelicId ids[] = {RelicId::kMoltenBadge, RelicId::kEmberCharm,
                          RelicId::kQiDanTian, RelicId::kStarCrystal,
                          RelicId::kForestHeart};
-  for (int slot = 0; slot < sts::run::kHeroSlotCount; ++slot) {
+  for (int slot = 0; slot < sts::run::HeroSlotCount(); ++slot) {
     Run run(5, slot, DefaultMap());
     auto copy = Run::Restore(run.Checkpoint(), 7);
     CHECK(copy != nullptr);
     if (!copy) return;
-    for (auto id : ids) {
-      CHECK(run.HasRelic(id) == (id == ids[slot]));
-      CHECK(copy->HasRelic(id) == (id == ids[slot]));
-    }
+    const auto relic = sts::run::MakeStarterRelic(slot);
+    CHECK(relic != nullptr);
+    if (!relic) return;
+    CHECK(run.EquippedRelics().size() == 1);
+    CHECK(run.HasRelic(relic->info().id));
+    CHECK(copy->HasRelic(relic->info().id));
+    if (slot < 5) CHECK(relic->info().id == ids[slot]);
   }
   auto custom = HeroForSlot(1);
   custom.max_hp = 42;
@@ -2257,7 +2260,7 @@ void TestRelicRecommendations() {
 
 void TestRewardPreferences() {
   const auto& catalog = sts::gallery::CardCatalog::Default();
-  for (int slot = 0; slot < sts::run::kHeroSlotCount; ++slot) {
+  for (int slot = 0; slot < sts::run::HeroSlotCount(); ++slot) {
     bool recommended = false;
     bool other = false;
     for (int seed = 1; seed <= 24; ++seed) {
@@ -2285,7 +2288,7 @@ void TestRewardPreferences() {
         }
       }
     }
-    CHECK(recommended && other);
+    if (slot < 5) CHECK(recommended && other);
   }
 }
 
@@ -2560,8 +2563,8 @@ void TestStrengthPotionLastsFiveTurns() {
 void TestHeroRoster() {
   const char* const names[] = {"战士", "护卫", "武者", "法师", "猎人"};
   const int max_hp[] = {80, 90, 70, 65, 70};
-  CHECK(sts::run::kHeroSlotCount == 5);
-  for (int slot = 0; slot < sts::run::kHeroSlotCount; ++slot) {
+  CHECK(sts::run::HeroSlotCount() >= 5);
+  for (int slot = 0; slot < 5; ++slot) {
     const sts::run::HeroTemplate hero = HeroForSlot(slot);
     CHECK(hero.name == names[slot]);
     CHECK(hero.max_hp == max_hp[slot]);
@@ -2576,11 +2579,18 @@ void TestHeroRoster() {
 
 void TestPresetDecksMatchHeroes() {
   const auto& decks = sts::gallery::PresetDecks();
-  CHECK(decks.size() == 5);
+  CHECK(decks.size() == static_cast<std::size_t>(sts::run::HeroSlotCount()));
+  std::set<int> ids;
   for (std::size_t i = 0; i < decks.size(); ++i) {
-    CHECK(decks[i].id == static_cast<int>(i) + 1);
+    CHECK(ids.insert(decks[i].id).second);
     CHECK(decks[i].name == HeroForSlot(static_cast<int>(i)).name);
-    CHECK(decks[i].card_ids.size() == 10);
+    CHECK(!decks[i].card_ids.empty());
+    const auto hero = HeroForSlot(static_cast<int>(i));
+    CHECK(hero.deck_id == decks[i].id);
+    for (const auto& id : decks[i].card_ids) {
+      CHECK(sts::gallery::CardCatalog::Default().Find(id) != nullptr);
+    }
+    CHECK(DeckRecipeForHero(hero).size() == decks[i].card_ids.size());
   }
 }
 

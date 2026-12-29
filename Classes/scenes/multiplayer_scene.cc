@@ -164,7 +164,7 @@ bool MultiplayerScene::Init() {
   if (hero_area == nullptr) return false;
   hero_area->setPosition(ui::kHeroWindowX, ui::kHeroWindowY);
   addChild(hero_area);
-  hero_area->SetContentWidth(ui::HeroContentWidth(run::kHeroSlotCount));
+  hero_area->SetContentWidth(ui::HeroContentWidth(run::HeroSlotCount()));
   cocos2d::Node* hero_content = hero_area->content();
   auto lobby_prompt = ui::AddLabel(this, "", ui::kBodyFontSize,
                                    ui::TitleColor(), {640, 598});
@@ -398,7 +398,7 @@ bool MultiplayerScene::Init() {
       if (sig != ui->lobby_sig) {
         ui->lobby_sig = sig;
         hero_content->removeAllChildren();
-        for (int slot = 0; slot < run::kHeroSlotCount; ++slot) {
+        for (int slot = 0; slot < run::HeroSlotCount(); ++slot) {
           ui::AddHeroModule(
               hero_content, run::HeroForSlot(slot), slot, slot,
               mine.chosen() && mine.hero_slot == slot, [room, ui, slot]() {

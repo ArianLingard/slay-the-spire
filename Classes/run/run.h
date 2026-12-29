@@ -203,10 +203,6 @@ class Run {
 
 // ---- Single-player building blocks reused by the co-op mode (same rules) ----
 
-// The relic a preset hero slot starts with; nullptr for an unknown slot (a
-// custom hero starts with none).
-std::unique_ptr<combat::Relic> MakeStarterRelic(int hero_slot);
-
 // Starting cards of `hero` as ready-to-play battle cards.
 std::vector<std::unique_ptr<combat::Card>> MakeStarterCards(
     const HeroTemplate& hero);

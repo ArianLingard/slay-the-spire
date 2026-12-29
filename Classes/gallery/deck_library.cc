@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+#include "run/hero_roster.h"
+
 namespace sts::gallery {
 
 namespace {
@@ -93,23 +95,8 @@ void AddLine(std::string* out, const char* key, const std::string& value) {
 
 const std::vector<DeckEntry>& PresetDecks() {
   // Allocated once and never freed, so no static destructor runs.
-  static const auto* decks = new std::vector<DeckEntry>({
-      {1, "战士", "均衡的近战英雄，用劈砍和重击压制敌人。",
-       {"strike", "strike", "strike", "strike", "defend", "defend",
-        "defend", "defend", "cleave", "heavy_blade"}},
-      {2, "护卫", "以格挡、盾击和急救稳住战线。",
-       {"strike", "strike", "strike", "strike", "defend", "defend",
-        "defend", "defend", "shield_bash", "first_aid"}},
-      {3, "武者", "以七伤拳和自在极意正面迎敌，靠气沉丹田蓄力。",
-       {"strike", "strike", "strike", "strike", "strike", "defend",
-        "defend", "defend", "seven_wounds", "ultra_instinct"}},
-      {4, "法师", "以冰冻、灼烧和雷击控制全场。",
-       {"strike", "strike", "strike", "defend", "defend", "defend",
-        "defend", "frost", "spark", "lightning"}},
-      {5, "猎人", "用巫毒消耗敌人，靠茹毛饮血边打边回。",
-       {"strike", "strike", "strike", "strike", "defend", "defend",
-        "defend", "defend", "poisoned_blade", "blood_feast"}},
-  });
+  static const auto* decks =
+      new std::vector<DeckEntry>(run::BuildPresetDecks());
   return *decks;
 }
 

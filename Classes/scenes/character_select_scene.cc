@@ -146,20 +146,20 @@ bool CharacterSelectScene::Init() {
     addChild(area);
   }
 
-  const int module_count = run::kHeroSlotCount + 1;
+  const int module_count = run::HeroSlotCount() + 1;
   if (area != nullptr) {
     area->SetContentWidth(ui::HeroContentWidth(module_count));
   }
   cocos2d::Node* content = area != nullptr ? area->content() : nullptr;
   if (content != nullptr) {
-    for (int slot = 0; slot < run::kHeroSlotCount; ++slot) {
+    for (int slot = 0; slot < run::HeroSlotCount(); ++slot) {
       ui::AddHeroModule(content, run::HeroForSlot(slot), slot, slot, false,
                         [hero = run::HeroForSlot(slot)]() {
                           SetSelectedHero(hero);
                           GoTo(SceneId::kMapSelect);
                         });
     }
-    AddCustomModule(content, run::kHeroSlotCount);
+    AddCustomModule(content, run::HeroSlotCount());
   }
 
   ui::AddSizedButton(this, "返回主菜单", cocos2d::Size(240.0f, 56.0f),

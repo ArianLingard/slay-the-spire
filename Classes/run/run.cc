@@ -76,32 +76,6 @@ std::vector<std::unique_ptr<combat::Enemy>> BuildEnemiesImpl(
 }
 
 
-// 根据实际效果判断，避免卡牌改名后失效。自定义英雄保持等权
-std::string RewardReasonImpl(int slot, const gallery::CardEntry& card) {
-  switch (slot) {
-    case 0:
-      if (card.kind == CardKind::kActive && card.cost >= 2) return "高费主动牌";
-      break;
-    case 1:
-      if (card.block > 0 || card.fortify > 0) return "增强防御";
-      break;
-    case 2:
-      if (card.poison > 0 || card.refresh_hand || card.redraw_choice ||
-          card.draw > 0) return "施毒或过牌";
-      if (card.kind == CardKind::kActive && card.cost <= 1) return "低费主动牌";
-      break;
-    case 3:
-      if (card.kind == CardKind::kSkill || card.burn > 0 || card.freeze > 0) {
-        return "配合星辉水晶";
-      }
-      break;
-    case 4:
-      if (card.heal > 0) return "恢复生命";
-      if (card.stun > 0 || card.freeze > 0) return "眩晕或冰冻";
-      break;
-  }
-  return {};
-}
 // 每张卡最多获得一次遗物加权，优先展示较具体的配合
 std::string RelicReasonImpl(const combat::RelicManager& relics,
                             const gallery::CardEntry& card) {
@@ -154,23 +128,6 @@ int GoldForNodeImpl(const sandbox::NodeDef& node) {
 
 }  // namespace
 
-std::unique_ptr<combat::Relic> MakeStarterRelic(int hero_slot) {
-  switch (hero_slot) {
-    case 0:
-      return std::make_unique<combat::MoltenBadge>();
-    case 1:
-      return std::make_unique<combat::EmberCharm>();
-    case 2:
-      return std::make_unique<combat::QiDanTian>();
-    case 3:
-      return std::make_unique<combat::StarCrystal>();
-    case 4:
-      return std::make_unique<combat::ForestHeart>();
-    default:
-      return nullptr;
-  }
-}
-
 std::vector<std::unique_ptr<combat::Card>> MakeStarterCards(
     const HeroTemplate& hero) {
   return MakeStarterCardsImpl(hero);
@@ -186,7 +143,7 @@ int GoldForNode(const sandbox::NodeDef& node) {
 }
 
 std::string RewardReason(int hero_slot, const gallery::CardEntry& card) {
-  return RewardReasonImpl(hero_slot, card);
+  return PresetRewardReason(hero_slot, card);
 }
 
 std::string RelicReason(const combat::RelicManager& relics,
@@ -207,7 +164,7 @@ std::vector<RewardCard> RollRewardCards(
         owned_names.end()) {
       continue;
     }
-    pool.push_back({entry.id, false, RewardReasonImpl(hero_slot, entry),
+    pool.push_back({entry.id, false, PresetRewardReason(hero_slot, entry),
                     RelicReasonImpl(relics, entry)});
     weights.push_back(pool.back().Weight());
   }
@@ -226,7 +183,6 @@ std::optional<combat::RelicInfo> AwardRelic(combat::RelicManager& relics,
                                             std::vector<combat::RelicId>* drops,
                                             int hero_slot, bool high_tier,
                                             std::mt19937& rng) {
-  using combat::RelicCategory;
   using combat::RelicRarity;
   std::vector<const combat::RelicInfo*> candidates;
   std::vector<int> weights;
@@ -235,12 +191,7 @@ std::optional<combat::RelicInfo> AwardRelic(combat::RelicManager& relics,
     int weight = high_tier ? 1 : 6;
     if (info.rarity == RelicRarity::kRare) weight = high_tier ? 4 : 3;
     if (info.rarity == RelicRarity::kLegendary) weight = high_tier ? 8 : 1;
-    const bool preferred =
-        (hero_slot == 0 && info.category == RelicCategory::kAttack) ||
-        (hero_slot == 1 && info.category == RelicCategory::kDefense) ||
-        (hero_slot == 2 && info.category == RelicCategory::kDraw) ||
-        (hero_slot == 3 && info.category == RelicCategory::kEnergy) ||
-        (hero_slot == 4 && info.category == RelicCategory::kHealth);
+    const bool preferred = PrefersRelic(hero_slot, info.category);
     candidates.push_back(&info);
     weights.push_back(preferred ? weight * 2 : weight);
   }
@@ -346,7 +297,7 @@ Run::Run(std::uint32_t seed, HeroTemplate hero, sandbox::MapDef map)
   // A preset template keeps its slot, so restarting a run still reports the
   // hero it came from. A custom hero carries its own cards and has no slot.
   if (hero_template_.card_ids.empty()) {
-    for (int slot = 0; slot < kHeroSlotCount; ++slot) {
+    for (int slot = 0; slot < HeroSlotCount(); ++slot) {
       const auto preset = HeroForSlot(slot);
       if (preset.name == hero_template_.name && preset.role == hero_template_.role &&
           preset.max_hp == hero_template_.max_hp &&
